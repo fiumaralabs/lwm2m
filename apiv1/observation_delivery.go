@@ -97,29 +97,23 @@ func (d *ObservationDelivery) deliver(v store.Observation, r *server.Registratio
 		query = append(query, k+"="+string(val))
 	}
 	if len(query) > 0 && (r.Version != "1.2" || len(paths) > 1) {
-		if v.Prefix != "" {
-			err = fmt.Errorf("Write-Attributes for gateway observations is unsupported")
-		} else {
-			for _, path := range paths {
-				resp, err = d.srv.WriteAttributes(ctx, v.Device, path, query)
-				if err != nil || (resp != nil && !resp.Success()) {
-					break
-				}
-				if resp == nil {
-					err = fmt.Errorf("Write-Attributes returned no response")
-					break
-				}
+		for _, path := range paths {
+			resp, err = d.srv.WriteAttributesWithPrefix(ctx, v.Device, path, query, v.Prefix)
+			if err != nil || (resp != nil && !resp.Success()) {
+				break
 			}
-			query = nil
+			if resp == nil {
+				err = fmt.Errorf("Write-Attributes returned no response")
+				break
+			}
 		}
+		query = nil
 	}
 	if err == nil && (resp == nil || resp.Success()) {
 		if len(paths) == 1 {
 			ob, resp, err = d.srv.Observe(ctx, v.Device, paths[0], server.ObserveOptions{Prefix: v.Prefix, Query: query, Accept: observationFormat(v.Accept)})
-		} else if v.Prefix != "" {
-			err = fmt.Errorf("composite gateway observations are unsupported")
 		} else {
-			ob, resp, err = d.srv.ObserveComposite(ctx, v.Device, paths, server.CompositeOptions{Format: observationFormat(v.Format), Accept: observationFormat(v.Accept)})
+			ob, resp, err = d.srv.ObserveCompositeWithPrefix(ctx, v.Device, paths, server.CompositeOptions{Format: observationFormat(v.Format), Accept: observationFormat(v.Accept)}, v.Prefix)
 		}
 	}
 	d.mu.Lock()
