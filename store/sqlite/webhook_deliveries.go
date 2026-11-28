@@ -27,12 +27,11 @@ func (s *WebhookDeliveries) Append(tenant, webhook string, d store.WebhookDelive
 		return
 	}
 	defer tx.Rollback()
-	var exists int
-	if err = tx.QueryRow("SELECT 1 FROM webhooks WHERE tenant=? AND id=?", tenant, webhook).Scan(&exists); err != nil {
-		return
-	}
-	err = tx.QueryRow(`INSERT INTO webhook_delivery_counts (tenant,webhook,event,attempt) VALUES (?,?,?,1)
- ON CONFLICT(tenant,webhook,event) DO UPDATE SET attempt=attempt+1 RETURNING attempt`, tenant, webhook, d.EventID).Scan(&d.Attempt)
+	// Write first so SQLite obtains the writer lock before reading the webhook.
+	// A deferred read-to-write upgrade can fail immediately under contention.
+	err = tx.QueryRow(`INSERT INTO webhook_delivery_counts (tenant,webhook,event,attempt)
+ SELECT ?,?,?,1 WHERE EXISTS (SELECT 1 FROM webhooks WHERE tenant=? AND id=?)
+ ON CONFLICT(tenant,webhook,event) DO UPDATE SET attempt=attempt+1 RETURNING attempt`, tenant, webhook, d.EventID, tenant, webhook).Scan(&d.Attempt)
 	if err != nil {
 		return
 	}
