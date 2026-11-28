@@ -85,6 +85,7 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, body, path string }{
+		{"write-attributes", `{"type":"write-attributes","prefix":"d01","path":"/3/0/9","attributes":{"pmin":10}}`, "/d01/3/0/9"},
 		{"discover", `{"type":"discover","prefix":"d01","path":"/3/0"}`, "/d01/3/0"},
 		{"write", `{"type":"write","prefix":"d01","path":"/3/0/9","values":[{"path":"/3/0/9","type":"integer","value":5}]}`, "/d01/3/0/9"},
 		{"execute", `{"type":"execute","prefix":"d01","path":"/3/0/4"}`, "/d01/3/0/4"},
@@ -106,6 +107,9 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 			req, _ := c.LastRequest()
 			if req.Path != tc.path {
 				t.Fatalf("path = %q, want %q", req.Path, tc.path)
+			}
+			if tc.name == "write-attributes" && (req.Code != codes.PUT || strings.Join(req.Queries, "&") != "pmin=10" || req.Format != nil || len(req.Body) != 0) {
+				t.Fatalf("write-attributes request: %+v", req)
 			}
 			if strings.HasSuffix(tc.name, "composite") {
 				records, err := senml.CBOR.DecodeRecords(req.Body)

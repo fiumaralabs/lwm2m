@@ -425,6 +425,11 @@ func (s *Server) multiFormats(reg *Registration) []lwm2m.ContentFormat {
 // WriteAttributes sets or clears <NOTIFICATION> attributes on p (DM-07).
 // query items are "pmin=10" or a bare "pmin" to unset.
 func (s *Server) WriteAttributes(ctx context.Context, ep string, p lwm2m.Path, query []string) (*Response, error) {
+	return s.WriteAttributesWithPrefix(ctx, ep, p, query, "")
+}
+
+// WriteAttributesWithPrefix targets an end device of a gateway.
+func (s *Server) WriteAttributesWithPrefix(ctx context.Context, ep string, p lwm2m.Path, query []string, prefix string) (*Response, error) {
 	reg, err := s.lookup(ep)
 	if err != nil {
 		return nil, err
@@ -435,7 +440,10 @@ func (s *Server) WriteAttributes(ctx context.Context, ep string, p lwm2m.Path, q
 	if err := checkAttributes(p, query); err != nil {
 		return nil, err
 	}
-	return s.exchange(ctx, reg, request{method: codes.PUT, path: p, query: query, schemaOf: p})
+	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
+		return nil, err
+	}
+	return s.exchange(ctx, reg, request{method: codes.PUT, prefix: prefix, path: p, query: query, schemaOf: p})
 }
 
 // checkAttributes refuses, before sending, a <NOTIFICATION> attribute set

@@ -161,7 +161,10 @@ func TestOperationsPrefixUnsupported(t *testing.T) {
 	deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"pump"}`)
 	for _, body := range []string{
 		`{"type":"sync-clock","prefix":"gateway"}`,
-		`{"type":"write-attributes","prefix":"gateway","path":"/3/0/0","attributes":{"pmin":10}}`,
+		`{"type":"set-lifetime","prefix":"gateway","lifetimeSeconds":300}`,
+		`{"type":"set-binding","prefix":"gateway","binding":"UQ"}`,
+		`{"type":"set-preferred-transport","prefix":"gateway","binding":"U"}`,
+		`{"type":"set-profile-hash-algorithm","prefix":"gateway","suite":0}`,
 	} {
 		w := deviceRequest(h, "POST", "/v1/devices/pump/operations", body)
 		var p struct{ Code string }

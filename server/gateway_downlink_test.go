@@ -25,6 +25,9 @@ func TestGatewayPrefixDownlinks(t *testing.T) {
 		name, path string
 		call       func(string, string) (*server.Response, error)
 	}{
+		{"write-attributes", "/d01/3/0/9", func(ep, prefix string) (*server.Response, error) {
+			return h.srv.WriteAttributesWithPrefix(h.ctx, ep, p("/3/0/9"), []string{"pmin=10", "pmax"}, prefix)
+		}},
 		{"discover", "/d01/3/0", func(ep, prefix string) (*server.Response, error) {
 			return h.srv.DiscoverWithPrefix(h.ctx, ep, p("/3/0"), nil, prefix)
 		}},
@@ -43,6 +46,9 @@ func TestGatewayPrefixDownlinks(t *testing.T) {
 			mustResp(t, r, err, "2.04")
 			if req, _ := gw.LastRequest(); req.Path != tc.path {
 				t.Fatalf("path = %q, want %q", req.Path, tc.path)
+			}
+			if req, _ := gw.LastRequest(); tc.name == "write-attributes" && (req.Code != codes.PUT || strings.Join(req.Queries, "&") != "pmin=10&pmax" || req.Format != nil || len(req.Body) != 0) {
+				t.Fatalf("write-attributes request: %+v", req)
 			}
 			for _, bad := range []struct{ ep, prefix string }{{"plain", "d01"}, {"gw", "42"}, {"gw", "unknown"}} {
 				if _, err := tc.call(bad.ep, bad.prefix); !errors.Is(err, server.ErrBadRequest) {
