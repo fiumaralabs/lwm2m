@@ -523,7 +523,9 @@ func (a *API) create(srv *server.Server, reg *server.Registration, r *http.Reque
 	}
 	f := formatParam(r.URL.Query().Get("format"))
 	return &call{paths: []lwm2m.Path{p},
-		fn: func(ctx context.Context) (*server.Response, error) { return srv.Create(ctx, reg.Endpoint, p, nodes, f) },
+		fn: func(ctx context.Context) (*server.Response, error) {
+			return srv.CreateLeshanJSON(ctx, reg.Endpoint, p, nodes, f)
+		},
 		render: func(resp *server.Response, j *responseJSON) error {
 			j.Location = inst.String()
 			if len(resp.Location) > 0 {

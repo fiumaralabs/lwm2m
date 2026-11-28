@@ -145,3 +145,19 @@ func TestUnknownWriteFormatRejectedBeforeQueue(t *testing.T) {
 		t.Fatal("invalid format reached client")
 	}
 }
+
+func TestForcedFormatRecheckedAfterVersionTransition(t *testing.T) {
+	h := setup(t, operations.ExecutorOptions{}, func(c *server.Config) { c.QueueAwake = time.Nanosecond })
+	h.register(t, testclient.Config{Version: "1.2", Queue: true})
+	time.Sleep(time.Millisecond)
+	o := operations.New("t", "dev", "write", json.RawMessage(`{"path":"/1/0","mode":"replace","values":[{"path":"/1/0/1","type":"integer","value":42}]}`), nil, time.Now())
+	o.Format = "lwm2m-cbor"
+	if got, err := h.e.Submit(h.ctx, "t", o); err != nil || got.Status != operations.Queued {
+		t.Fatalf("submit: %+v %v", got, err)
+	}
+	replacement := h.register(t, testclient.Config{Version: "1.1"})
+	h.wait(t, o, operations.Failed)
+	if len(replacement.Requests()) != 0 {
+		t.Fatal("invalid format reached replacement")
+	}
+}

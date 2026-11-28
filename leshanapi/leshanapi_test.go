@@ -347,6 +347,7 @@ func TestWriteCreateDeleteExecute(t *testing.T) {
 	rJSON := must(t)(l.createObjInstance("ep", "16/2", []kv{{"0", []kv{{"0", "JSON host"}}}}))
 	eq(t, "JSON create", status(t, rJSON), "CREATED(201)")
 	eq(t, "JSON created value", l.read("ep", "16/2/0/0"), "JSON host")
+	eq(t, "JSON created delete", status(t, must(t)(l.delete("ep", "16/2"))), "DELETED(202)")
 	l.format = "SENML_CBOR"
 
 	// int-256: the device's 4.05 is reported as METHOD_NOT_ALLOWED(405).
