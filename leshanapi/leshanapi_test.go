@@ -341,6 +341,12 @@ func TestWriteCreateDeleteExecute(t *testing.T) {
 		last, _ = c.LastRequest()
 		eq(t, f+" replace method", last.Code, codes.PUT)
 	}
+	l.format = "JSON"
+	eq(t, "JSON resource write", status(t, must(t)(l.write("ep", "1/0/1", 77))), "CHANGED(204)")
+	eq(t, "JSON resource value", l.read("ep", "1/0/1"), 77)
+	rJSON := must(t)(l.createObjInstance("ep", "16/2", []kv{{"0", []kv{{"0", "JSON host"}}}}))
+	eq(t, "JSON create", status(t, rJSON), "CREATED(201)")
+	eq(t, "JSON created value", l.read("ep", "16/2/0/0"), "JSON host")
 	l.format = "SENML_CBOR"
 
 	// int-256: the device's 4.05 is reported as METHOD_NOT_ALLOWED(405).
