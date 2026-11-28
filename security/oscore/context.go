@@ -82,6 +82,11 @@ type Params struct {
 	// SendKIDContext puts the ID Context in the 'kid context' of requests
 	// (§5.1).
 	SendKIDContext bool
+	// SequenceStore reserves sender sequence numbers durably. Nil preserves
+	// the in-memory behavior and requires fresh key material after restart.
+	SequenceStore SequenceStore
+	// SequenceReservation is the number of values reserved ahead; zero uses the default.
+	SequenceReservation uint64
 }
 
 // Reverse returns the peer's view: Sender and Recipient ID swapped
@@ -102,9 +107,11 @@ type Context struct {
 	CommonIV          []byte
 	sender, recipient cipher.AEAD
 
-	mu     sync.Mutex
-	seq    uint64
-	window replayWindow
+	mu          sync.Mutex
+	seq         uint64
+	reserved    uint64
+	sequenceKey [32]byte
+	window      replayWindow
 }
 
 // MaxSequence is the largest Sender Sequence Number (§7.2.1: < 2^40).
@@ -175,6 +182,19 @@ func New(p Params) (*Context, error) {
 	if c.recipient, err = alg.new(p.AEAD, c.RecipientKey); err != nil {
 		return nil, err
 	}
+	if p.SequenceStore != nil {
+		if p.SequenceReservation > MaxSequence+1 {
+			return nil, ErrSequence
+		}
+		fingerprint, err := cbor.Marshal([]any{c.SenderKey, c.CommonIV, append([]byte{}, p.SenderID...)})
+		if err != nil {
+			return nil, err
+		}
+		c.sequenceKey = sha256.Sum256(fingerprint)
+		if err := c.reserveSequence(); err != nil {
+			return nil, err
+		}
+	}
 	return c, nil
 }
 
@@ -182,10 +202,14 @@ func New(p Params) (*Context, error) {
 func (c *Context) Params() Params { return c.p }
 
 // SetSequence sets the Sender Sequence Number, e.g. restored from
-// nonvolatile memory per Appendix B.1.1.
+// nonvolatile memory per Appendix B.1.1. It has no effect when a
+// SequenceStore is configured, since arbitrary values could reuse a nonce.
 func (c *Context) SetSequence(n uint64) {
 	c.mu.Lock()
-	c.seq = n
+	// Durable reservations cannot safely be rewound or skipped by callers.
+	if c.p.SequenceStore == nil {
+		c.seq = n
+	}
 	c.mu.Unlock()
 }
 
@@ -200,12 +224,34 @@ func (c *Context) Sequence() uint64 {
 func (c *Context) nextPIV() ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.p.SequenceStore != nil && c.seq == c.reserved {
+		if err := c.reserveSequence(); err != nil {
+			return nil, err
+		}
+	}
 	if c.seq > MaxSequence {
 		return nil, ErrSequence
 	}
 	n := c.seq
 	c.seq++
 	return encodePIV(n), nil
+}
+
+// reserveSequence is called during construction or while holding c.mu.
+func (c *Context) reserveSequence() error {
+	count := c.p.SequenceReservation
+	if count == 0 {
+		count = DefaultSequenceReservation
+	}
+	start, err := c.p.SequenceStore.ReserveSequence(c.sequenceKey, count)
+	if err != nil {
+		return err
+	}
+	if start > MaxSequence || count > MaxSequence+1-start {
+		return ErrSequence
+	}
+	c.seq, c.reserved = start, start+count
+	return nil
 }
 
 // encodePIV drops leading zero bytes; 0 is 0x00 (§5).

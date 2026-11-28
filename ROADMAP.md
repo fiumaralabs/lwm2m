@@ -80,7 +80,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 ## 4. Production readiness (P1)
 
-- **Persistence.** Registrations, observations, queued requests, DTLS sessions, OSCORE contexts and counters live in memory only. Add pluggable stores (`server.Store`, `SecurityStore`, a session store) with a durable implementation, for example SQL or Redis.
+- **Persistence.** Add durable storage for the remaining in-memory state, including DTLS sessions and OSCORE context provisioning. OSCORE sender sequence reservations can use SQLite when explicitly configured; provisioning that store in `lwm2md` remains follow-up work.
 - **Scale-out.** Routing by Connection ID across nodes, sharing DTLS session state, and node restarts without forcing every device to re-handshake (the original M10 milestone). Also leader-free expiry, and fan-out of observations and events.
 - **Native northbound API.** Our own API, not a copy of Leshan's; the design is in [doc/API.md](doc/API.md):
   - async, queued commands with results;
