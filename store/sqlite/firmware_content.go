@@ -1,0 +1,66 @@
+package sqlite
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+
+	"github.com/fiumaralabs/lwm2m/apiv1"
+)
+
+var _ apiv1.FirmwareContentStore = (*Firmware)(nil)
+
+func (s *Firmware) FirmwareContentLimit() int64 { return 64 << 20 }
+
+func (s *Firmware) PutFirmwareContent(tenant, id string, data []byte) (bool, bool) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	defer tx.Rollback()
+	var b []byte
+	err = tx.QueryRow(`SELECT payload FROM firmware WHERE tenant=? AND id=?`, tenant, id).Scan(&b)
+	if err == sql.ErrNoRows {
+		return false, false
+	}
+	if err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	f := decodeFirmware(b)
+	if f.Status == "ready" {
+		return true, true
+	}
+	sum := sha256.Sum256(data)
+	f.Status, f.Size, f.SHA256 = "ready", int64(len(data)), hex.EncodeToString(sum[:])
+	b, err = encodeFirmware(f)
+	if err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	if _, err = tx.Exec(`UPDATE firmware SET payload=? WHERE tenant=? AND id=?`, string(b), tenant, id); err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	// Ensure empty content is stored as an empty blob, not SQL NULL.
+	if data == nil {
+		data = []byte{}
+	}
+	if _, err = tx.Exec(`INSERT INTO firmware_content(tenant,id,content) VALUES(?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET content=excluded.content`, tenant, id, data); err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	if err = tx.Commit(); err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	return true, false
+}
+
+func (s *Firmware) GetFirmwareContent(tenant, id string) ([]byte, bool) {
+	var data []byte
+	err := s.db.QueryRow(`SELECT content FROM firmware_content WHERE tenant=? AND id=?`, tenant, id).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, false
+	}
+	if err != nil {
+		panic(fmt.Errorf("firmware content: %w", err))
+	}
+	return data, true
+}

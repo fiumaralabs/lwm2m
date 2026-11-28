@@ -30,8 +30,18 @@ func (s *Firmware) Create(tenant string, f apiv1.Firmware) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO firmware(tenant,id,payload) VALUES(?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET payload=excluded.payload`, tenant, f.ID, string(b))
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`DELETE FROM firmware_content WHERE tenant=? AND id=?`, tenant, f.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO firmware(tenant,id,payload) VALUES(?,?,?) ON CONFLICT(tenant,id) DO UPDATE SET payload=excluded.payload`, tenant, f.ID, string(b)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func decodeFirmware(b []byte) apiv1.Firmware {
 	var record firmwareRecord

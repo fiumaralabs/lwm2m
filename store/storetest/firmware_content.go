@@ -2,6 +2,8 @@ package storetest
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
@@ -21,6 +23,11 @@ func FirmwareContent(t *testing.T, fresh func() apiv1.FirmwareStore) {
 	if found, conflict := c.PutFirmwareContent("a", "fw", data); !found || conflict {
 		t.Fatal(found, conflict)
 	}
+	sum := sha256.Sum256(data)
+	f, ok := s.Get("a", "fw")
+	if !ok || f.Status != "ready" || f.Size != int64(len(data)) || f.SHA256 != hex.EncodeToString(sum[:]) {
+		t.Fatalf("metadata: %+v, found=%v", f, ok)
+	}
 	data[0] = 9
 	got, ok := c.GetFirmwareContent("a", "fw")
 	if !ok || !bytes.Equal(got, []byte{1, 2, 3}) {
@@ -37,11 +44,29 @@ func FirmwareContent(t *testing.T, fresh func() apiv1.FirmwareStore) {
 	if found, conflict := c.PutFirmwareContent("a", "fw", data); !found || !conflict {
 		t.Fatal(found, conflict)
 	}
+	if got, ok := c.GetFirmwareContent("a", "fw"); !ok || !bytes.Equal(got, []byte{1, 2, 3}) {
+		t.Fatal("rejected replacement changed content", got, ok)
+	}
 	if found, _ := c.PutFirmwareContent("b", "missing", data); found {
 		t.Fatal("missing accepted")
 	}
 	s.Delete("a", "fw")
 	if _, ok := c.GetFirmwareContent("a", "fw"); ok {
 		t.Fatal("content survived deletion")
+	}
+	if err := s.Create("a", apiv1.Firmware{ID: "fw", Status: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	if found, conflict := c.PutFirmwareContent("a", "fw", []byte{}); !found || conflict {
+		t.Fatal("empty upload", found, conflict)
+	}
+	if got, ok := c.GetFirmwareContent("a", "fw"); !ok || len(got) != 0 {
+		t.Fatal("empty download", got, ok)
+	}
+	if err := s.Create("a", apiv1.Firmware{ID: "fw", Status: "empty"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.GetFirmwareContent("a", "fw"); ok {
+		t.Fatal("content survived metadata replacement")
 	}
 }
