@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
 	"net"
@@ -127,6 +128,20 @@ func TestSQLiteBootstrapConfigsRestart(t *testing.T) {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	raw, err := sql.Open("sqlite", filepath.Join(dir, "devices.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	if _, err := raw.Exec(`UPDATE bootstrap_configs SET config=? WHERE tenant=? AND endpoint=?`, []byte(`{`), "/leshan-bootstrap", "pump"); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := c.BootstrapRequest(ctx, c.BootstrapQuery(nil))
+	if err != nil || bad.Code != codes.InternalServerError {
+		t.Fatalf("corrupt bootstrap response: %v %v", bad, err)
+	}
+	request(apiAddr, "GET", "/readyz", "", 200)
+	request(bsHTTP, "POST", "/api/bootstrap/pump", `{"servers":{"0":{"shortId":1,"lifetime":86400,"binding":"U"}},"security":{"0":{"uri":"coap://example.com","securityMode":"NO_SEC","serverId":1}}}`, 200)
 	response, err := c.BootstrapRequest(ctx, c.BootstrapQuery(nil))
 	if err != nil || response.Code != codes.Changed {
 		t.Fatalf("bootstrap: %v %v", response, err)
