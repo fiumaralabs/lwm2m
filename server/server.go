@@ -81,6 +81,7 @@ type Server struct {
 	queues            *queues
 	profiles          *profileCache
 	formats           sync.Map // registration ID -> learned multi-value format
+	modelStates       sync.Map // registration ID -> *registrationModels, independent of Store snapshots
 	live              sync.Map // Peer -> struct{}: sessions of live registrations (Registered)
 	closed            bool
 }
@@ -229,6 +230,11 @@ func (s *Server) expireNow() {
 // dropClientState voids observations and queued requests of a registration
 // that ended (REG-12, REG-13, REG-16, OBS-03).
 func (s *Server) dropClientState(r *Registration) {
+	if state, ok := s.modelStates.LoadAndDelete(r.ID); ok {
+		state.(*registrationModels).end(r.ID)
+	} else if r.models != nil {
+		r.models.end(r.ID)
+	}
 	s.obs.removeRegistration(r.ID)
 	s.queues.drop(r.ID)
 	s.formats.Delete(r.ID)

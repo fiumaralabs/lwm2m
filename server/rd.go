@@ -305,7 +305,12 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		RegisteredAt:   now,
 		LastUpdate:     now,
 		peer:           peer,
+		models:         &registrationModels{},
 	}
+	// Stores may serialize registrations, so retain the lifecycle state separately.
+	// Publish it before Add: expiry or deregistration can race a committed Add.
+	candidate := reg
+	s.modelStates.Store(candidate.ID, candidate.models)
 	var old *Registration
 	var replayed bool
 	var previous *Registration
@@ -350,12 +355,16 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		old = s.store.Add(reg)
 		return nil
 	}); err != nil {
+		s.modelStates.Delete(candidate.ID)
+		candidate.models.end(candidate.ID)
 		if errors.Is(err, ErrRegistrationUnavailable) {
 			return replyCode(codes.ServiceUnavailable)
 		}
 		return replyCode(codes.Forbidden)
 	}
 	if replayed {
+		s.modelStates.Delete(candidate.ID)
+		candidate.models.end(candidate.ID)
 		return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", reg.ID}}}
 	}
 	if exchange != nil {
