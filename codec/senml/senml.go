@@ -43,13 +43,14 @@ var errSenML = errors.New("senml")
 // Extra lists the other fields seen (u and bu excluded); they are ignored,
 // except in a SenML-ETCH Fetch Pack, which must reject them.
 type Record struct {
-	BaseName string
-	BaseTime float64
-	Name     string
-	Time     float64
-	Field    string
-	Value    lwm2m.Value
-	Extra    []string
+	BaseName     string
+	BaseTime     float64
+	baseTimeZero bool // an explicit zero on the wire, distinct from an absent bt
+	Name         string
+	Time         float64
+	Field        string
+	Value        lwm2m.Value
+	Extra        []string
 }
 
 // Codec is one of the four SenML codecs. RootPath is the client's
@@ -124,7 +125,7 @@ func resolve(rs []Record) []resolved {
 		if r.BaseName != "" {
 			bn = r.BaseName
 		}
-		if r.BaseTime != 0 { // ponytail: an explicit "bt":0 cannot reset the base time
+		if r.BaseTime != 0 || r.baseTimeZero {
 			bt = r.BaseTime
 		}
 		t := bt + r.Time
@@ -445,6 +446,7 @@ func build(m map[string]any, isCBOR bool) (Record, error) {
 				f, _ := cborc.AsFloat(v)
 				if k == "bt" {
 					r.BaseTime = f
+					r.baseTimeZero = f == 0
 				} else {
 					r.Time = f
 				}

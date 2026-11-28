@@ -3,12 +3,14 @@ package senml
 import (
 	"bytes"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"reflect"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/codec"
+	fx "github.com/fxamacker/cbor/v2"
 )
 
 var p = lwm2m.MustParsePath
@@ -130,6 +132,79 @@ func TestTimes(t *testing.T) {
 	roundTrip(t, JSON, r, ns)
 	roundTrip(t, CBOR, r, ns)
 }
+
+func TestBaseTimeReset(t *testing.T) {
+	cases := []struct {
+		name string
+		bt   []*int
+		want []float64
+	}{
+		{"absent", []*int{nil, nil}, []float64{1, 1}},
+		{"set then reset", []*int{intPtr(100), nil, intPtr(0), nil}, []float64{101, 101, 1, 1}},
+		{"zero first", []*int{intPtr(0), nil, intPtr(100), nil}, []float64{1, 1, 101, 101}},
+	}
+	for _, format := range []struct {
+		name string
+		c    Codec
+	}{{"JSON", JSON}, {"CBOR", CBOR}} {
+		for _, tc := range cases {
+			t.Run(format.name+"/"+tc.name, func(t *testing.T) {
+				maps := make([]map[any]any, len(tc.bt))
+				for i, bt := range tc.bt {
+					maps[i] = map[any]any{0: "/3/0/0", 2: 1, 6: 1}
+					if bt != nil {
+						maps[i][-3] = *bt
+					}
+				}
+				var payload []byte
+				var err error
+				if format.c.isCBOR() {
+					payload, err = fx.Marshal(maps)
+				} else {
+					jsonMaps := make([]map[string]any, len(maps))
+					for i, m := range maps {
+						jsonMaps[i] = map[string]any{"n": m[0], "v": m[2], "t": m[6]}
+						if bt, ok := m[-3]; ok {
+							jsonMaps[i]["bt"] = bt
+						}
+					}
+					payload, err = json.Marshal(jsonMaps)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.name == "absent" {
+					records, err := format.c.DecodeRecords(payload)
+					if err != nil {
+						t.Fatal(err)
+					}
+					encoded, err := format.c.EncodeRecords(records)
+					if err != nil {
+						t.Fatal(err)
+					}
+					again, err := format.c.DecodeRecords(encoded)
+					if err != nil || !reflect.DeepEqual(records, again) {
+						t.Fatalf("round-trip without bt: %v, got %+v want %+v", err, again, records)
+					}
+				}
+				nodes, err := format.c.Decode(lwm2m.Root, payload, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(nodes) != len(tc.want) {
+					t.Fatalf("got %d nodes, want %d", len(nodes), len(tc.want))
+				}
+				for i, node := range nodes {
+					if !node.HasTime || node.Time != tc.want[i] {
+						t.Errorf("record %d: time = %v (has time %v), want %v", i, node.Time, node.HasTime, tc.want[i])
+					}
+				}
+			})
+		}
+	}
+}
+
+func intPtr(n int) *int { return &n }
 
 // Core Table C-2 vs Table 7.5.6-1 (A-24): emit base64url without padding,
 // accept the standard alphabet and padding. Core §7.5.6-4: "FFFF:FFFF" is
