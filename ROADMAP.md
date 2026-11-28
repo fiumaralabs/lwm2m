@@ -49,7 +49,6 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - The BS-10 "low-entropy PSK" check only checks a minimum length of 16 bytes. Add an entropy estimate, or refuse known weak or password-like keys.
 - MQTT COSE has random IVs and no replay window (`transport/mqtt/cose.go:62`), because T §8 defines neither. Add replay protection and record the ambiguity.
 - SMS Secured-mode counters are in memory (`transport/sms/securedpacket.go:175`). Persist them.
-- Bootstrap `ListenTLS` does not apply the default port (the server's does, TCP-02).
 
 **Device management and data model**
 - Gateway end devices: Discover, Write, Execute, Create, Delete and composite operations go only through `gateway.Client`. Read and Observe already take `Prefix` on the server API; add it to the rest.
