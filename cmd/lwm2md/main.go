@@ -62,8 +62,17 @@ func newDaemon(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, stores ..
 	return newDaemonWithTimeSeries(cfg, api, keys, true, stores...)
 }
 
+func bootstrapSessions(stores ...store.Devices) apiv1.BootstrapSessionStore {
+	if len(stores) > 0 {
+		if durable, ok := stores[0].(*sqlite.Devices); ok {
+			return durable.BootstrapSessions()
+		}
+	}
+	return apiv1.NewMemoryBootstrapSessionStore()
+}
+
 func newDaemonWithTimeSeries(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithSessions(cfg, api, keys, enabled, apiv1.NewMemoryBootstrapSessionStore(), stores...)
+	return newDaemonWithSessions(cfg, api, keys, enabled, bootstrapSessions(stores...), stores...)
 }
 
 func newDaemonWithSessions(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
@@ -342,7 +351,7 @@ func main() {
 		log.Fatal(err)
 	}
 	security := coap.NewRevokingSecurityStore(securityStore, func(id string) { cb.RevokePSKIdentity(id) })
-	sessions := apiv1.NewMemoryBootstrapSessionStore()
+	sessions := bootstrapSessions(devices)
 	runner := &apiv1.JobRunner{}
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		if err := durable.Jobs().RecoverJobClaims(ctx); err != nil {
