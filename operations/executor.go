@@ -165,6 +165,40 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 	if json.Unmarshal(o.Request, &q) != nil {
 		return Operation{}, ErrInvalid
 	}
+	if o.Format != "" && (o.Type == "write" || o.Type == "create") {
+		cf := format(o.Format)
+		if cf == nil {
+			return Operation{}, ErrInvalid
+		}
+		path := q.Path
+		composite := o.Type == "write" && path == ""
+		if composite {
+			path = "/"
+		}
+		p, err := lwm2m.ParsePath(path)
+		if err != nil {
+			return Operation{}, ErrInvalid
+		}
+		nodes := make([]lwm2m.Node, 0, len(q.Values))
+		for _, v := range q.Values {
+			vp, err := lwm2m.ParsePath(v.Path)
+			if err != nil {
+				return Operation{}, ErrInvalid
+			}
+			kind := lwm2m.KindValue
+			if v.Type == "" && len(v.Value) == 0 {
+				kind = lwm2m.KindEmptyMultiple
+				if vp.IsInstance() {
+					kind = lwm2m.KindEmptyInstance
+				}
+			}
+			nodes = append(nodes, lwm2m.Node{Path: vp, Kind: kind})
+		}
+		reg, _ := e.srv.Store().ByEndpoint(o.Device)
+		if err := server.CheckForcedWriteFormat(reg, p, nodes, cf, o.Type == "create" || q.Mode != "replace", composite, false); err != nil {
+			return Operation{}, err
+		}
+	}
 	var sw serverWriteRequest
 	if strings.HasPrefix(o.Type, "set-") && json.Unmarshal(o.Request, &sw) != nil {
 		return Operation{}, ErrInvalid

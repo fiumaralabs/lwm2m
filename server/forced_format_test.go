@@ -31,6 +31,8 @@ func TestForcedWriteFormatValidation(t *testing.T) {
 		{"composite-tlv", "1.1", "composite", "/", lwm2m.FormatTLV, false},
 		{"composite-senml-1.0", "1.0", "composite", "/", lwm2m.FormatSenMLJSON, false},
 		{"composite-senml", "1.1", "composite", "/", lwm2m.FormatSenMLJSON, true},
+		{"composite-etch-old", "1.1", "composite", "/", lwm2m.FormatSenMLETCHJSON, false},
+		{"composite-etch", "1.2", "composite", "/", lwm2m.FormatSenMLETCHJSON, true},
 		{"composite-cbor-old", "1.1", "composite", "/", lwm2m.FormatLwM2MCBOR, false},
 		{"composite-cbor", "1.2", "composite", "/", lwm2m.FormatLwM2MCBOR, true},
 	} {

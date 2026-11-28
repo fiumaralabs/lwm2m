@@ -411,7 +411,7 @@ func (a *API) write(srv *server.Server, reg *server.Registration, r *http.Reques
 	if err != nil {
 		return nil, err
 	}
-	o := server.WriteOptions{Format: formatParam(r.URL.Query().Get("format"))}
+	o := server.WriteOptions{Format: formatParam(r.URL.Query().Get("format")), LegacyLeshanJSON: true}
 	if v := r.URL.Query().Get("replace"); v != "" && !strings.EqualFold(v, "true") {
 		o.Mode = server.PartialUpdate // Boolean.valueOf: anything but "true" is false
 	}

@@ -266,6 +266,8 @@ type WriteOptions struct {
 	Prefix string
 	Mode   WriteMode
 	Format *lwm2m.ContentFormat
+	// LegacyLeshanJSON permits the historical Leshan instance-write format.
+	LegacyLeshanJSON bool
 }
 
 // Write writes nodes under p (DM-05). Values are validated against the
@@ -281,7 +283,7 @@ func (s *Server) Write(ctx context.Context, ep string, p lwm2m.Path, nodes []lwm
 	if o.Mode == PartialUpdate && !(p.IsInstance() || p.IsResource()) {
 		return nil, fmt.Errorf("%w: Partial Update targets /o/i or a multi-instance /o/i/r", ErrBadRequest)
 	}
-	if err := checkForcedWriteFormat(reg, p, nodes, o.Format, o.Mode == PartialUpdate, false); err != nil {
+	if err := CheckForcedWriteFormat(reg, p, nodes, o.Format, o.Mode == PartialUpdate, false, o.LegacyLeshanJSON); err != nil {
 		return nil, err
 	}
 	if err := s.checkKnownEndDevice(ctx, reg, o.Prefix); err != nil {
@@ -297,17 +299,22 @@ func (s *Server) Write(ctx context.Context, ep string, p lwm2m.Path, nodes []lwm
 	return s.writeWithFormat(ctx, reg, method, p, nodes, o.Format, o.Mode == PartialUpdate, o.Prefix)
 }
 
-// checkForcedWriteFormat checks protocol legality, not advertised preferences.
-func checkForcedWriteFormat(reg *Registration, p lwm2m.Path, nodes []lwm2m.Node, format *lwm2m.ContentFormat, multiOnly, composite bool) error {
+// CheckForcedWriteFormat checks protocol legality, not advertised preferences.
+// A nil registration defers version-specific checks until delivery.
+func CheckForcedWriteFormat(reg *Registration, p lwm2m.Path, nodes []lwm2m.Node, format *lwm2m.ContentFormat, multiOnly, composite, legacyLeshanJSON bool) error {
 	if format == nil {
 		return nil
 	}
-	f := *format
+	f := format.Canonical()
+	version := ""
+	if reg != nil {
+		version = reg.Version
+	}
 	valid := f == lwm2m.FormatSenMLJSON || f == lwm2m.FormatSenMLCBOR
 	if composite {
-		valid = reg.Version != "1.0" && (valid || reg.Version == "1.2" && (f == lwm2m.FormatLwM2MCBOR || f == lwm2m.FormatSenMLETCHJSON || f == lwm2m.FormatSenMLETCHCBOR))
+		valid = version != "1.0" && (valid || (version == "1.2" || version == "") && (f == lwm2m.FormatLwM2MCBOR || f == lwm2m.FormatSenMLETCHJSON || f == lwm2m.FormatSenMLETCHCBOR))
 	} else {
-		valid = valid || f == lwm2m.FormatTLV || f == lwm2m.FormatOMAJSON || reg.Version == "1.2" && f == lwm2m.FormatLwM2MCBOR
+		valid = valid || f == lwm2m.FormatTLV || legacyLeshanJSON && p.IsInstance() && f == lwm2m.FormatOMAJSON || (version == "1.2" || version == "") && f == lwm2m.FormatLwM2MCBOR
 		valid = valid || !multiOnly && singleValue(p, nodes) && (f == lwm2m.FormatText || f == lwm2m.FormatOpaque || f == lwm2m.FormatCBOR)
 	}
 	if !valid {
@@ -491,7 +498,7 @@ func (s *Server) CreateWithPrefix(ctx context.Context, ep string, p lwm2m.Path, 
 	if prefix == "" && !reg.HasObject(p.Object()) {
 		return nil, fmt.Errorf("%w: object %d not registered (DM-09)", ErrBadRequest, p.Object())
 	}
-	if err := checkForcedWriteFormat(reg, p, nodes, format, true, false); err != nil {
+	if err := CheckForcedWriteFormat(reg, p, nodes, format, true, false, false); err != nil {
 		return nil, err
 	}
 	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
@@ -633,7 +640,7 @@ func (s *Server) WriteComposite(ctx context.Context, ep string, nodes []lwm2m.No
 	if err != nil {
 		return nil, err
 	}
-	if err := checkForcedWriteFormat(reg, lwm2m.Root, nodes, format, true, true); err != nil {
+	if err := CheckForcedWriteFormat(reg, lwm2m.Root, nodes, format, true, true, false); err != nil {
 		return nil, err
 	}
 	for _, n := range nodes {
