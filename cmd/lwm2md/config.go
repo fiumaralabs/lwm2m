@@ -19,6 +19,9 @@ type fileConfig struct {
 	AdvertiseCoAPS          *string `json:"advertise-coaps"`
 	ServerCertificate       *string `json:"server-certificate"`
 	TCP                     *string `json:"tcp"`
+	MQTTBroker              *string `json:"mqtt-broker"`
+	MQTTPrefix              *string `json:"mqtt-prefix"`
+	MQTTTrustBrokerACL      *bool   `json:"mqtt-trust-broker-acl"`
 	HTTP                    *string `json:"http"`
 	Metrics                 *bool   `json:"metrics"`
 	TimeSeries              *bool   `json:"timeseries"`

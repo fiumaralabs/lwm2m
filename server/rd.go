@@ -162,6 +162,8 @@ func replyCode(c codes.Code) reply { return reply{msg: status(c)} }
 func registerFingerprint(ep string, id Identity, m *Message) [32]byte {
 	var identity []byte
 	switch id.Mode {
+	case ModeBroker:
+		identity = []byte(id.BrokerPrincipal)
 	case ModeOSCORE:
 		identity = []byte(fmt.Sprintf("%x/%x", id.OSCOREIDContext, id.OSCORESenderID))
 	case ModePSK:
@@ -391,7 +393,11 @@ func (s *Server) authenticateEndpoint(ep string, id Identity) (string, codes.Cod
 		ep = derived
 	}
 	si, has := s.security.ByEndpoint(ep)
-	if id.Mode == ModeOSCORE {
+	if id.Mode == ModeBroker {
+		if id.BrokerPrincipal == "" || id.BrokerPrincipal != ep {
+			return "", codes.BadRequest
+		}
+	} else if id.Mode == ModeOSCORE {
 		// The OSCORE layer verified the context and bound its endpoint.
 		if has || id.OSCOREEndpoint == "" || id.OSCOREEndpoint != ep {
 			return "", codes.BadRequest

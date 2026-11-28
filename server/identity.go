@@ -14,10 +14,11 @@ const (
 	ModeRPK
 	ModeX509
 	ModeOSCORE
+	ModeBroker
 )
 
 func (m SecurityMode) String() string {
-	return [...]string{"nosec", "psk", "rpk", "x509", "oscore"}[m]
+	return [...]string{"nosec", "psk", "rpk", "x509", "oscore", "broker"}[m]
 }
 
 // Identity is what the transport authenticated about a peer. It is fixed
@@ -32,6 +33,7 @@ type Identity struct {
 	OSCOREIDContext []byte // ModeOSCORE: context identifier
 	OSCORESenderID  []byte // ModeOSCORE: client sender identifier
 	OSCOREEndpoint  string // ModeOSCORE: endpoint bound by the verified context
+	BrokerPrincipal string // ModeBroker: principal bound by a trusted broker ACL
 }
 
 // Equal reports whether two identities name the same authenticated peer.
@@ -41,6 +43,8 @@ func (a Identity) Equal(b Identity) bool {
 		return false
 	}
 	switch a.Mode {
+	case ModeBroker:
+		return a.BrokerPrincipal != "" && a.BrokerPrincipal == b.BrokerPrincipal
 	case ModeOSCORE:
 		return bytes.Equal(a.OSCOREIDContext, b.OSCOREIDContext) && bytes.Equal(a.OSCORESenderID, b.OSCORESenderID)
 	case ModePSK:
@@ -53,5 +57,5 @@ func (a Identity) Equal(b Identity) bool {
 	return a.Addr == b.Addr
 }
 
-// Secure reports whether the identity was authenticated by (D)TLS or OSCORE object security.
+// Secure reports whether the identity was authenticated by a secure transport, OSCORE, or a trusted broker ACL.
 func (a Identity) Secure() bool { return a.Mode != ModeNoSec }
