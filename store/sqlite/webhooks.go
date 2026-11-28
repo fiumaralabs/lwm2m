@@ -194,6 +194,11 @@ func (s *Webhooks) Delete(tenant, id string, m store.WebhookMatch) error {
 	if !m.Matches(v) {
 		return store.ErrWebhookPrecondition
 	}
+	for _, table := range []string{"webhook_deliveries", "webhook_delivery_counts"} {
+		if _, err = tx.Exec("DELETE FROM "+table+" WHERE tenant=? AND webhook=?", tenant, id); err != nil {
+			return err
+		}
+	}
 	if _, err = tx.Exec("DELETE FROM webhooks WHERE tenant=? AND id=?", tenant, id); err != nil {
 		return err
 	}
