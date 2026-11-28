@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS oscore_sequences (fingerprint BLOB PRIMARY KEY, high INTEGER NOT NULL);
