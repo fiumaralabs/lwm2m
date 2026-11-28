@@ -31,21 +31,26 @@ func (s *BootstrapConfigs) Put(ep string, c *bootstrap.BootstrapConfig) error {
 	return s.devices.PutBootstrapConfig(context.Background(), leshanConfigTenant, ep, b)
 }
 
-// The ConfigStore interface cannot return errors on Get or Delete; do not
-// silently interpret database failures or corrupt data as missing configs.
+// Get preserves the legacy ConfigStore interface. Call GetWithError when the
+// distinction between a missing config and a storage failure matters.
 func (s *BootstrapConfigs) Get(ep string) (*bootstrap.BootstrapConfig, bool) {
+	c, ok, _ := s.GetWithError(ep)
+	return c, ok
+}
+
+func (s *BootstrapConfigs) GetWithError(ep string) (*bootstrap.BootstrapConfig, bool, error) {
 	b, ok, err := s.devices.GetBootstrapConfig(context.Background(), leshanConfigTenant, ep)
 	if err != nil {
-		panic(fmt.Errorf("bootstrap config get: %w", err))
+		return nil, false, fmt.Errorf("bootstrap config get: %w", err)
 	}
 	if !ok {
-		return nil, false
+		return nil, false, nil
 	}
 	var c bootstrap.BootstrapConfig
 	if err := json.Unmarshal(b, &c); err != nil {
-		panic(fmt.Errorf("bootstrap config decode: %w", err))
+		return nil, false, fmt.Errorf("bootstrap config decode: %w", err)
 	}
-	return &c, true
+	return &c, true, nil
 }
 
 func (s *BootstrapConfigs) Delete(ep string) bool {

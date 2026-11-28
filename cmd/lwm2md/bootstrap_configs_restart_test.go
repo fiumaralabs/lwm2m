@@ -140,6 +140,10 @@ func TestSQLiteBootstrapConfigsRestart(t *testing.T) {
 	if err != nil || bad.Code != codes.InternalServerError {
 		t.Fatalf("corrupt bootstrap response: %v %v", bad, err)
 	}
+	pack, err := c.PackRequest(ctx, []string{"ep=pump"}, nil)
+	if err != nil || pack.Code != codes.InternalServerError {
+		t.Fatalf("corrupt pack response: %v %v", pack, err)
+	}
 	request(apiAddr, "GET", "/readyz", "", 200)
 	request(bsHTTP, "POST", "/api/bootstrap/pump", `{"servers":{"0":{"shortId":1,"lifetime":86400,"binding":"U"}},"security":{"0":{"uri":"coap://example.com","securityMode":"NO_SEC","serverId":1}}}`, 200)
 	response, err := c.BootstrapRequest(ctx, c.BootstrapQuery(nil))

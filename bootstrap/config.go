@@ -514,6 +514,12 @@ type ConfigStore interface {
 	Get(ep string) (*BootstrapConfig, bool)
 }
 
+// ErrorConfigStore allows durable stores to report read and decode failures.
+// The server uses this optional interface when available.
+type ErrorConfigStore interface {
+	GetWithError(ep string) (*BootstrapConfig, bool, error)
+}
+
 // MemoryConfigStore is an in-memory ConfigStore.
 type MemoryConfigStore struct {
 	mu sync.RWMutex
