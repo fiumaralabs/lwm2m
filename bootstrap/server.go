@@ -323,7 +323,7 @@ func queryParams(qs []string) map[string]string {
 // -Pack-Request. ok=false means 4.00: no ep and none derivable (BS-20),
 // ep not bound to the authenticated identity (BS-01, SEC-06, C1), a NoSec
 // request for an endpoint that has credentials (SEC-07), or no config.
-func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConfig, bool) {
+func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConfig, bool, error) {
 	if ep == "" {
 		switch id.Mode {
 		case server.ModePSK:
@@ -334,25 +334,32 @@ func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConf
 			ep = id.CertCN
 		}
 		if ep == "" {
-			return "", nil, false
+			return "", nil, false, nil
 		}
 	}
 	si, has := s.cfg.Security.ByEndpoint(ep)
 	if id.Mode == server.ModeOSCORE {
 		if has || id.OSCOREEndpoint == "" || id.OSCOREEndpoint != ep {
-			return "", nil, false
+			return "", nil, false, nil
 		}
 	} else if id.Secure() != has || has && !si.Matches(id) {
-		return "", nil, false
+		return "", nil, false, nil
+	}
+	if configs, ok := s.cfg.Configs.(ErrorConfigStore); ok {
+		c, found, err := configs.GetWithError(ep)
+		return ep, c, found, err
 	}
 	c, ok := s.cfg.Configs.Get(ep)
-	return ep, c, ok
+	return ep, c, ok, nil
 }
 
 func (s *Server) bootstrapRequest(peer server.Peer, m *server.Message) (*server.Message, func()) {
 	q := queryParams(m.Query)
 	id := peer.Identity()
-	ep, cfg, ok := s.endpoint(id, q["ep"])
+	ep, cfg, ok, err := s.endpoint(id, q["ep"])
+	if err != nil {
+		return status(codes.InternalServerError), noop
+	}
 	if !ok {
 		return status(codes.BadRequest), noop
 	}
@@ -423,7 +430,10 @@ func parseAcc(v string) (sec, osc []uint16, err error) {
 func (s *Server) packRequest(peer server.Peer, m *server.Message) *server.Message {
 	q := queryParams(m.Query)
 	id := peer.Identity()
-	ep, cfg, ok := s.endpoint(id, q["ep"])
+	ep, cfg, ok, err := s.endpoint(id, q["ep"])
+	if err != nil {
+		return status(codes.InternalServerError)
+	}
 	if !ok {
 		return status(codes.BadRequest)
 	}

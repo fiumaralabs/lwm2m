@@ -449,7 +449,10 @@ func main() {
 		})
 	}
 
-	configs := bootstrap.NewMemoryConfigStore()
+	var configs leshanapi.BootstrapStore = bootstrap.NewMemoryConfigStore()
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		configs = durable.BootstrapConfigs()
+	}
 	recordSession := apiv1.NewBootstrapSessionRecorder(sessions, "default")
 	bs := bootstrap.New(bootstrap.Config{Configs: configs, OnSession: func(r bootstrap.Result) {
 		if err := recordSession(r); err != nil {
