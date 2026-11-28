@@ -390,15 +390,26 @@ func (s *Devices) PatchDevice(tenant, endpoint string, p store.DevicePatch) (sto
 	return d, err
 }
 func (s *Devices) Delete(tenant, endpoint string) error {
-	result, err := s.db.Exec("DELETE FROM devices WHERE tenant=? AND endpoint=?", tenant, endpoint)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("DELETE FROM devices WHERE tenant=? AND endpoint=?", tenant, endpoint)
 	if err != nil {
 		return err
 	}
 	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
+	if err != nil {
+		return err
+	}
+	if n == 0 {
 		return store.ErrDeviceNotFound
 	}
-	return err
+	if _, err = tx.Exec("DELETE FROM bootstrap_credentials WHERE tenant=? AND endpoint=?", tenant, endpoint); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 func (s *Devices) Seen(tenant, endpoint string, at time.Time) {
 	stamp := at.UTC().Format("2006-01-02T15:04:05.000000000Z")
