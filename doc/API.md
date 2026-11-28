@@ -268,7 +268,7 @@ Mutations are audited like `POST /v1/devices`; the scope is the same as device c
 | `ttlSeconds` | 86400 (tenant setting) | How long the operation may wait before delivery. Past it, it ends as `expired`. 0 means "now or never": an operation that cannot be sent at once ends as `expired` right away. |
 | `whenOffline` | `queue` | For a device with no registration: `queue` keeps the operation until the device registers again (within `ttlSeconds`); `reject` fails the call with 409 `not_registered`. |
 | `prefix` | none | Gateway end device (§14) |
-| `format` | none | Forces the request Content-Format (§7.3). For testing devices; normally omitted. |
+| `format` | none | Forces the request Content-Format (§7.3). For testing devices; normally omitted. A forced write or create format that requires a particular LwM2M version is rejected with 400 when no current registration establishes that version. Formats are checked again against the registration used for delivery. |
 | `accept` | none | Forces the response Content-Format |
 
 ```

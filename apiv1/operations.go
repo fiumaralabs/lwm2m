@@ -15,6 +15,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/selector"
+	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -343,7 +344,7 @@ func operationError(w http.ResponseWriter, err error) {
 		WriteProblem(w, 409, "not_registered", "Device not registered")
 	case errors.Is(err, operations.ErrConflict):
 		WriteProblem(w, 409, "already_sent", "Operation is no longer queued")
-	case errors.Is(err, operations.ErrInvalid):
+	case errors.Is(err, operations.ErrInvalid), errors.Is(err, server.ErrBadRequest):
 		WriteProblem(w, 400, "invalid_operation", "Invalid operation")
 	default:
 		WriteProblem(w, 500, "internal_error", "Cannot process operation")

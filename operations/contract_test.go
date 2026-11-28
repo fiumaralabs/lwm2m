@@ -18,8 +18,7 @@ func TestContractEncoding(t *testing.T) {
 		{"kind", "", `{"path":"/1/0/1","values":[{"path":"/1/0/1","type":"bogus","value":42}]}`},
 		{"automatic", "", `{"path":"/1/0/1","values":[{"path":"/3/0/0","type":"string","value":"outside target"}]}`},
 		{"value", "", `{"path":"/1/0/1","values":[{"path":"/1/0/1","type":"integer","value":"bad"}]}`},
-		{"codec", "opaque", `{"path":"/1/0/1","values":[{"path":"/1/0/1","type":"integer","value":42}]}`},
-		{"unknown", "bogus", `{"path":"/1/0/1","values":[{"path":"/1/0/1","type":"integer","value":42}]}`},
+		{"codec", "opaque", `{"mode":"replace","path":"/1/0/1","values":[{"path":"/1/0/1","type":"integer","value":42}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := setup(t, operations.ExecutorOptions{})
@@ -131,5 +130,34 @@ func TestContractSessionEnd(t *testing.T) {
 			}
 			h.wait(t, queued, operations.Succeeded)
 		})
+	}
+}
+
+func TestUnknownWriteFormatRejectedBeforeQueue(t *testing.T) {
+	h := setup(t, operations.ExecutorOptions{})
+	c := h.register(t)
+	o := operations.New("t", "dev", "write", json.RawMessage(`{"path":"/1/0/1","values":[{"path":"/1/0/1","type":"integer","value":42}]}`), nil, time.Now())
+	o.Format = "bogus"
+	if _, err := h.e.Submit(h.ctx, "t", o); !errors.Is(err, operations.ErrInvalid) {
+		t.Fatalf("got %v", err)
+	}
+	if len(c.Requests()) != 0 {
+		t.Fatal("invalid format reached client")
+	}
+}
+
+func TestForcedFormatRecheckedAfterVersionTransition(t *testing.T) {
+	h := setup(t, operations.ExecutorOptions{}, func(c *server.Config) { c.QueueAwake = time.Nanosecond })
+	h.register(t, testclient.Config{Version: "1.2", Queue: true})
+	time.Sleep(time.Millisecond)
+	o := operations.New("t", "dev", "write", json.RawMessage(`{"path":"/1/0","mode":"replace","values":[{"path":"/1/0/1","type":"integer","value":42}]}`), nil, time.Now())
+	o.Format = "lwm2m-cbor"
+	if got, err := h.e.Submit(h.ctx, "t", o); err != nil || got.Status != operations.Queued {
+		t.Fatalf("submit: %+v %v", got, err)
+	}
+	replacement := h.register(t, testclient.Config{Version: "1.1"})
+	h.wait(t, o, operations.Failed)
+	if len(replacement.Requests()) != 0 {
+		t.Fatal("invalid format reached replacement")
 	}
 }

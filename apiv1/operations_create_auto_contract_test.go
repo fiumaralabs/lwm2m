@@ -59,3 +59,30 @@ func TestOperationCreateClientAssignedInstance(t *testing.T) {
 		t.Fatalf("wrong create payload: %+v %v", records, err)
 	}
 }
+
+func TestOperationRejectsForcedInstanceText(t *testing.T) {
+	keys := deviceKeys()
+	entry := keys.entries["test"]
+	entry.scopes += "operations:write,"
+	keys.entries["test"] = entry
+	st := memory.NewOperations()
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	executor := operations.NewExecutor(srv, st, operations.ExecutorOptions{})
+	defer executor.Close()
+	h := New(Options{Keys: keys, Server: srv, Operations: st, Executor: executor})
+	deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"pump"}`)
+	peer := &autoCreatePeer{}
+	resp, after := srv.HandleUplink(peer, &server.Message{Code: codes.POST, Path: "/rd", Query: []string{"ep=pump", "lwm2m=1.1", "lt=300"}, Payload: []byte("</3303/0>")})
+	after()
+	if resp.Code != codes.Created {
+		t.Fatalf("register: %+v", resp)
+	}
+	w := deviceRequest(h, "POST", "/v1/devices/pump/operations", `{"type":"write","path":"/3303/0","format":"text","values":[{"path":"/3303/0/5700","type":"float","value":23}]}`)
+	if w.Code != 400 || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/problem+json") {
+		t.Fatalf("POST: %d %s %s", w.Code, w.Header().Get("Content-Type"), w.Body.String())
+	}
+	if peer.req != nil {
+		t.Fatal("invalid write reached device")
+	}
+}
