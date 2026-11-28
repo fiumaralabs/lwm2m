@@ -122,6 +122,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	var firmwareStore apiv1.FirmwareStore
 	var firmwareUpdates apiv1.FirmwareUpdateStore
 	var hooks store.Webhooks = &memory.Webhooks{}
+	var deliveryStore store.WebhookDeliveries
 	var settings store.Settings
 	var models apiv1.ModelStore
 	var profiles apiv1.DeviceProfileStore
@@ -138,6 +139,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		firmwareStore = durable.Firmware()
 		firmwareUpdates = durable.FirmwareUpdates()
 		hooks = durable.Webhooks()
+		deliveryStore = durable.WebhookDeliveries()
 		settings = durable.Settings()
 		models = durable.Models()
 		profiles = durable.DeviceProfiles()
@@ -146,7 +148,11 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		trustAnchors = anchors
 		estRotator = anchors
 	}
-	hooks, deliveryStore := memory.NewWebhookDeliveryStores(hooks)
+	if deliveryStore == nil {
+		var memoryDeliveries *memory.WebhookDeliveries
+		hooks, memoryDeliveries = memory.NewWebhookDeliveryStores(hooks)
+		deliveryStore = memoryDeliveries
+	}
 	deliveries := obs.Process.WebhookDeliveries(deliveryStore)
 	var executor *operations.Executor
 	var observations *apiv1.ObservationDelivery
