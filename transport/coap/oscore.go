@@ -35,9 +35,10 @@ type OSCORE struct {
 	*oscore.Responder // contexts, Echo freshness, Appendix B.2 (shared with the Bootstrap-Server)
 	b                 *Binding
 
-	mu    sync.Mutex
-	obs   map[string]*oscoreObs // token of an Observe registration
-	peers sync.Map              // oscorePeerKey -> *oscorePeer
+	mu     sync.Mutex
+	obs    map[string]*oscoreObs // token of an Observe registration
+	peers  sync.Map              // oscorePeerKey -> *oscorePeer
+	peerMu sync.Mutex            // serializes context changes and peer insertion
 }
 
 type oscoreObs struct {
@@ -75,7 +76,38 @@ func (o *OSCORE) Put(ep string, p oscore.Params) error {
 	if ep == "" {
 		ep = string(p.RecipientID)
 	}
-	return o.Responder.Put(ep, p)
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
+	old, _ := o.Get(ep)
+	if err := o.Responder.Put(ep, p); err != nil {
+		return err
+	}
+	o.dropPeers(old)
+	return nil
+}
+
+// Remove deletes the context of ep and its cached peers.
+func (o *OSCORE) Remove(ep string) bool {
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
+	old, _ := o.Get(ep)
+	removed := o.Responder.Remove(ep)
+	if removed {
+		o.dropPeers(old)
+	}
+	return removed
+}
+
+func (o *OSCORE) dropPeers(old *oscore.Entry) {
+	if old == nil {
+		return
+	}
+	o.peers.Range(func(key, _ any) bool {
+		if key.(oscorePeerKey).e == old {
+			o.peers.Delete(key)
+		}
+		return true
+	})
 }
 
 // Context returns the security context of ep.
@@ -328,6 +360,8 @@ type oscorePeerKey struct {
 }
 
 func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
 	k := oscorePeerKey{cc, e}
 	if p, ok := o.peers.Load(k); ok {
 		return p.(*oscorePeer)
@@ -344,7 +378,11 @@ func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
 		defer cc.ReleaseMessage(res)
 		return PoolToMessage(res)
 	}
-	p, loaded := o.peers.LoadOrStore(k, &oscorePeer{base: o.b.peerOf(cc), do: do, o: o, e: e})
+	peer := &oscorePeer{base: o.b.peerOf(cc), do: do, o: o, e: e}
+	if current, ok := o.Get(e.Name); !ok || current != e {
+		return peer
+	}
+	p, loaded := o.peers.LoadOrStore(k, peer)
 	if !loaded {
 		go func() {
 			<-cc.Context().Done()
@@ -355,9 +393,14 @@ func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
 }
 
 // wirePeer is peer for a CoAPWire.
-// ponytail: wire peers live as long as the server; a replaced context leaves its old peer behind (one per Put).
 func (o *OSCORE) wirePeer(w CoAPWire, e *oscore.Entry) *oscorePeer {
-	p, _ := o.peers.LoadOrStore(oscorePeerKey{w, e}, &oscorePeer{base: w, do: w.ExchangeCoAP, o: o, e: e})
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
+	peer := &oscorePeer{base: w, do: w.ExchangeCoAP, o: o, e: e}
+	if current, ok := o.Get(e.Name); !ok || current != e {
+		return peer
+	}
+	p, _ := o.peers.LoadOrStore(oscorePeerKey{w, e}, peer)
 	return p.(*oscorePeer)
 }
 
