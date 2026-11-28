@@ -622,8 +622,16 @@ func encodePaths(reg *Registration, cf lwm2m.ContentFormat, paths []lwm2m.Path) 
 // ReadComposite reads several paths with one FETCH on / (DM-12). The
 // request goes to the root with no Uri-Path or Uri-Query (C12).
 func (s *Server) ReadComposite(ctx context.Context, ep string, paths []lwm2m.Path, o CompositeOptions) (*Response, error) {
+	return s.ReadCompositeWithPrefix(ctx, ep, paths, o, "")
+}
+
+// ReadCompositeWithPrefix targets an end device of a gateway.
+func (s *Server) ReadCompositeWithPrefix(ctx context.Context, ep string, paths []lwm2m.Path, o CompositeOptions, prefix string) (*Response, error) {
 	reg, err := s.lookup(ep)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
 		return nil, err
 	}
 	for _, p := range paths {
@@ -635,18 +643,34 @@ func (s *Server) ReadComposite(ctx context.Context, ep string, paths []lwm2m.Pat
 	if !compositeAccept[acc] {
 		return nil, fmt.Errorf("%w: composite responses are LwM2M CBOR or SenML, not %v", ErrBadRequest, acc)
 	}
-	body, err := encodePaths(reg, reqCF, paths)
+	pathReg := *reg
+	if prefix != "" {
+		pathReg.RootPath += "/" + prefix
+	}
+	body, err := encodePaths(&pathReg, reqCF, paths)
 	if err != nil {
 		return nil, err
 	}
-	return s.exchange(ctx, reg, request{method: codeFETCH, path: lwm2m.Root, cf: &reqCF, accept: &acc, body: body, schemaOf: lwm2m.Root})
+	r, err := s.exchange(ctx, reg, request{method: codeFETCH, path: lwm2m.Root, cf: &reqCF, accept: &acc, body: body, schemaOf: lwm2m.Root})
+	if r != nil {
+		r.DecodeErr = errors.Join(r.DecodeErr, ownPrefix(r.Nodes, prefix))
+	}
+	return r, err
 }
 
 // WriteComposite writes nodes at several paths atomically with iPATCH on /
 // (DM-12).
 func (s *Server) WriteComposite(ctx context.Context, ep string, nodes []lwm2m.Node, format *lwm2m.ContentFormat) (*Response, error) {
+	return s.WriteCompositeWithPrefix(ctx, ep, nodes, format, "")
+}
+
+// WriteCompositeWithPrefix targets an end device of a gateway.
+func (s *Server) WriteCompositeWithPrefix(ctx context.Context, ep string, nodes []lwm2m.Node, format *lwm2m.ContentFormat, prefix string) (*Response, error) {
 	reg, err := s.lookup(ep)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
 		return nil, err
 	}
 	if err := CheckForcedWriteFormat(reg, lwm2m.Root, nodes, format, true, true, false); err != nil {
@@ -668,7 +692,13 @@ func (s *Server) WriteComposite(ctx context.Context, ep string, nodes []lwm2m.No
 	if err != nil {
 		return nil, err
 	}
-	c = codec.WithRoot(c, reg.RootPath) // GEN-08
+	if prefix != "" {
+		nodes = append([]lwm2m.Node(nil), nodes...)
+		if err := ownPrefix(nodes, prefix); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrBadRequest, err)
+		}
+	}
+	c = codec.WithRoot(c, reg.RootPath) // GEN-08 and GW §9
 	body, err := c.Encode(lwm2m.Root, nodes)
 	if err != nil {
 		return nil, err

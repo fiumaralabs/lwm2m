@@ -246,7 +246,7 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		}
 	}
 	paths := q.Paths
-	if o.Prefix != "" && !(o.Type == "read" && len(paths) <= 1 || o.Type == "write" && q.Path != "" || o.Type == "discover" || o.Type == "execute" || o.Type == "delete" || o.Type == "create") {
+	if o.Prefix != "" && !(o.Type == "read" || o.Type == "write" || o.Type == "discover" || o.Type == "execute" || o.Type == "delete" || o.Type == "create") {
 		return Operation{}, &ErrPrefixUnsupported{Type: o.Type}
 	}
 	if o.Type != "read" {
@@ -527,7 +527,7 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 		if o.Type == "create" {
 			r, err = e.srv.CreateWithPrefix(ctx, o.Device, p, nodes, format(o.Format), o.Prefix)
 		} else if q.Path == "" {
-			r, err = e.srv.WriteComposite(ctx, o.Device, nodes, format(o.Format))
+			r, err = e.srv.WriteCompositeWithPrefix(ctx, o.Device, nodes, format(o.Format), o.Prefix)
 		} else {
 			r, err = e.srv.Write(ctx, o.Device, p, nodes, server.WriteOptions{Mode: mode, Format: format(o.Format), Prefix: o.Prefix})
 		}
@@ -578,7 +578,7 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 				p, _ := lwm2m.ParsePath(s)
 				paths = append(paths, p)
 			}
-			r, err = e.srv.ReadComposite(ctx, o.Device, paths, server.CompositeOptions{Accept: format(o.Accept)})
+			r, err = e.srv.ReadCompositeWithPrefix(ctx, o.Device, paths, server.CompositeOptions{Accept: format(o.Accept)}, o.Prefix)
 		} else {
 			r, err = e.srv.Read(ctx, o.Device, p, server.ReadOptions{Accept: format(o.Accept), Prefix: o.Prefix})
 		}

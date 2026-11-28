@@ -3,10 +3,12 @@ package apiv1
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
+	"github.com/fiumaralabs/lwm2m/codec/senml"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/memory"
@@ -38,7 +40,37 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 	defer c.Close()
 	c.Set(lwm2m.MustParsePath("/25/0/0"), lwm2m.String("device"))
 	c.Set(lwm2m.MustParsePath("/25/0/1"), lwm2m.String("d01"))
+	var endDeviceValue atomic.Int64
 	c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
+		if r.Path == "/" && (r.Code == 5 || r.Code == 7) {
+			records, err := senml.CBOR.DecodeRecords(r.Body)
+			if err != nil || len(records) == 0 {
+				return codes.BadRequest, nil, nil, true
+			}
+			base := ""
+			for _, record := range records {
+				if record.BaseName != "" {
+					base = record.BaseName
+				}
+				if !strings.HasPrefix(base+record.Name, "/d01/") {
+					return codes.NotFound, nil, nil, true
+				}
+			}
+			if r.Code == 5 {
+				f := lwm2m.FormatSenMLCBOR
+				body, err := senml.CBOR.Encode(lwm2m.Root, []lwm2m.Node{{Prefix: "d01", Path: lwm2m.MustParsePath("/1/0/1"), Value: lwm2m.Integer(endDeviceValue.Load())}})
+				if err != nil {
+					panic(err)
+				}
+				return codes.Content, &f, body, true
+			}
+			nodes, err := senml.CBOR.Decode(lwm2m.Root, r.Body, nil)
+			if err != nil || len(nodes) != 1 || nodes[0].Prefix != "d01" || nodes[0].Path != lwm2m.MustParsePath("/1/0/1") {
+				return codes.BadRequest, nil, nil, true
+			}
+			endDeviceValue.Store(nodes[0].Value.Int)
+			return codes.Changed, nil, nil, true
+		}
 		if strings.HasPrefix(r.Path, "/d01/") {
 			return codes.Changed, nil, nil, true
 		}
@@ -59,6 +91,8 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 		{"delete", `{"type":"delete","prefix":"d01","path":"/3303/0"}`, "/d01/3303/0"},
 		{"create-explicit", `{"type":"create","prefix":"d01","path":"/3303","values":[{"path":"/3303/0/5700","type":"float","value":1}]}`, "/d01/3303"},
 		{"create-auto", `{"type":"create","prefix":"d01","path":"/3303","values":[{"path":"/3303/5700","type":"float","value":1}]}`, "/d01/3303"},
+		{"write-composite", `{"type":"write","prefix":"d01","values":[{"path":"/1/0/1","type":"integer","value":42}]}`, "/"},
+		{"read-composite", `{"type":"read","prefix":"d01","paths":["/3/0/0","/1/0/1"]}`, "/"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := deviceRequest(h, "POST", "/v1/devices/pump/operations", tc.body)
@@ -69,8 +103,27 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 			if w.Code != 200 || !containsStatus(w.Body.Bytes(), operations.Succeeded) {
 				t.Fatalf("result: %d %s", w.Code, w.Body.String())
 			}
-			if req, _ := c.LastRequest(); req.Path != tc.path {
+			req, _ := c.LastRequest()
+			if req.Path != tc.path {
 				t.Fatalf("path = %q, want %q", req.Path, tc.path)
+			}
+			if strings.HasSuffix(tc.name, "composite") {
+				records, err := senml.CBOR.DecodeRecords(req.Body)
+				if err != nil || len(records) == 0 {
+					t.Fatalf("composite payload: %v %v", records, err)
+				}
+				base := ""
+				for _, record := range records {
+					if record.BaseName != "" {
+						base = record.BaseName
+					}
+					if !strings.HasPrefix(base+record.Name, "/d01/") {
+						t.Fatalf("not routed to end device: %+v", record)
+					}
+				}
+				if tc.name == "read-composite" && !strings.Contains(w.Body.String(), `"value":42`) {
+					t.Fatalf("read result: %d %s", w.Code, w.Body.String())
+				}
 			}
 			w = deviceRequest(h, "POST", "/v1/devices/pump/operations", strings.Replace(tc.body, `"d01"`, `"unknown"`, 1))
 			if w.Code != 202 {
@@ -79,6 +132,9 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 			w = deviceRequest(h, "GET", w.Header().Get("Location")+"?wait=2", "")
 			if w.Code != 200 || !containsStatus(w.Body.Bytes(), operations.Failed) {
 				t.Fatalf("unknown result: %d %s", w.Code, w.Body.String())
+			}
+			if tc.name == "read-composite" && !strings.Contains(w.Body.String(), `"code":"transport"`) || tc.name == "write-composite" && !strings.Contains(w.Body.String(), `"code":"encode"`) {
+				t.Fatalf("unknown prefix error: %s", w.Body.String())
 			}
 			if req, _ := c.LastRequest(); req.Path != "/25" {
 				t.Fatalf("unknown prefix sent to %q", req.Path)
