@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -117,7 +118,7 @@ func (s *Server) Observe(ctx context.Context, ep string, p lwm2m.Path, o Observe
 	if err := checkAttributes(p, o.Query); err != nil {
 		return nil, nil, err // ATT-06: Observe parameters obey the same rules
 	}
-	if err := checkEndDevice(reg, o.Prefix); err != nil {
+	if err := s.checkKnownEndDevice(ctx, reg, o.Prefix); err != nil {
 		return nil, nil, err
 	}
 	ob := s.newObservation(reg, []lwm2m.Path{p}, false)
@@ -128,8 +129,16 @@ func (s *Server) Observe(ctx context.Context, ep string, p lwm2m.Path, o Observe
 
 // ObserveComposite observes several paths with FETCH on / (OBS-05).
 func (s *Server) ObserveComposite(ctx context.Context, ep string, paths []lwm2m.Path, o CompositeOptions) (*Observation, *Response, error) {
+	return s.ObserveCompositeWithPrefix(ctx, ep, paths, o, "")
+}
+
+// ObserveCompositeWithPrefix observes paths on an end device of a gateway.
+func (s *Server) ObserveCompositeWithPrefix(ctx context.Context, ep string, paths []lwm2m.Path, o CompositeOptions, prefix string) (*Observation, *Response, error) {
 	reg, err := s.lookup(ep)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
 		return nil, nil, err
 	}
 	for _, p := range paths {
@@ -141,14 +150,22 @@ func (s *Server) ObserveComposite(ctx context.Context, ep string, paths []lwm2m.
 	if !compositeAccept[acc] {
 		return nil, nil, fmt.Errorf("%w: composite notifications are LwM2M CBOR or SenML, not %v", ErrBadRequest, acc)
 	}
-	body, err := encodePaths(reg, reqCF, paths)
+	pathReg := *reg
+	if prefix != "" {
+		pathReg.RootPath += "/" + prefix
+	}
+	body, err := encodePaths(&pathReg, reqCF, paths)
 	if err != nil {
 		return nil, nil, err
 	}
 	ob := s.newObservation(reg, paths, true)
-	ob.Format, ob.Accept = reqCF, &acc
+	ob.Format, ob.Accept, ob.Prefix = reqCF, &acc, prefix
 	zero := uint32(0)
-	return s.startObservation(ctx, reg, ob, request{method: codeFETCH, path: lwm2m.Root, cf: &reqCF, accept: &acc, body: body, observe: &zero, token: ob.token, schemaOf: lwm2m.Root})
+	ob, resp, err := s.startObservation(ctx, reg, ob, request{method: codeFETCH, path: lwm2m.Root, cf: &reqCF, accept: &acc, body: body, observe: &zero, token: ob.token, schemaOf: lwm2m.Root})
+	if resp != nil {
+		resp.DecodeErr = errors.Join(resp.DecodeErr, ownPrefix(resp.Nodes, prefix))
+	}
+	return ob, resp, err
 }
 
 func (s *Server) newObservation(reg *Registration, paths []lwm2m.Path, composite bool) *Observation {
@@ -202,7 +219,11 @@ func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active 
 	}
 	one := uint32(1)
 	if ob.Composite {
-		body, err := encodePaths(reg, ob.Format, ob.Paths) // exactly the same list (OBS-05)
+		pathReg := *reg
+		if ob.Prefix != "" {
+			pathReg.RootPath += "/" + ob.Prefix
+		}
+		body, err := encodePaths(&pathReg, ob.Format, ob.Paths) // exactly the same list (OBS-05)
 		if err != nil {
 			return nil, err
 		}
