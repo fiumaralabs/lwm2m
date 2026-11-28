@@ -96,6 +96,9 @@ var registrationsMigration string
 //go:embed 034_webhook_deliveries.sql
 var webhookDeliveriesMigration string
 
+//go:embed 035_state.sql
+var stateMigration string
+
 type Devices struct {
 	db               *sql.DB
 	registrations    *Registrations
@@ -316,6 +319,9 @@ func (s *Devices) migrate() error {
 		return err
 	}
 	if _, err = tx.Exec(webhookDeliveriesMigration); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(stateMigration); err != nil {
 		return err
 	}
 	return tx.Commit()

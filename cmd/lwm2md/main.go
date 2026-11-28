@@ -156,7 +156,10 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	deliveries := obs.Process.WebhookDeliveries(deliveryStore)
 	var executor *operations.Executor
 	var observations *apiv1.ObservationDelivery
-	state := &memory.State{}
+	var state store.State = &memory.State{}
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		state = durable.State()
+	}
 
 	onQueued := cfg.OnQueued
 	cfg.OnQueued = func(r *server.Registration) {
