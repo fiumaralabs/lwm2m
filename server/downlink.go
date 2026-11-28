@@ -300,7 +300,10 @@ func (s *Server) Write(ctx context.Context, ep string, p lwm2m.Path, nodes []lwm
 }
 
 // CheckForcedWriteFormat checks protocol legality, not advertised preferences.
+// Explicit OMA JSON is also permitted as a compatibility override for older
+// implementations, even for 1.1+ clients. Automatic selection remains strict.
 // An unknown version rejects formats that require a known client version.
+// legacyLeshanJSON is retained for callers that opt into historical Leshan writes.
 func CheckForcedWriteFormat(reg *Registration, p lwm2m.Path, nodes []lwm2m.Node, format *lwm2m.ContentFormat, multiOnly, composite, legacyLeshanJSON bool) error {
 	if format == nil {
 		return nil
@@ -314,7 +317,9 @@ func CheckForcedWriteFormat(reg *Registration, p lwm2m.Path, nodes []lwm2m.Node,
 	if composite {
 		valid = version != "" && version != "1.0" && (valid || version == "1.2" && (f == lwm2m.FormatLwM2MCBOR || f == lwm2m.FormatSenMLETCHJSON || f == lwm2m.FormatSenMLETCHCBOR))
 	} else {
-		valid = valid || f == lwm2m.FormatTLV || legacyLeshanJSON && f == lwm2m.FormatOMAJSON || version == "1.2" && f == lwm2m.FormatLwM2MCBOR
+		// Explicit OMA JSON is a compatibility override for clients that accept it,
+		// including 1.1+ peers; automatic selection still follows FMT-10.
+		valid = valid || f == lwm2m.FormatTLV || f == lwm2m.FormatOMAJSON || version == "1.2" && f == lwm2m.FormatLwM2MCBOR
 		valid = valid || !multiOnly && singleValue(p, nodes) && (f == lwm2m.FormatText || f == lwm2m.FormatOpaque || f == lwm2m.FormatCBOR)
 	}
 	if !valid {
