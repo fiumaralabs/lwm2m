@@ -65,3 +65,45 @@ func TestOSCOREWirePeerTrafficAfterReplacement(t *testing.T) {
 		}
 	}
 }
+
+func TestOSCOREWirePeerCleanupIsolation(t *testing.T) {
+	o := &OSCORE{Responder: &oscore.Responder{}}
+	w := &cleanupWire{}
+	p := clientParams("one").Reverse()
+	if err := o.Put("one", p); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := o.Get("one")
+	o.wirePeer(w, old)
+	other := clientParams("two").Reverse()
+	if err := o.Put("two", other); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := o.Get("two")
+	otherPeer := o.wirePeer(w, second)
+	if err := o.Put("one", other); err == nil {
+		t.Fatal("duplicate recipient accepted")
+	}
+	if _, ok := o.peers.Load(oscorePeerKey{w, old}); !ok {
+		t.Fatal("failed replacement removed current peer")
+	}
+	if err := o.Put("one", p); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := o.Get("one")
+	o.wirePeer(w, current)
+	o.wirePeer(w, old)
+	if _, ok := o.peers.Load(oscorePeerKey{w, old}); ok {
+		t.Fatal("superseded peer was recached")
+	}
+	if !o.Remove("one") || o.Remove("one") {
+		t.Fatal("unexpected removal result")
+	}
+	o.wirePeer(w, current)
+	if _, ok := o.peers.Load(oscorePeerKey{w, current}); ok {
+		t.Fatal("removed peer was recached")
+	}
+	if o.wirePeer(w, second) != otherPeer {
+		t.Fatal("other endpoint peer changed")
+	}
+}
