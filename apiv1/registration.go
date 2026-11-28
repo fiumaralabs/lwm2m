@@ -107,6 +107,8 @@ func registrationView(r *server.Registration, awake bool) map[string]any {
 	}
 	identity := map[string]any{}
 	switch r.Identity.Mode {
+	case server.ModeBroker:
+		identity["mode"] = "broker"
 	case server.ModeOSCORE:
 		identity["mode"] = "oscore"
 		identity["oscoreSenderId"] = base64.StdEncoding.EncodeToString(r.Identity.OSCORESenderID)

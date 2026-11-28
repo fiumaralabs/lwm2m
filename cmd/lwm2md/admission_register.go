@@ -39,6 +39,8 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	identity.CertCN = ""
 	var credential []byte
 	switch identity.Mode {
+	case server.ModeBroker:
+		credential = []byte(identity.BrokerPrincipal)
 	case server.ModeOSCORE:
 		credential = []byte(fmt.Sprintf("%x/%x", identity.OSCOREIDContext, identity.OSCORESenderID))
 	case server.ModePSK:

@@ -184,6 +184,8 @@ The current session of a device: what it sent in its last Register and Update (C
 ```
 
 - `identity.mode` is one of `none`, `psk`, `rpk`, `x509`, `oscore`, `broker`; the fields that apply to the mode are set (`pskIdentity`, `certificateSubject`, `publicKey`, `oscoreSenderId`).
+
+`broker` means the operator enabled the trusted MQTT broker ACL contract described in `doc/config.md`; the endpoint is inferred from the topic, not supplied as a verified publisher credential. No password is exposed.
 - `contentFormats` use the names in §7.3.
 
 | Method | Path | Description |
@@ -1106,7 +1108,7 @@ The API presupposes parts of ROADMAP.md §4 that do not exist yet. In build orde
 5. **Event log.** Sequenced and retained, feeding SSE and the webhook dispatcher.
 6. **Persistent observations.** Re-established on every registration.
 7. **Server API gaps from ROADMAP.md §3.** `Prefix` on remaining gateway operations, including composite operations.
-8. **Identity modes** `oscore` and `broker` in `server.Identity` (ROADMAP.md §3).
+8. **Identity modes** `oscore` and `broker` are available in `server.Identity` (ROADMAP.md §3).
 9. **State and time series stores**, device profiles, jobs, audit log.
 
 Items 1 to 6, with devices, operations, observations, credentials and SSE, are the smallest API a console can run on. Bootstrap, firmware, webhooks, profiles, jobs and time series follow.

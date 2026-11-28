@@ -40,6 +40,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/store/memory"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
 	"github.com/fiumaralabs/lwm2m/transport/coap"
+	"github.com/fiumaralabs/lwm2m/transport/mqtt"
 	"github.com/fiumaralabs/lwm2m/webhooks"
 )
 
@@ -230,6 +231,9 @@ func main() {
 	advertiseCoAPS := flag.String("advertise-coaps", "", "device-facing CoAPS URI to advertise")
 	serverCertificate := flag.String("server-certificate", "", "path to public PEM certificate chain for /v1/info")
 	tcp := flag.String("tcp", "", "CoAP/TCP address (RFC 8323); empty disables")
+	mqttBroker := flag.String("mqtt-broker", "", "MQTT broker URI; empty disables")
+	mqttPrefix := flag.String("mqtt-prefix", "", "MQTT topic prefix")
+	mqttTrust := flag.Bool("mqtt-trust-broker-acl", false, "trust the broker to bind publisher principals to endpoint topics")
 	httpAddr := flag.String("http", ":8080", "Leshan-compatible REST address; empty disables")
 	metrics := flag.Bool("metrics", true, "expose Prometheus metrics on /metrics")
 	timeSeries := flag.Bool("timeseries", true, "enable time series (persistent with SQLite)")
@@ -347,6 +351,13 @@ func main() {
 	}
 	srv, native, executor, dispatcher := newDaemonWithAdmission(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, info)
 	cb = coap.New(srv)
+	if *mqttBroker != "" {
+		binding, err := mqtt.New(srv, mqtt.Config{Broker: *mqttBroker, Prefix: *mqttPrefix, TrustBrokerACL: *mqttTrust})
+		if err != nil {
+			log.Fatalf("MQTT binding: %v", err)
+		}
+		defer binding.Close()
+	}
 	if err := dispatcher.Start(ctx); err != nil {
 		log.Fatal(err)
 	}

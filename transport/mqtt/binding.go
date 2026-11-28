@@ -40,6 +40,12 @@ type Config struct {
 	Password string
 	TLS      *tls.Config // for mqtts
 
+	// TrustBrokerACL declares that the broker authenticates publishers and
+	// enforces that only principal P may publish to endpoint P's topic.
+	// Off by default: without this guarantee a topic is not an identity.
+	// Protect the broker connection and restrict the server's own publish access.
+	TrustBrokerACL bool
+
 	// Session, when set, supplies the MQTT CONNECT parameters as a /24
 	// MQTT Server instance would (Core E.11) and overrides ClientID,
 	// Username and Password.
@@ -200,7 +206,7 @@ func (b *Binding) peer(ep string) *peer {
 // operations only a Server sends are dropped.
 func (b *Binding) onMessage(_ paho.Client, pm paho.Message) {
 	ep, ok := strings.CutPrefix(pm.Topic(), b.base)
-	if !ok || ep == "" {
+	if !ok || ep == "" || (b.cfg.TrustBrokerACL && strings.Contains(ep, "/")) {
 		return
 	}
 	m, err := unwrap(pm.Payload(), b.key(ep))
@@ -385,9 +391,11 @@ func (a addr) String() string  { return string(a) }
 func (p *peer) Binding() string      { return "M" }
 func (p *peer) RemoteAddr() net.Addr { return addr(p.b.Topic(p.ep)) }
 
-// Identity: the broker, not the Server, authenticates MQTT clients, so the
-// Server only knows the topic the client speaks on.
+// Identity infers the principal from the topic only under the trusted ACL contract.
 func (p *peer) Identity() server.Identity {
+	if p.b.cfg.TrustBrokerACL {
+		return server.Identity{Mode: server.ModeBroker, BrokerPrincipal: p.ep}
+	}
 	return server.Identity{Mode: server.ModeNoSec, Addr: "mqtt:" + p.b.Topic(p.ep)}
 }
 
