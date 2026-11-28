@@ -20,7 +20,10 @@ func TestForcedWriteFormatValidation(t *testing.T) {
 	}{
 		{"write-instance-text", "1.0", "write", "/1/0", lwm2m.FormatText, false},
 		{"write-instance-tlv", "1.0", "write", "/1/0", lwm2m.FormatTLV, true},
-		{"write-instance-oma-json", "1.0", "write", "/1/0", lwm2m.FormatOMAJSON, false},
+		{"write-instance-oma-json", "1.0", "write", "/1/0", lwm2m.FormatOMAJSON, true},
+		{"write-resource-oma-json", "1.1", "write", "/1/0/1", lwm2m.FormatOMAJSON, true},
+		{"write-resource-legacy-oma-json", "1.1", "write", "/1/0/1", lwm2m.FormatLegacyOMAJSON, true},
+		{"composite-oma-json", "1.1", "composite", "/", lwm2m.FormatOMAJSON, false},
 		{"write-instance-cbor-old", "1.1", "write", "/1/0", lwm2m.FormatLwM2MCBOR, false},
 		{"write-instance-cbor", "1.2", "write", "/1/0", lwm2m.FormatLwM2MCBOR, true},
 		{"write-resource-text", "1.1", "write", "/1/0/1", lwm2m.FormatText, true},
