@@ -80,6 +80,7 @@ func (a *block1Assembler) handle(req *pool.Message, cc *client.Conn) bool {
 		limit = maxBlock1Body
 	}
 	if num == 0 && !more && uint64(len(payload)) <= limit {
+		req.SetBody(bytes.NewReader(payload))
 		return false
 	}
 	now := time.Now()
