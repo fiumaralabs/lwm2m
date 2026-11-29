@@ -495,6 +495,7 @@ func main() {
 	})
 
 	probes := obs.New(nil, func() int { return len(srv.Store().All()) }, *metrics, &obs.Process)
+	probes.SetQueueDepth(executor.QueueDepth)
 	var servers []*http.Server
 	serve := func(name, addr string, h http.Handler) {
 		if addr == "" {

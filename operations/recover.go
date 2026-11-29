@@ -16,6 +16,25 @@ type Recoverer interface {
 var ErrRecoveryUnsupported = errors.New("operations: store does not support recovery")
 var ErrClosed = errors.New("operations: executor closed")
 
+// QueueDepth returns the number of operations waiting to be dispatched.
+func (e *Executor) QueueDepth(ctx context.Context) (int, error) {
+	r, ok := e.st.(Recoverer)
+	if !ok {
+		return 0, ErrRecoveryUnsupported
+	}
+	rows, err := r.Unfinished(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, o := range rows {
+		if o.Status == Queued {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // Close cancels delivery, stops scheduling and waits for all delivery workers.
 func (e *Executor) Close() error {
 	e.mu.Lock()
