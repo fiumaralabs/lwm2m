@@ -21,7 +21,6 @@ import (
 	"math/big"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
@@ -49,9 +48,6 @@ type CA struct {
 	Key      crypto.Signer
 	Validity time.Duration    // default 1 year
 	Now      func() time.Time // default time.Now
-
-	mu     sync.Mutex
-	serial int64
 }
 
 // NewTestCA returns a self-signed ECDSA P-256 CA (RFC 9148 §3: secp256r1
@@ -78,7 +74,7 @@ func NewTestCA(cn string) (*CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &CA{Cert: cert, Key: key, serial: 1}, nil
+	return &CA{Cert: cert, Key: key}, nil
 }
 
 // Issue signs a client certificate for a verified CSR: the CSR's subject,
@@ -92,10 +88,10 @@ func (ca *CA) Issue(csr *x509.CertificateRequest) (*x509.Certificate, error) {
 	if validity == 0 {
 		validity = 365 * 24 * time.Hour
 	}
-	ca.mu.Lock()
-	ca.serial++
-	serial := big.NewInt(ca.serial)
-	ca.mu.Unlock()
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 159))
+	if err != nil {
+		return nil, err
+	}
 	t := now()
 	tmpl := &x509.Certificate{
 		SerialNumber:   serial,

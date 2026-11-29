@@ -202,8 +202,9 @@ func FromPool(m *pool.Message) (*server.Message, error) {
 
 // Binding serves the CoAP bindings of one Server.
 type Binding struct {
-	srv    *server.Server
-	router *mux.Router
+	srv        *server.Server
+	router     *mux.Router
+	dtlsRouter *mux.Router
 
 	mu      sync.Mutex
 	udp     []*udpServer.Server
@@ -229,7 +230,14 @@ func New(srv *server.Server) *Binding {
 	b := &Binding{srv: srv}
 	b.router = mux.NewRouter()
 	b.router.DefaultHandle(mux.HandlerFunc(b.serveCoAP))
+	b.dtlsRouter = mux.NewRouter()
+	b.dtlsRouter.DefaultHandle(mux.HandlerFunc(b.serveCoAP))
 	return b
+}
+
+// MountDTLS registers a route only on DTLS listeners. Call before ListenDTLS.
+func (b *Binding) MountDTLS(path string, h mux.Handler) error {
+	return b.dtlsRouter.Handle(path, h)
 }
 
 // requestTimeout bounds block-wise transfers: the core's RequestTimeout.
@@ -345,7 +353,7 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(
-		options.WithMux(b.router),
+		options.WithMux(b.dtlsRouter),
 		options.WithBlockwise(true, BlockSZX, b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		b.monitor(),
