@@ -14,6 +14,14 @@ import (
 	tcpServer "github.com/plgd-dev/go-coap/v3/tcp/server"
 )
 
+func bootstrapTCPAddress(addr string, cfg *tls.Config) string {
+	port := "5683"
+	if cfg != nil {
+		port = "5684"
+	}
+	return coap.WithPort(addr, port)
+}
+
 // ListenTLS serves the Bootstrap interface over CoAP over TLS (coaps+tcp,
 // RFC 8323, binding T) on addr. For X.509 clients set ClientAuth to
 // tls.RequireAndVerifyClientCert with ClientCAs: only a verified chain is
@@ -21,8 +29,10 @@ import (
 // nor raw public keys (RFC 7250), so over TLS the BS bootstraps
 // certificate clients; PSK clients use DTLS (ListenDTLS; RPK is not
 // available, BS-10). A nil
-// cfg serves plain TCP (coap+tcp, NoSec).
+// cfg serves plain TCP (coap+tcp, NoSec). Addresses without a port default
+// to 5684 for TLS and 5683 for plain TCP.
 func (s *Server) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
+	addr = bootstrapTCPAddress(addr, cfg)
 	var l interface {
 		tcpServer.Listener
 		Addr() net.Addr

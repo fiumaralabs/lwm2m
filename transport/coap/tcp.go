@@ -31,8 +31,8 @@ func (b *Binding) peerOf(cc mux.Conn) server.Peer {
 	return b.peer(cc, "U")
 }
 
-// withPort adds the scheme's default port to an addr that has none.
-func withPort(addr, port string) string {
+// WithPort adds the scheme's default port to an addr that has none.
+func WithPort(addr, port string) string {
 	if _, _, err := net.SplitHostPort(addr); err != nil {
 		return net.JoinHostPort(addr, port)
 	}
@@ -42,7 +42,7 @@ func withPort(addr, port string) string {
 // ListenTCP serves CoAP over TCP (coap+tcp, NoSec, TCP-02) on addr, port
 // 5683 when addr has none, and returns the bound address.
 func (b *Binding) ListenTCP(addr string) (net.Addr, error) {
-	l, err := coapnet.NewTCPListener("tcp", withPort(addr, "5683"))
+	l, err := coapnet.NewTCPListener("tcp", WithPort(addr, "5683"))
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +60,7 @@ func (b *Binding) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 	if len(cfg.NextProtos) == 0 {
 		cfg.NextProtos = []string{"coap"}
 	}
-	l, err := coapnet.NewTLSListener("tcp", withPort(addr, "5684"), cfg)
+	l, err := coapnet.NewTLSListener("tcp", WithPort(addr, "5684"), cfg)
 	if err != nil {
 		return nil, err
 	}
