@@ -33,9 +33,22 @@ func (s *Events) now() time.Time {
 func (s *Events) trim(tx *sql.Tx, tenant string, now time.Time) error {
 	retention := s.Retention
 	if retention <= 0 {
-		retention = 7 * 24 * time.Hour
+		v, err := readSettings(tx, tenant)
+		if err != nil {
+			return err
+		}
+		const day = 24 * time.Hour
+		if v.Events.RetentionDays > int64((1<<63-1)/day) {
+			retention = 1<<63 - 1
+		} else {
+			retention = time.Duration(v.Events.RetentionDays) * day
+		}
 	}
-	cutoff := now.Add(-retention).UnixNano()
+	cutoffTime := now.Add(-retention)
+	cutoff := int64(-1 << 63)
+	if cutoffTime.After(time.Unix(0, cutoff)) {
+		cutoff = cutoffTime.UnixNano()
+	}
 	if _, err := tx.Exec(`UPDATE event_heads SET low=max(low,coalesce((SELECT max(sequence) FROM events WHERE tenant=? AND stamp<?),0)) WHERE tenant=?`, tenant, cutoff, tenant); err != nil {
 		return err
 	}

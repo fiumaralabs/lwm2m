@@ -27,6 +27,19 @@ func TestEventsContract(t *testing.T) {
 	})
 }
 
+func TestEventsTenantRetention(t *testing.T) {
+	storetest.EventRetention(t, func(t *testing.T, now *time.Time) (store.Events, store.Settings) {
+		d, err := sqlite.Open(filepath.Join(t.TempDir(), "retention.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = d.Close() })
+		events := d.Events()
+		events.Clock = func() time.Time { return *now }
+		return events, d.Settings()
+	})
+}
+
 func TestEventsExpiryReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "expiry.db")
 	d, err := sqlite.Open(path)
