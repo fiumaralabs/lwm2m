@@ -60,7 +60,7 @@ func TestESTDaemonEnrolment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = db.Security().Put(server.SecurityInfo{Endpoint: "cert-pump", X509: true}); err != nil {
+	if err = db.Security().Put(server.SecurityInfo{Endpoint: "cert-pump", PSKIdentity: "cert-pump-id", PSKKey: psk}); err != nil {
 		t.Fatal(err)
 	}
 	serverKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -164,12 +164,20 @@ func TestESTDaemonEnrolment(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		parsed, e := x509.ParseCertificateRequest(request)
+		enrolConn, e := dtlscoap.Dial(secure, testclient.PSKConfig("cert-pump-id", psk))
 		if e != nil {
 			t.Fatal(e)
 		}
-		issued, e := ca.Issue(parsed)
+		code, issuedDER := do(enrolConn, codes.POST, est.Root+"/sen", request)
+		enrolConn.Close()
+		if code != codes.Changed {
+			t.Fatalf("initial enrolment: %v", code)
+		}
+		issued, e := x509.ParseCertificate(issuedDER)
 		if e != nil {
+			t.Fatal(e)
+		}
+		if e = db.Security().Put(server.SecurityInfo{Endpoint: "cert-pump", X509: true}); e != nil {
 			t.Fatal(e)
 		}
 		roots := x509.NewCertPool()
@@ -214,6 +222,10 @@ func TestESTDaemonEnrolment(t *testing.T) {
 		code, _ = do(conn, codes.POST, est.Root+"/sren", request)
 		if code != codes.Forbidden {
 			t.Fatalf("old issuer after rotation: %v", code)
+		}
+		parsed, e := x509.ParseCertificateRequest(request)
+		if e != nil {
+			t.Fatal(e)
 		}
 		newCert, e := rotated.Issue(parsed)
 		if e != nil {
