@@ -126,6 +126,7 @@ var ErrConflict = errors.New("operations: operation is not queued")
 type encodeError struct{ error }
 
 // ErrPrefixUnsupported identifies an operation the server cannot route with a prefix.
+// Deprecated: all currently supported operation types accept gateway prefixes.
 type ErrPrefixUnsupported struct{ Type string }
 
 func (e *ErrPrefixUnsupported) Error() string { return "operations: prefix unsupported for " + e.Type }
@@ -249,9 +250,6 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		}
 	}
 	paths := q.Paths
-	if o.Prefix != "" && !(o.Type == "read" || o.Type == "write" || o.Type == "discover" || o.Type == "execute" || o.Type == "delete" || o.Type == "create" || o.Type == "write-attributes" || o.Type == "sync-clock") {
-		return Operation{}, &ErrPrefixUnsupported{Type: o.Type}
-	}
 	if o.Type != "read" {
 		paths = []string{q.Path}
 		if o.Type == "sync-clock" {
@@ -537,6 +535,20 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 		if o.Type == "write" && err == nil && r != nil {
 			r.Nodes = nodes
 		}
+	} else if o.Prefix != "" && strings.HasPrefix(o.Type, "set-") {
+		var rid uint16
+		var value lwm2m.Value
+		switch o.Type {
+		case "set-lifetime":
+			rid, value = 1, lwm2m.Integer(int64(*sw.LifetimeSeconds))
+		case "set-binding":
+			rid, value = 7, lwm2m.String(sw.Binding)
+		case "set-preferred-transport":
+			rid, value = 22, lwm2m.String(sw.Binding)
+		case "set-profile-hash-algorithm":
+			rid, value = 27, lwm2m.Unsigned(uint64(*sw.Suite))
+		}
+		r, err = e.srv.WriteServerResourceWithPrefix(ctx, o.Device, o.Prefix, rid, value)
 	} else if o.Type == "set-lifetime" {
 		r, err = e.srv.SetLifetime(ctx, o.Device, time.Duration(*sw.LifetimeSeconds)*time.Second)
 	} else if o.Type == "set-binding" {

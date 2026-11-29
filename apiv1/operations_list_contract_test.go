@@ -3,7 +3,6 @@ package apiv1
 import (
 	"context"
 	"encoding/json"
-	"github.com/fiumaralabs/lwm2m/server"
 	"net/url"
 	"reflect"
 	"testing"
@@ -144,32 +143,6 @@ func TestOperationsListInvalidQueriesAndScope(t *testing.T) {
 	for _, path := range []string{"/v1/operations", "/v1/devices/pump/operations"} {
 		if w := deviceRequest(h, "GET", path, ""); w.Code != 403 {
 			t.Fatal(w.Code, w.Body.String())
-		}
-	}
-}
-
-func TestOperationsPrefixUnsupported(t *testing.T) {
-	keys := deviceKeys()
-	entry := keys.entries["test"]
-	entry.scopes += "operations:write,"
-	keys.entries["test"] = entry
-	srv := server.New(server.Config{})
-	defer srv.Close()
-	st := memory.NewOperations()
-	ex := operations.NewExecutor(srv, st, operations.ExecutorOptions{})
-	h := New(Options{Keys: keys, Server: srv, Operations: st, Executor: ex})
-	deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"pump"}`)
-	for _, body := range []string{
-		`{"type":"set-lifetime","prefix":"gateway","lifetimeSeconds":300}`,
-		`{"type":"set-binding","prefix":"gateway","binding":"UQ"}`,
-		`{"type":"set-preferred-transport","prefix":"gateway","binding":"U"}`,
-		`{"type":"set-profile-hash-algorithm","prefix":"gateway","suite":0}`,
-	} {
-		w := deviceRequest(h, "POST", "/v1/devices/pump/operations", body)
-		var p struct{ Code string }
-		json.Unmarshal(w.Body.Bytes(), &p)
-		if w.Code != 501 || p.Code != "prefix_unsupported" {
-			t.Errorf("%s: %d %s", body, w.Code, w.Body.String())
 		}
 	}
 }
