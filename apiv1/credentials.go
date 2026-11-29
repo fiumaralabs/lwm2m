@@ -21,10 +21,10 @@ type credentialInput struct {
 		Identity string `json:"identity"`
 		Key      string `json:"key"`
 		Generate bool   `json:"generate"`
-	} `json:"psk"`
-	RPK    json.RawMessage `json:"rpk"`
-	X509   json.RawMessage `json:"x509"`
-	OSCORE json.RawMessage `json:"oscore"`
+	} `json:"psk,omitempty"`
+	RPK    json.RawMessage `json:"rpk,omitempty"`
+	X509   json.RawMessage `json:"x509,omitempty"`
+	OSCORE json.RawMessage `json:"oscore,omitempty"`
 }
 type credentialResponse struct {
 	PSK struct {
@@ -63,6 +63,16 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 	// The server security store is global and belongs only to ServerTenant.
 	if o.Server == nil || tenant != o.ServerTenant {
 		WriteProblem(w, 404, "not_found", "Device not found")
+		return
+	}
+	provider, supported := o.Devices.(interface {
+		OSCORECredentials() store.OSCORECredentials
+	})
+	var contexts store.OSCORECredentials
+	if supported {
+		contexts = provider.OSCORECredentials()
+	}
+	if contexts != nil && o.serveOSCORECredentials(w, r, tenant, ep, contexts) {
 		return
 	}
 	switch r.Method {
@@ -139,7 +149,15 @@ func decodePSKCredential(w http.ResponseWriter, r *http.Request) (string, string
 		WriteProblem(w, 501, "rpk_unsupported", "RPK is not supported")
 		return "", "", nil, false, false
 	}
-	if len(input.X509) > 0 || len(input.OSCORE) > 0 {
+	if len(input.X509) > 0 {
+		WriteProblem(w, 501, "security_mode_unsupported", "Security mode is not supported")
+		return "", "", nil, false, false
+	}
+	if len(input.OSCORE) > 0 {
+		if _, err := decodeOSCORECredential(input.OSCORE); err != nil {
+			WriteProblem(w, 400, "invalid_credential", "Invalid OSCORE parameters")
+			return "", "", nil, false, false
+		}
 		WriteProblem(w, 501, "security_mode_unsupported", "Security mode is not supported")
 		return "", "", nil, false, false
 	}

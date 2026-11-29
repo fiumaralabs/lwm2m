@@ -588,7 +588,7 @@ Exactly one of:
 | `x509` | `{}` | The device's certificate must chain to one of the tenant's trust anchors (§9.3) and carry the endpoint name as CN |
 | `rpk` | `publicKey` (base64 SubjectPublicKeyInfo) | 501 `rpk_unsupported` until pion/dtls supports RFC 7250 |
 
-And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`, `idContext`, `aeadAlgorithm`, `hmacAlgorithm` (Core E.9), for OSCORE alone or on top of (D)TLS.
+And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`, `idContext`, `aeadAlgorithm`, `hmacAlgorithm` (Core E.9), for OSCORE alone or on top of (D)TLS. Mixed PSK+OSCORE is pending #440 and currently returns 501 `security_mode_unsupported`. Standalone OSCORE credentials are only stored in memory and are lost on restart; they are not wired into transport and do not authenticate devices. With the SQLite device store, standalone OSCORE returns 501 rather than being stored. A successful PUT is therefore not durable provisioning or functioning OSCORE device authentication. Sender and recipient IDs must differ, and sender key tuples must be unique across the deployment.
 
 | Method | Path | Description |
 |---|---|---|
