@@ -16,6 +16,7 @@ type Counters struct {
 	operations    map[[2]string]uint64
 	durations     map[[2]string]histogram
 	deliveries    map[string]uint64
+	backlog       int64
 	registrations map[string]uint64
 }
 
@@ -121,6 +122,13 @@ func (d deliveryCounter) Append(tenant, webhook string, delivery store.WebhookDe
 	d.counters.deliveries[result]++
 }
 
+// WebhookBacklog adjusts the number of accepted, nonterminal deliveries.
+func (d deliveryCounter) WebhookBacklog(delta int64) {
+	d.counters.mu.Lock()
+	d.counters.backlog += delta
+	d.counters.mu.Unlock()
+}
+
 // WebhookDeliveries records each attempt while retaining the history store.
 func (c *Counters) WebhookDeliveries(d store.WebhookDeliveries) store.WebhookDeliveries {
 	return deliveryCounter{WebhookDeliveries: d, counters: c}
@@ -144,7 +152,9 @@ func (c *Counters) write(w io.Writer) {
 	for k, v := range c.registrations {
 		registrations[k] = v
 	}
+	backlog := c.backlog
 	c.mu.Unlock()
+	fmt.Fprintf(w, "# HELP lwm2m_webhook_backlog Webhook deliveries awaiting a terminal state.\n# TYPE lwm2m_webhook_backlog gauge\nlwm2m_webhook_backlog %d\n", backlog)
 	fmt.Fprint(w, "# HELP lwm2m_registration_events_total Registration lifecycle events.\n# TYPE lwm2m_registration_events_total counter\n")
 	for _, kind := range []string{"register", "update", "deregister", "expired"} {
 		if n := registrations[kind]; n > 0 {
