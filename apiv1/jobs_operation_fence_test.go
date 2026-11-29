@@ -2,12 +2,14 @@ package apiv1_test
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
 	. "github.com/fiumaralabs/lwm2m/apiv1"
+	"github.com/fiumaralabs/lwm2m/internal/id"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/memory"
@@ -36,11 +38,12 @@ func TestConcurrentJobOperationFence(t *testing.T) {
 			start := make(chan struct{})
 			tasks := make([]JobTask, 2)
 			errs := make([]error, 2)
+			created := time.UnixMilli(1700000000123).UTC()
 			for i := range tasks {
 				ex := operations.NewExecutor(srv, ops, operations.ExecutorOptions{})
 				defer ex.Close()
 				jobs := NewMemoryJobStore()
-				job := Job{ID: "job", Target: JobTarget{Devices: []string{"dev"}}, Action: JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+				job := Job{ID: "job", CreatedAt: created, Target: JobTarget{Devices: []string{"dev"}}, Action: JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
 				if err := jobs.Create("tenant", job); err != nil {
 					t.Fatal(err)
 				}
@@ -67,6 +70,10 @@ func TestConcurrentJobOperationFence(t *testing.T) {
 			}
 			if tasks[0].Status != "running" || tasks[1].Status != "running" || tasks[0].Operation == "" || tasks[0].Operation != tasks[1].Operation {
 				t.Errorf("tasks: %+v", tasks)
+			}
+			identity, _ := json.Marshal([]any{"job", "dev", tasks[0].Step})
+			if want := id.Deterministic("op", created, identity); tasks[0].Operation != want {
+				t.Errorf("operation ID = %q, want %q", tasks[0].Operation, want)
 			}
 			stored, _, err := ops.List(ctx, "tenant", operations.ListFilter{}, "", 10)
 			if err != nil {

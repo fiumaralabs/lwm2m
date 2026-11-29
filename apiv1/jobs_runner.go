@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/internal/id"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/store"
 )
@@ -189,7 +190,7 @@ func (r JobRunner) Tick(ctx context.Context) error {
 					}{input.Paths, input.Path, input.Depth, input.Values, input.Mode, input.Arguments, input.Attributes})
 					op := operations.New(tenant, task.Device, input.Type, request, input.TTL, now)
 					identity, _ := json.Marshal([]any{job.ID, task.Device, task.Step})
-					op.ID = fmt.Sprintf("op_%x", sha256.Sum256(identity))
+					op.ID = id.Deterministic("op", job.CreatedAt, identity)
 					op.Job = &job.ID
 					if job.Action.ProfileApply != nil {
 						step := task.Step
