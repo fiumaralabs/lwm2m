@@ -8,6 +8,32 @@ import (
 	"time"
 )
 
+func TestDeterministic(t *testing.T) {
+	stamp := time.UnixMilli(1700000000123)
+	first := Deterministic("op", stamp, []byte("job-device-step"))
+	if first != Deterministic("op", stamp, []byte("job-device-step")) {
+		t.Fatal("same input produced different IDs")
+	}
+	if first == Deterministic("op", stamp, []byte("another step")) {
+		t.Fatal("different seeds produced the same ID")
+	}
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	if len(first) != 29 || !strings.HasPrefix(first, "op_") {
+		t.Fatalf("invalid prefixed ULID: %q", first)
+	}
+	value := new(big.Int)
+	for _, c := range first[3:] {
+		n := strings.IndexRune(alphabet, c)
+		if n < 0 {
+			t.Fatalf("invalid ULID character: %c", c)
+		}
+		value.Lsh(value, 5).Or(value, big.NewInt(int64(n)))
+	}
+	if value.BitLen() > 128 || new(big.Int).Rsh(value, 80).Int64() != stamp.UnixMilli() {
+		t.Fatalf("invalid ULID timestamp: %q", first)
+	}
+}
+
 func TestNew(t *testing.T) {
 	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 	before := time.Now().UnixMilli()

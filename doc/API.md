@@ -21,7 +21,7 @@ It replaces nothing: `leshanapi` stays, only so the Zephyr interop suite runs un
 | Encoding | JSON, UTF-8, `camelCase` field names. Unknown request fields are rejected (400), so typos fail. |
 | Times | RFC 3339 strings in UTC with optional fraction, e.g. `2026-10-08T10:00:00.250Z`. |
 | Durations | Integer seconds, with field names ending in `Seconds` (`ttlSeconds`, `lifetimeSeconds`). The LwM2M attribute names (`pmin`, `pmax`, ...) keep their spec names and are also seconds. |
-| IDs | Server-generated IDs are prefixed ULIDs: `op_01J9...`, `obs_...`, `fw_...`, `job_...`, `evt_...`, `key_...`, `wh_...`. They sort by creation time. |
+| IDs | Server-generated IDs are prefixed ULIDs: `op_01J9...`, `obs_...`, `fw_...`, `job_...`, `evt_...`, `key_...`, `wh_...`. They sort by creation time. Job-dispatched operation IDs are deterministic ULIDs timestamped at job creation so retries are idempotent. |
 | Devices | A device is addressed by its LwM2M endpoint name, percent-encoded in the path: `/v1/devices/urn:imei:350000000000001`. A `/` in an endpoint name is sent as `%2F`. |
 | LwM2M paths | In request and response bodies, never in URLs: `"/3/0/1"`. A gateway end device is addressed with a separate `prefix` field (§14). |
 | Pagination | `?limit=` (default 50, max 500) and `?cursor=`. Responses are `{"items": [...], "nextCursor": "..."}`; no `nextCursor` means the last page. |

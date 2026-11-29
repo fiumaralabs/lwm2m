@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/internal/id"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/store"
 )
@@ -188,6 +189,8 @@ func (r JobRunner) Tick(ctx context.Context) error {
 						Attributes map[string]json.RawMessage `json:"attributes,omitempty"`
 					}{input.Paths, input.Path, input.Depth, input.Values, input.Mode, input.Arguments, input.Attributes})
 					op := operations.New(tenant, task.Device, input.Type, request, input.TTL, now)
+					identity, _ := json.Marshal([]any{job.ID, task.Device, task.Step})
+					op.ID = id.Deterministic("op", job.CreatedAt, identity)
 					op.Job = &job.ID
 					if job.Action.ProfileApply != nil {
 						step := task.Step
@@ -201,7 +204,31 @@ func (r JobRunner) Tick(ctx context.Context) error {
 						err = parseErr
 						op = operations.Operation{}
 					} else {
-						op, err = r.submit(ctx, tenant, op)
+						id := op.ID
+						found := false
+						if r.Operations != nil {
+							existing, lookupErr := r.Operations.Get(ctx, tenant, id)
+							if lookupErr == nil {
+								op, err, found = existing, nil, true
+							} else if !errors.Is(lookupErr, store.ErrNotFound) {
+								return fmt.Errorf("cannot look up operation %s: %w", id, lookupErr)
+							}
+						}
+						if !found {
+							op, err = r.submit(ctx, tenant, op)
+							// Another runner may create the operation after our lookup, even
+							// if admission or offline validation rejects this submission.
+							if err != nil && r.Operations != nil {
+								existing, lookupErr := r.Operations.Get(ctx, tenant, id)
+								if lookupErr == nil {
+									op, err = existing, nil
+								} else if !errors.Is(lookupErr, store.ErrNotFound) || errors.Is(err, store.ErrExists) {
+									return fmt.Errorf("cannot adopt operation %s: %w", id, lookupErr)
+								}
+							} else if errors.Is(err, store.ErrExists) {
+								return fmt.Errorf("cannot adopt operation %s: no operation store", id)
+							}
+						}
 					}
 					if errors.Is(err, errOperationLimit) || errors.Is(err, errOperationAdmission) {
 						task.Status = "pending"
