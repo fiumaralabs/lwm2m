@@ -30,15 +30,9 @@ func TestOSCORECredentialValidation(t *testing.T) {
 			}
 		})
 	}
-	// A valid context remains unsupported until storage and lifecycle wiring land.
-	w := deviceRequest(h, "PUT", "/v1/devices/a/credentials", `{"oscore":{"masterSecret":"base64:AQ==","senderId":"hex:01","recipientId":"hex:02","masterSalt":"hex:03"}}`)
-	if w.Code != 501 || !strings.Contains(w.Body.String(), "security_mode_unsupported") {
-		t.Fatalf("valid OSCORE: %d %s", w.Code, w.Body.String())
-	}
 }
 
 func TestOSCORECredentialLifecycle(t *testing.T) {
-	t.Skip("pending API credential-store integration")
 	s := server.New(server.Config{})
 	defer s.Close()
 	keys := Keys{entries: map[string]credential{"test": {hash: sha256.Sum256([]byte("lwm_test_secret")), scopes: ",devices:read,devices:write,credentials:write,", tenant: "default"}}}
