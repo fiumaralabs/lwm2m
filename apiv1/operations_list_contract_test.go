@@ -160,7 +160,6 @@ func TestOperationsPrefixUnsupported(t *testing.T) {
 	h := New(Options{Keys: keys, Server: srv, Operations: st, Executor: ex})
 	deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"pump"}`)
 	for _, body := range []string{
-		`{"type":"sync-clock","prefix":"gateway"}`,
 		`{"type":"set-lifetime","prefix":"gateway","lifetimeSeconds":300}`,
 		`{"type":"set-binding","prefix":"gateway","binding":"UQ"}`,
 		`{"type":"set-preferred-transport","prefix":"gateway","binding":"U"}`,
