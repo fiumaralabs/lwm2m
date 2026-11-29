@@ -171,6 +171,19 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	onEvent := cfg.OnEvent
 	deviceEvents := apiv1.DeviceEvents(devices, "default")
 	cfg.OnEvent = func(e server.Event) {
+		switch event := e.(type) {
+		case server.Registered:
+			obs.Process.Registration("register")
+		case server.Updated:
+			obs.Process.Registration("update")
+		case server.Deregistered:
+			switch event.Reason {
+			case server.ReasonExpired:
+				obs.Process.Registration("expired")
+			case server.ReasonDeregistered, server.ReasonRemoved:
+				obs.Process.Registration("deregister")
+			}
+		}
 		deviceEvents(e)
 		observations.HandleEvent(e)
 		registrationEvent(events, e)

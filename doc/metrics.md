@@ -34,6 +34,11 @@ historical registration events or independently verified reachable devices.
 Re-registration replaces the registration rather than incrementing the count;
 deregistration removes it. Store expiry semantics determine expiry visibility.
 
+`lwm2m_registration_events_total{kind}` counts successful lifecycle events.
+`kind` is `register`, `update`, `deregister`, or `expired`. Re-registration
+counts as `register`; client and operator removal count as `deregister`.
+Expiry counts separately. The metric has no device or tenant labels.
+
 `lwm2m_operations_total{type,status}` counts committed terminal operation
 transitions. The labels use the operation types and terminal statuses in
 [API.md](API.md) §6.3 and §6.1. Failed conditional transitions do not count.
