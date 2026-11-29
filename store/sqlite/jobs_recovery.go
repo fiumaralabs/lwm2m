@@ -70,7 +70,7 @@ func (s *Jobs) RecoverJobClaims(ctx context.Context) error {
 			if err = json.Unmarshal([]byte(body), &op); err != nil {
 				break
 			}
-			if op.Job != nil && *op.Job == c.job && step == c.task.Step {
+			if (c.task.Operation != "" && op.ID == c.task.Operation) || (op.Job != nil && *op.Job == c.job && step == c.task.Step) {
 				if found != "" {
 					// Decision #2: preserve fail-closed recovery, including legacy untagged step 0 operations.
 					err = fmt.Errorf("multiple operations for orphaned job %q device %q step %d", c.job, c.task.Device, c.task.Step)
