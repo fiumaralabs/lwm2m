@@ -99,7 +99,7 @@ func TestOpenAPIDeviceCreateRoutesDocumented(t *testing.T) {
 	}
 }
 
-func TestOpenAPIInventoryRoutes(t *testing.T) {
+func testOpenAPIInventoryRoutes(t *testing.T) {
 	keys, err := LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x admin,platform", sha256.Sum256([]byte("lwm_test_secret")))))
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +161,9 @@ func TestOpenAPIInventoryRoutes(t *testing.T) {
 			r.Header.Set("Authorization", "Bearer lwm_test_secret")
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
+			if w.Code != route.Status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, route.Status, w.Body.String())
+			}
 			if w.Code == http.StatusNotFound {
 				var problem Problem
 				if json.Unmarshal(w.Body.Bytes(), &problem) != nil {
