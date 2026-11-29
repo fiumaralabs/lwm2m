@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,5 +189,109 @@ func TestClaimRenewalProtectsLiveLease(t *testing.T) {
 	}
 	if got := jobs.ListTasks("tenant", job.ID, ""); len(got) != 1 || got[0].Status != "pending" {
 		t.Fatalf("expired claim not recovered: %+v", got)
+	}
+}
+
+// blockedRecordingJobs holds runner A after operation creation while renewals continue.
+type blockedRecordingJobs struct {
+	*sqlite.Jobs
+	renewals chan struct{}
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (s *blockedRecordingJobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []apiv1.JobTask) error {
+	err := s.Jobs.RenewJobClaims(ctx, tenant, job, tasks)
+	if err == nil {
+		select {
+		case s.renewals <- struct{}{}:
+		default:
+		}
+	}
+	return err
+}
+func (s *blockedRecordingJobs) PutTask(tenant, job string, task apiv1.JobTask) bool {
+	if task.Status == "running" && task.ClaimToken != "" {
+		close(s.entered)
+		<-s.release
+	}
+	return s.Jobs.PutTask(tenant, job, task)
+}
+func TestLiveRunnerRenewalSurvivesConcurrentRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	a, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var clock atomic.Int64
+	clock.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+	ja, jb := a.Jobs().WithClock(now), b.Jobs().WithClock(now)
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := ja.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ja.StartJob("tenant", job.ID, job.Target.Devices, now()); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	held := &blockedRecordingJobs{Jobs: ja, renewals: make(chan struct{}, 1), entered: make(chan struct{}), release: make(chan struct{})}
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	ex := operations.NewExecutor(srv, a.Operations(), operations.ExecutorOptions{})
+	defer ex.Close()
+	runnerA := apiv1.JobRunner{ClaimRenewalInterval: time.Millisecond}
+	apiv1.New(apiv1.Options{Jobs: held, Operations: a.Operations(), Executor: ex, ServerTenant: "tenant", JobRunner: &runnerA})
+	done := make(chan error, 1)
+	go func() { done <- runnerA.Tick(context.Background()) }()
+	select {
+	case <-held.entered:
+	case <-time.After(100 * time.Millisecond):
+		close(held.release)
+		<-done
+		t.Fatal("runner did not dispatch")
+	}
+	<-held.renewals
+	clock.Add(int64(4 * time.Minute))
+	select {
+	case <-held.renewals:
+	case <-time.After(100 * time.Millisecond):
+		close(held.release)
+		<-done
+		t.Fatal("runner did not renew")
+	}
+	clock.Add(int64(2 * time.Minute))
+	if err := jb.RecoverJobClaims(context.Background()); err != nil {
+		close(held.release)
+		<-done
+		t.Fatal(err)
+	}
+	tasks := jb.ListTasks("tenant", job.ID, "")
+	if len(tasks) != 1 || tasks[0].Status != "dispatching" {
+		close(held.release)
+		<-done
+		t.Fatalf("recovery reset live claim: %+v", tasks)
+	}
+	exB := operations.NewExecutor(srv, b.Operations(), operations.ExecutorOptions{})
+	defer exB.Close()
+	runnerB := apiv1.JobRunner{}
+	apiv1.New(apiv1.Options{Jobs: jb, Operations: b.Operations(), Executor: exB, ServerTenant: "tenant", JobRunner: &runnerB})
+	if err := runnerB.Tick(context.Background()); err != nil {
+		close(held.release)
+		<-done
+		t.Fatal(err)
+	}
+	close(held.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	ops, _, err := b.Operations().List(context.Background(), "tenant", operations.ListFilter{}, "", 100)
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("operations: %d %v", len(ops), err)
 	}
 }

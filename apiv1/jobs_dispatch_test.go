@@ -369,7 +369,7 @@ func TestJobRunnerRenewsWhileDispatchBlocked(t *testing.T) {
 		t.Fatal(err)
 	}
 	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-	r := JobRunner{claimRenewalInterval: time.Millisecond, ServerTenant: "tenant", Jobs: jobs, Executor: jobSubmitterFunc(func(_ context.Context, _ string, op operations.Operation) (operations.Operation, error) {
+	r := JobRunner{ClaimRenewalInterval: time.Millisecond, ServerTenant: "tenant", Jobs: jobs, Executor: jobSubmitterFunc(func(_ context.Context, _ string, op operations.Operation) (operations.Operation, error) {
 		close(entered)
 		<-release
 		return op, nil
@@ -393,5 +393,47 @@ func TestJobRunnerRenewsWhileDispatchBlocked(t *testing.T) {
 	close(release)
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// failingRenewalProbe lets the first renewal succeed, then fails a timer renewal.
+type failingRenewalProbe struct {
+	*renewalProbe
+	failed chan struct{}
+	calls  atomic.Int32
+}
+
+func (p *failingRenewalProbe) RenewJobClaims(ctx context.Context, tenant, id string, tasks []JobTask) error {
+	if p.calls.Add(1) > 1 {
+		close(p.failed)
+		return errors.New("renewal failed")
+	}
+	return nil
+}
+func TestJobRunnerReportsRenewalFailure(t *testing.T) {
+	jobs := &failingRenewalProbe{renewalProbe: &renewalProbe{JobStore: NewMemoryJobStore()}, failed: make(chan struct{})}
+	job := Job{ID: "job", Target: JobTarget{Devices: []string{"dev"}}, Action: JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.StartJob("tenant", "job", []string{"dev"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	release, done := make(chan struct{}), make(chan error, 1)
+	r := JobRunner{ClaimRenewalInterval: time.Millisecond, ServerTenant: "tenant", Jobs: jobs, Executor: jobSubmitterFunc(func(_ context.Context, _ string, op operations.Operation) (operations.Operation, error) {
+		<-release
+		return op, nil
+	})}
+	go func() { done <- tickUnrestricted(r, context.Background()) }()
+	select {
+	case <-jobs.failed:
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		<-done
+		t.Fatal("renewal did not run")
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("renewal failure was lost")
 	}
 }

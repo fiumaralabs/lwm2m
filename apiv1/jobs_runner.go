@@ -32,13 +32,14 @@ type JobRunner struct {
 	Operations interface {
 		Get(context.Context, string, string) (operations.Operation, error)
 	}
-	claimRenewalInterval time.Duration
+	// ClaimRenewalInterval overrides the default renewal period when shorter than one minute.
+	ClaimRenewalInterval time.Duration
 	Clock                func() time.Time
 	submit               func(context.Context, string, operations.Operation) (operations.Operation, error)
 }
 
 // Tick discovers tenants from the job store and snapshots each due job once.
-func (r JobRunner) Tick(ctx context.Context) error {
+func (r JobRunner) Tick(ctx context.Context) (result error) {
 	if r.cancelMu != nil {
 		r.cancelMu.Lock()
 		defer r.cancelMu.Unlock()
@@ -126,8 +127,9 @@ func (r JobRunner) Tick(ctx context.Context) error {
 					}
 					renewCtx, stop := context.WithCancel(ctx)
 					done := make(chan struct{})
-					interval := r.claimRenewalInterval
-					if interval <= 0 {
+					renewalErr := make(chan error, 1)
+					interval := r.ClaimRenewalInterval
+					if interval <= 0 || interval > time.Minute {
 						interval = time.Minute
 					}
 					go func(tenant, job string, tasks []JobTask) {
@@ -139,11 +141,24 @@ func (r JobRunner) Tick(ctx context.Context) error {
 							case <-renewCtx.Done():
 								return
 							case <-ticker.C:
-								_ = renewer.RenewJobClaims(renewCtx, tenant, job, tasks)
+								if err := renewer.RenewJobClaims(renewCtx, tenant, job, tasks); err != nil && !errors.Is(err, context.Canceled) {
+									renewalErr <- err
+									return
+								}
 							}
 						}
 					}(tenant, job.ID, claimed)
-					defer func() { stop(); <-done }()
+					defer func() {
+						stop()
+						<-done
+						select {
+						case err := <-renewalErr:
+							if result == nil {
+								result = fmt.Errorf("renew job claims: %w", err)
+							}
+						default:
+						}
+					}()
 				}
 				var admissionErr error
 				for _, task := range claimed {
