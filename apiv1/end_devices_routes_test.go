@@ -1,6 +1,7 @@
 package apiv1
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"testing"
 
@@ -33,6 +34,10 @@ func TestRouterEndDevices(t *testing.T) {
 	w = deviceRequest(h, "GET", path, "")
 	if w.Code != 404 || source.calls != 1 {
 		t.Fatalf("tenant: %d calls=%d", w.Code, source.calls)
+	}
+	var problem Problem
+	if err := json.Unmarshal(w.Body.Bytes(), &problem); err != nil || problem.Type != "about:blank" || problem.Code != "not_found" || problem.Status != 404 || w.Header().Get("Content-Type") != "application/problem+json" {
+		t.Fatalf("tenant problem: %s (decode error: %v)", w.Body.String(), err)
 	}
 	entry.tenant = "default"
 	entry.scopes = ",devices:write,"
