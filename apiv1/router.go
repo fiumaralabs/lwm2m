@@ -56,6 +56,18 @@ type Options struct {
 
 // New returns the authenticated native API handler.
 func New(o Options) http.Handler {
+	return newHandler(o, nil)
+}
+
+// NewWithDeviceEvents returns a handler and the registration event adapter
+// sharing its settings, devices, and tenant admission state.
+func NewWithDeviceEvents(o Options) (http.Handler, func(server.Event)) {
+	var events func(server.Event)
+	h := newHandler(o, &events)
+	return h, events
+}
+
+func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 	o.limits = &tenantLimiter{tenants: newTenantStore()}
 	if o.TrustAnchors == nil {
 		o.TrustAnchors = NewMemoryTrustAnchorStore(0)
@@ -114,6 +126,9 @@ func New(o Options) http.Handler {
 	}
 	if o.ServerTenant == "" {
 		o.ServerTenant = "default"
+	}
+	if deviceEvents != nil {
+		*deviceEvents = o.deviceEventsAdapter(o.ServerTenant)
 	}
 
 	if o.Models == nil {

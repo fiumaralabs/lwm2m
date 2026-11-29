@@ -21,24 +21,52 @@ import (
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 )
 
-// DeviceEvents must be composed with server.Config.OnEvent for the server's
-// owning tenant. It records presence even when no HTTP request observes a session.
-// Unknown endpoints are not provisioned: autoCreateDevices defaults to false.
+// DeviceEvents records presence without provisioning unknown devices.
 func DeviceEvents(devices store.Devices, tenant string) func(server.Event) {
+	return Options{Devices: devices}.deviceEventsAdapter(tenant)
+}
+
+func (o Options) deviceEventsAdapter(tenant string) func(server.Event) {
 	return func(e server.Event) {
 		var r *server.Registration
 		switch e := e.(type) {
 		case server.Registered:
 			r = e.Registration
+			if r != nil && o.Settings != nil && o.limits != nil {
+				o.autoCreateDevice(tenant, r.Endpoint)
+			}
 		case server.Updated:
 			r = e.Registration
 		case server.Deregistered:
 			r = e.Registration
 		}
 		if r != nil {
-			devices.Seen(tenant, r.Endpoint, r.LastUpdate)
+			o.Devices.Seen(tenant, r.Endpoint, r.LastUpdate)
 		}
 	}
+}
+
+func (o Options) autoCreateDevice(tenant, endpoint string) {
+	settings, err := o.Settings.Get(tenant)
+	if err != nil || !settings.Registration.AutoCreateDevices {
+		return
+	}
+	unlock := o.limits.lock(tenant)
+	defer unlock()
+	if _, err := o.Devices.Get(tenant, endpoint); !errors.Is(err, store.ErrDeviceNotFound) {
+		return
+	}
+	if t, ok := o.limits.tenants.Get(tenant); ok && t.Limits.Devices > 0 {
+		reached, err := o.deviceLimitReached(tenant, t.Limits.Devices)
+		if err != nil || reached {
+			return
+		}
+	}
+	profile := ""
+	if settings.Registration.DefaultProfile != nil {
+		profile = *settings.Registration.DefaultProfile
+	}
+	_, _ = o.Devices.Create(tenant, store.Device{Endpoint: endpoint, Profile: profile, Labels: map[string]string{"provisioning": "auto"}})
 }
 
 type deviceView struct {
