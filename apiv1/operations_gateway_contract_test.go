@@ -85,6 +85,7 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, body, path string }{
+		{"sync-clock", `{"type":"sync-clock","prefix":"d01"}`, "/d01/3/0/13"},
 		{"write-attributes", `{"type":"write-attributes","prefix":"d01","path":"/3/0/9","attributes":{"pmin":10}}`, "/d01/3/0/9"},
 		{"discover", `{"type":"discover","prefix":"d01","path":"/3/0"}`, "/d01/3/0"},
 		{"write", `{"type":"write","prefix":"d01","path":"/3/0/9","values":[{"path":"/3/0/9","type":"integer","value":5}]}`, "/d01/3/0/9"},
@@ -144,5 +145,21 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 				t.Fatalf("unknown prefix sent to %q", req.Path)
 			}
 		})
+	}
+	for _, body := range []string{
+		`{"type":"sync-clock","prefix":"42"}`,
+		`{"type":"write","prefix":"42","path":"/3/0/13","values":[{"path":"/3/0/13","type":"time","value":"2025-01-02T03:04:05Z"}]}`,
+	} {
+		w := deviceRequest(h, "POST", "/v1/devices/pump/operations", body)
+		if w.Code != 202 {
+			t.Fatalf("invalid prefix POST: %d %s", w.Code, w.Body.String())
+		}
+		w = deviceRequest(h, "GET", w.Header().Get("Location")+"?wait=2", "")
+		if w.Code != 200 || !containsStatus(w.Body.Bytes(), operations.Failed) {
+			t.Fatalf("invalid prefix result: %d %s", w.Code, w.Body.String())
+		}
+		if req, _ := c.LastRequest(); strings.HasPrefix(req.Path, "/42/") {
+			t.Fatalf("invalid prefix sent to %q", req.Path)
+		}
 	}
 }

@@ -246,7 +246,7 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		}
 	}
 	paths := q.Paths
-	if o.Prefix != "" && !(o.Type == "read" || o.Type == "write" || o.Type == "discover" || o.Type == "execute" || o.Type == "delete" || o.Type == "create" || o.Type == "write-attributes") {
+	if o.Prefix != "" && !(o.Type == "read" || o.Type == "write" || o.Type == "discover" || o.Type == "execute" || o.Type == "delete" || o.Type == "create" || o.Type == "write-attributes" || o.Type == "sync-clock") {
 		return Operation{}, &ErrPrefixUnsupported{Type: o.Type}
 	}
 	if o.Type != "read" {
@@ -554,7 +554,7 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 		r, err = e.srv.WriteAttributesWithPrefix(ctx, o.Device, p, query, o.Prefix)
 	} else if o.Type == "sync-clock" {
 		p := lwm2m.MustParsePath("/3/0/13")
-		r, err = e.srv.Write(ctx, o.Device, p, []lwm2m.Node{lwm2m.ValueNode(p, lwm2m.Time(e.now().Unix()))}, server.WriteOptions{Mode: server.Replace})
+		r, err = e.srv.Write(ctx, o.Device, p, []lwm2m.Node{lwm2m.ValueNode(p, lwm2m.Time(e.now().Unix()))}, server.WriteOptions{Mode: server.Replace, Prefix: o.Prefix})
 	} else if o.Type == "delete" {
 		p, pe := lwm2m.ParsePath(q.Path)
 		if pe != nil {

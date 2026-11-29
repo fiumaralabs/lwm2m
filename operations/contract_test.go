@@ -47,7 +47,10 @@ func TestContractPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ kind, body string }{
-		{"sync-clock", `{}`},
+		{"set-lifetime", `{"lifetimeSeconds":300}`},
+		{"set-binding", `{"binding":"UQ"}`},
+		{"set-preferred-transport", `{"binding":"U"}`},
+		{"set-profile-hash-algorithm", `{"suite":0}`},
 	} {
 		o := operations.New("t", "dev", tc.kind, json.RawMessage(tc.body), nil, time.Now())
 		o.Prefix = "gw"

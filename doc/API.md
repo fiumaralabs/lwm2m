@@ -59,7 +59,7 @@ A device answering a request with an error code is **not** an HTTP error. The op
 | 412 | `If-Match` mismatch |
 | 422 | Valid JSON that the server refuses: invalid bootstrap config, weak PSK (BS-10) |
 | 429 | Rate limited, with `Retry-After` |
-| 501 | An unsupported feature, e.g. RPK credentials (`code: "rpk_unsupported"`) or prefixes on sync-clock, set-lifetime, set-binding, set-preferred-transport, or set-profile-hash-algorithm operations (`code: "prefix_unsupported"`) |
+| 501 | An unsupported feature, e.g. RPK credentials (`code: "rpk_unsupported"`) or prefixes on set-lifetime, set-binding, set-preferred-transport, or set-profile-hash-algorithm operations (`code: "prefix_unsupported"`) |
 
 ## 3. Authentication, authorisation and tenancy
 
@@ -377,7 +377,7 @@ continues to use `/o/i/r` paths.
 | `trigger-update` | `binding` (optional) | Execute /1/x/8 (REG-19, GEN-15) |
 | `trigger-bootstrap` | none | Execute /1/x/9 (BS-11) |
 | `disable` | none | Execute /1/x/4 (REG-24) |
-| `sync-clock` | none | Write the server time to /3/0/13 |
+| `sync-clock` | none | Write the server time to /3/0/13, or /{prefix}/3/0/13 for a gateway end device |
 
 **Firmware** (§11 runs whole updates; these are the single steps)
 
