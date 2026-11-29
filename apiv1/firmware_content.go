@@ -17,6 +17,21 @@ type FirmwareContentStore interface {
 	GetFirmwareContent(tenant, id string) ([]byte, bool)
 }
 
+// FirmwareStorageSizer reports the current content bytes belonging to a tenant.
+type FirmwareStorageSizer interface {
+	FirmwareStorageBytes(tenant string) int64
+}
+
+func (s *memoryFirmwareStore) FirmwareStorageBytes(tenant string) int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var total int64
+	for _, content := range s.content[tenant] {
+		total += int64(len(content))
+	}
+	return total
+}
+
 func (s *memoryFirmwareStore) FirmwareContentLimit() int64 { return s.maxContent }
 func (s *memoryFirmwareStore) PutFirmwareContent(tenant, id string, data []byte) (bool, bool) {
 	s.mu.Lock()

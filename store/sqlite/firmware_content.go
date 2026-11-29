@@ -13,6 +13,14 @@ var _ apiv1.FirmwareContentStore = (*Firmware)(nil)
 
 func (s *Firmware) FirmwareContentLimit() int64 { return 64 << 20 }
 
+func (s *Firmware) FirmwareStorageBytes(tenant string) int64 {
+	var total int64
+	if err := s.db.QueryRow(`SELECT COALESCE(SUM(length(content)), 0) FROM firmware_content WHERE tenant=?`, tenant).Scan(&total); err != nil {
+		panic(fmt.Errorf("firmware storage bytes: %w", err))
+	}
+	return total
+}
+
 func (s *Firmware) PutFirmwareContent(tenant, id string, data []byte) (bool, bool) {
 	tx, err := s.db.Begin()
 	if err != nil {

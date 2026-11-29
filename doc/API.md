@@ -989,9 +989,9 @@ A message bus sink (MQTT, NATS, Kafka) for the same events is deployment configu
 
 For time series, a positive `timeseriesRetentionDays` caps the device profile's retention at that many days; zero imposes no tenant cap. Reads exclude older points. The built-in memory and SQLite stores prune expired points for the device when its time series is read; they do not run a background retention sweep. Custom stores may implement the optional pruning interface.
 
-`GET /v1/tenants/{id}/usage`: device count, registered count, operations, events and storage per day.
+`GET /v1/tenants/{id}/usage`: device count, registered count, operations and events per day, and current firmware content storage bytes.
 
-The current native API returns `{"devices":0,"registered":0,"daily":{"2026-01-01":{"operations":0,"events":0}}}`. `daily` is keyed by UTC date and counts retained operation records and retained event records; event retention can make historical counts incomplete. Storage usage is not yet available. Registered includes sleeping devices with a current registration. `limits.devices` and `limits.operationsPerMinute` use zero for unlimited; the latter counts accepted operations in the preceding rolling minute. API quota checks are serialized per handler, not across multiple server processes or other writers; they are not a distributed quota mechanism.
+The current native API returns `{"devices":0,"registered":0,"daily":{"2026-01-01":{"operations":0,"events":0}},"storage":{"firmwareBytes":0}}`. `daily` is keyed by UTC date and counts retained operation records and retained event records; event retention can make historical counts incomplete. `storage.firmwareBytes` is the current tenant total of firmware content bytes, not a daily count. Registered includes sleeping devices with a current registration. `limits.devices` and `limits.operationsPerMinute` use zero for unlimited; the latter counts accepted operations in the preceding rolling minute. API quota checks are serialized per handler, not across multiple server processes or other writers; they are not a distributed quota mechanism.
 
 ### 17.2 API keys
 
