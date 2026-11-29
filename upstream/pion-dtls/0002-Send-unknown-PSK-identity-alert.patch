@@ -1,0 +1,151 @@
+From a97cf323cb7a4912936716bae976766f05323d20 Mon Sep 17 00:00:00 2001
+From: Fiumara Labs <engineering@fiumaralabs.com>
+Date: Sun, 29 Nov 2026 15:50:40 +0100
+Subject: [PATCH] Send unknown_psk_identity alert for unrecognized PSK
+ identities
+
+Allow a server PSK callback to indicate an unrecognized identity without mapping unrelated callback failures to the same alert.
+---
+ config.go                                  |  3 +-
+ conn_test.go                               | 33 ++++++++++++++++++++++
+ errors.go                                  |  3 ++
+ internal/errors/errors.go                  |  3 +-
+ internal/flight/flight12/flight4handler.go |  7 ++++-
+ pkg/protocol/alert/alert.go                |  3 ++
+ 6 files changed, 49 insertions(+), 3 deletions(-)
+
+diff --git a/config.go b/config.go
+index 6912f10..9d4e31a 100644
+--- a/config.go
++++ b/config.go
+@@ -280,7 +280,8 @@ func (c *dtlsConfig) includeCertificateSuites() bool {
+ }
+ 
+ // PSKCallback is called once we have the remote's PSKIdentityHint.
+-// If the remote provided none it will be nil.
++// If the remote provided none it will be nil. A server callback may return
++// ErrUnknownPSKIdentity (including a wrapped error) to send an unknown_psk_identity alert.
+ type PSKCallback func([]byte) ([]byte, error)
+ 
+ // ClientAuthType declares the policy the server will follow for
+diff --git a/conn_test.go b/conn_test.go
+index 5812492..e430c82 100644
+--- a/conn_test.go
++++ b/conn_test.go
+@@ -743,6 +743,39 @@ func TestExportKeyingMaterial(t *testing.T) {
+ 	}
+ }
+ 
++func TestPSKCallbackAlert(t *testing.T) {
++	for _, tc := range []struct {
++		name        string
++		callbackErr error
++		want        alert.Description
++	}{
++		{"unknown", fmt.Errorf("identity: %w", ErrUnknownPSKIdentity), alert.Description(115)},
++		{"other", errors.New("backend failure"), alert.InternalError},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			ca, cb := packetPipe()
++			defer ca.Close()
++			defer cb.Close()
++			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
++			defer cancel()
++			client, err := Client(ca, ca.RemoteAddr(), WithPSK(func([]byte) ([]byte, error) { return []byte("secret"), nil }), WithPSKIdentityHint([]byte("unknown")), WithCipherSuites(cryptosuite.TLS_PSK_WITH_AES_128_CCM_8))
++			require.NoError(t, err)
++			defer client.Close()
++			server, err := Server(cb, cb.RemoteAddr(), WithPSK(func(identity []byte) ([]byte, error) { return nil, tc.callbackErr }), WithCipherSuites(cryptosuite.TLS_PSK_WITH_AES_128_CCM_8))
++			require.NoError(t, err)
++			defer server.Close()
++			serverErr := make(chan error, 1)
++			go func() { serverErr <- server.HandshakeContext(ctx) }()
++			err = client.HandshakeContext(ctx)
++			var received *alertError
++			require.ErrorAs(t, err, &received)
++			assert.Equal(t, alert.Fatal, received.Level)
++			assert.Equal(t, tc.want, received.Description)
++			assert.ErrorIs(t, <-serverErr, tc.callbackErr)
++		})
++	}
++}
++
+ func TestPSK(t *testing.T) {
+ 	// Limit runtime in case of deadlocks
+ 	lim := test.TimeOut(time.Second * 20)
+diff --git a/errors.go b/errors.go
+index 6bf5d8a..435b0e3 100644
+--- a/errors.go
++++ b/errors.go
+@@ -19,6 +19,9 @@ import (
+ // ErrConnClosed indicates that the connection is closed.
+ var ErrConnClosed = dtlserrors.ErrConnClosed
+ 
++// ErrUnknownPSKIdentity signals that a PSK callback does not recognize the client identity.
++var ErrUnknownPSKIdentity = dtlserrors.ErrUnknownPSKIdentity
++
+ // errPathMigrationUnavailable indicates that migration or probing requirements are not met.
+ var errPathMigrationUnavailable = errors.New("dtls: path migration or probing unavailable") //nolint:gochecknoglobals
+ 
+diff --git a/internal/errors/errors.go b/internal/errors/errors.go
+index 5da5331..dc18d6c 100644
+--- a/internal/errors/errors.go
++++ b/internal/errors/errors.go
+@@ -10,7 +10,8 @@ import (
+ )
+ 
+ var (
+-	ErrConnClosed = stderrors.New("conn is closed")
++	ErrConnClosed         = stderrors.New("conn is closed")
++	ErrUnknownPSKIdentity = stderrors.New("unknown PSK identity")
+ 
+ 	ErrDeadlineExceeded   = context.DeadlineExceeded
+ 	ErrEpochOverflow      = stderrors.New("epoch overflow")
+diff --git a/internal/flight/flight12/flight4handler.go b/internal/flight/flight12/flight4handler.go
+index 385c22d..623467b 100644
+--- a/internal/flight/flight12/flight4handler.go
++++ b/internal/flight/flight12/flight4handler.go
+@@ -9,6 +9,7 @@ import (
+ 	"crypto"
+ 	"crypto/rand"
+ 	"crypto/x509"
++	"errors"
+ 
+ 	dtlsconfig "github.com/pion/dtls/v4/internal/config"
+ 	dtlserrors "github.com/pion/dtls/v4/internal/errors"
+@@ -119,7 +120,11 @@ func flight4Parse(ctx context.Context, conn dtlsflight.Conn, state *dtlsstate.St
+ 		if state.CipherSuite.AuthenticationType() == cryptosuite.AuthenticationTypePreSharedKey {
+ 			var psk []byte
+ 			if psk, err = cfg.LocalPSKCallback(bytes.Clone(clientKeyExchange.IdentityHint)); err != nil {
+-				return 0, &alert.Alert{Level: alert.Fatal, Description: alert.InternalError}, err
++				description := alert.InternalError
++				if errors.Is(err, dtlserrors.ErrUnknownPSKIdentity) {
++					description = alert.UnknownPSKIdentity
++				}
++				return 0, &alert.Alert{Level: alert.Fatal, Description: description}, err
+ 			}
+ 			state.IdentityHint = bytes.Clone(clientKeyExchange.IdentityHint)
+ 			switch state.CipherSuite.KeyExchangeAlgorithm() {
+diff --git a/pkg/protocol/alert/alert.go b/pkg/protocol/alert/alert.go
+index 99217c6..bfbfca1 100644
+--- a/pkg/protocol/alert/alert.go
++++ b/pkg/protocol/alert/alert.go
+@@ -63,6 +63,7 @@ const (
+ 	NoRenegotiation        Description = 100
+ 	MissingExtension       Description = 109
+ 	UnsupportedExtension   Description = 110
++	UnknownPSKIdentity     Description = 115
+ 	CertificateRequired    Description = 116
+ 	NoApplicationProtocol  Description = 120
+ )
+@@ -123,6 +124,8 @@ func (d Description) String() string { //nolint:cyclop
+ 		return "MissingExtension"
+ 	case UnsupportedExtension:
+ 		return "UnsupportedExtension"
++	case UnknownPSKIdentity:
++		return "UnknownPSKIdentity"
+ 	case CertificateRequired:
+ 		return "CertificateRequired"
+ 	case NoApplicationProtocol:
+-- 
+2.54.0 (Apple Git-157)
+
