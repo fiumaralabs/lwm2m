@@ -42,6 +42,13 @@ Expiry counts separately. The metric has no device or tenant labels.
 `lwm2m_operations_total{type,status}` counts committed terminal operation
 transitions. The labels use the operation types and terminal statuses in
 [API.md](API.md) §6.3 and §6.1. Failed conditional transitions do not count.
+`lwm2m_operation_duration_seconds{kind,status}` is a histogram observed once
+per committed terminal transition, from operation creation to that transition.
+It uses the same bounded operation types and terminal statuses as the counter.
+The cumulative bucket boundaries in seconds are 0.005, 0.01, 0.025, 0.05,
+0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, and +Inf. Negative durations caused by
+clock skew are recorded as zero.
+
 `lwm2m_webhook_deliveries_total{result}` counts each delivery attempt, including
 retries and test deliveries. `result` is `success` for a 2xx response and
 `failure` otherwise. Neither metric contains device or tenant labels.
@@ -49,6 +56,6 @@ retries and test deliveries. `result` is `success` for a 2xx response and
 These counters are process-local and reset when the daemon restarts. Only
 observed label combinations are emitted; metadata remains visible before the
 first event. Scrapes may observe a committed operation immediately before its
-counter increment. No other request, latency, observation, queue, or transport
+counter increment. No other request, observation, queue, or transport
 metrics are emitted. A handler without a count callback emits no registration
 series.

@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/store"
 )
@@ -13,8 +14,17 @@ import (
 type Counters struct {
 	mu            sync.Mutex
 	operations    map[[2]string]uint64
+	durations     map[[2]string]histogram
 	deliveries    map[string]uint64
 	registrations map[string]uint64
+}
+
+var durationBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
+
+type histogram struct {
+	buckets [len(durationBuckets)]uint64
+	count   uint64
+	sum     float64
 }
 
 // Process is the daemon's process-local metric registry.
@@ -60,6 +70,38 @@ func (c *Counters) Operation(kind, status string) {
 	c.operations[[2]string{kind, status}]++
 }
 
+// OperationDuration records a terminal transition and its elapsed time.
+func (c *Counters) OperationDuration(kind, status string, duration time.Duration) {
+	if !operationTypes[kind] {
+		return
+	}
+	switch status {
+	case "succeeded", "failed", "timeout", "expired", "dropped", "cancelled":
+	default:
+		return
+	}
+	seconds := max(0, duration.Seconds())
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.operations == nil {
+		c.operations = make(map[[2]string]uint64)
+	}
+	if c.durations == nil {
+		c.durations = make(map[[2]string]histogram)
+	}
+	key := [2]string{kind, status}
+	c.operations[key]++
+	h := c.durations[key]
+	h.count++
+	h.sum += seconds
+	for i, boundary := range durationBuckets {
+		if seconds <= boundary {
+			h.buckets[i]++
+		}
+	}
+	c.durations[key] = h
+}
+
 type deliveryCounter struct {
 	store.WebhookDeliveries
 	counters *Counters
@@ -90,6 +132,10 @@ func (c *Counters) write(w io.Writer) {
 	for k, v := range c.operations {
 		operations[k] = v
 	}
+	durations := make(map[[2]string]histogram, len(c.durations))
+	for k, v := range c.durations {
+		durations[k] = v
+	}
 	deliveries := make(map[string]uint64, len(c.deliveries))
 	for k, v := range c.deliveries {
 		deliveries[k] = v
@@ -118,6 +164,19 @@ func (c *Counters) write(w io.Writer) {
 	})
 	for _, k := range keys {
 		fmt.Fprintf(w, "lwm2m_operations_total{type=%q,status=%q} %d\n", k[0], k[1], operations[k])
+	}
+	fmt.Fprint(w, "# HELP lwm2m_operation_duration_seconds Time from operation creation to terminal status.\n# TYPE lwm2m_operation_duration_seconds histogram\n")
+	for _, k := range keys {
+		h, ok := durations[k]
+		if !ok {
+			continue
+		}
+		for i, boundary := range durationBuckets {
+			fmt.Fprintf(w, "lwm2m_operation_duration_seconds_bucket{kind=%q,status=%q,le=%q} %d\n", k[0], k[1], fmt.Sprint(boundary), h.buckets[i])
+		}
+		fmt.Fprintf(w, "lwm2m_operation_duration_seconds_bucket{kind=%q,status=%q,le=\"+Inf\"} %d\n", k[0], k[1], h.count)
+		fmt.Fprintf(w, "lwm2m_operation_duration_seconds_sum{kind=%q,status=%q} %g\n", k[0], k[1], h.sum)
+		fmt.Fprintf(w, "lwm2m_operation_duration_seconds_count{kind=%q,status=%q} %d\n", k[0], k[1], h.count)
 	}
 	fmt.Fprint(w, "# HELP lwm2m_webhook_deliveries_total Webhook delivery attempts.\n# TYPE lwm2m_webhook_deliveries_total counter\n")
 	for _, result := range []string{"success", "failure"} {
