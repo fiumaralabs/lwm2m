@@ -3,14 +3,14 @@ package coap
 import (
 	"bytes"
 	"context"
+	"testing"
+	"time"
 
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/net/blockwise"
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/udp"
-	"testing"
-	"time"
 )
 
 func TestSingleBlockBodyPreserved(t *testing.T) {
