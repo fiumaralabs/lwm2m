@@ -80,6 +80,10 @@ func newDaemonWithSessions(cfg server.Config, api *leshanapi.API, keys apiv1.Key
 }
 
 func newDaemonWithAdmission(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+	return newDaemonWithAdmissionEST(cfg, api, keys, enabled, sessions, runner, hook, devices, nil, info...)
+}
+
+func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if hook != nil {
 		durable, ok := devices.(*sqlite.Devices)
 		if !ok {
@@ -91,14 +95,14 @@ func newDaemonWithAdmission(cfg server.Config, api *leshanapi.API, keys apiv1.Ke
 	if len(info) != 0 {
 		advertised = info[0]
 	}
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, devices)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, configs, devices)
 }
 
 func newDaemonWithRunner(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, stores...)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, nil, stores...)
 }
 
-func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, configs apiv1.ESTConfigStore, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if info.endpoints == nil {
 		info.endpoints = map[string]map[string]string{}
 	}
@@ -126,7 +130,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	var settings store.Settings
 	var models apiv1.ModelStore
 	var profiles apiv1.DeviceProfileStore
-	var estConfigs apiv1.ESTConfigStore
+	estConfigs := configs
 	var trustAnchors apiv1.TrustAnchorStore
 	var estRotator apiv1.ESTIssuerRotator
 	if durable, ok := devices.(*sqlite.Devices); ok {
@@ -387,8 +391,12 @@ func main() {
 			log.Fatalf("recover job claims: %v", err)
 		}
 	}
-	srv, native, executor, dispatcher := newDaemonWithAdmission(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, info)
+	estConfigs := daemonESTConfigs(devices)
+	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, info)
 	cb = coap.New(srv)
+	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
+		log.Fatalf("mount EST: %v", err)
+	}
 	if *mqttBroker != "" {
 		binding, err := mqtt.New(srv, mqtt.Config{Broker: *mqttBroker, Prefix: *mqttPrefix, TrustBrokerACL: *mqttTrust})
 		if err != nil {
