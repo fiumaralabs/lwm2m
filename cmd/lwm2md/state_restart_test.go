@@ -87,6 +87,9 @@ func TestSQLiteStateRestart(t *testing.T) {
 		}
 		req.Header.Set("Authorization", "Bearer "+authToken)
 		req.Header.Set("Content-Type", "application/json")
+		if method == "PATCH" {
+			req.Header.Set("Content-Type", "application/merge-patch+json")
+		}
 		res, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -107,6 +110,17 @@ func TestSQLiteStateRestart(t *testing.T) {
 		return op
 	}
 	cmd := start()
+	request("PATCH", "/v1/settings", `{"registration":{"autoCreateDevices":true,"defaultProfile":"sensor"}}`, 200)
+	auto := testclient.New(testclient.Config{Endpoint: "auto-persisted"})
+	defer auto.Close()
+	if err := auto.Dial(coapAddr); err != nil {
+		t.Fatal(err)
+	}
+	autoCtx, autoCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer autoCancel()
+	if res, err := auto.Register(autoCtx); err != nil || res.Code != codes.Created {
+		t.Fatalf("auto registration: %+v %v", res, err)
+	}
 	request("POST", "/v1/devices", `{"endpoint":"persisted"}`, 201)
 	queued := decode(request("POST", "/v1/devices/persisted/operations", `{"type":"read","paths":["/3/0/0"],"ttlSeconds":120}`, 202))
 	operationPath := "/v1/operations/" + queued.ID
@@ -162,6 +176,10 @@ func TestSQLiteStateRestart(t *testing.T) {
 	}
 	_ = cmd.Wait()
 	start()
+	autoDevice := request("GET", "/v1/devices/auto-persisted", "", 200)
+	if !strings.Contains(autoDevice, `"profile":"sensor"`) || !strings.Contains(autoDevice, `"provisioning":"auto"`) {
+		t.Fatalf("auto-created device after process restart: %s", autoDevice)
+	}
 	after := request("GET", path, "", 200)
 	if before != after {
 		t.Fatalf("state changed across restart: before=%s after=%s", before, after)
