@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/operations"
+	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/memory"
 )
 
@@ -53,7 +54,7 @@ func (s *profileApplyOperations) Get(_ context.Context, _, id string) (operation
 			return op, nil
 		}
 	}
-	return operations.Operation{}, fmt.Errorf("unknown operation %s", id)
+	return operations.Operation{}, fmt.Errorf("unknown operation %s: %w", id, store.ErrNotFound)
 }
 
 // The runner does not yet expose these dependencies. Set them when implemented,

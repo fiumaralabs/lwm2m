@@ -205,14 +205,28 @@ func (r JobRunner) Tick(ctx context.Context) error {
 						op = operations.Operation{}
 					} else {
 						id := op.ID
-						op, err = r.submit(ctx, tenant, op)
-						if errors.Is(err, store.ErrExists) {
-							if r.Operations == nil {
-								return fmt.Errorf("cannot adopt operation %s: no operation store", id)
+						found := false
+						if r.Operations != nil {
+							existing, lookupErr := r.Operations.Get(ctx, tenant, id)
+							if lookupErr == nil {
+								op, err, found = existing, nil, true
+							} else if !errors.Is(lookupErr, store.ErrNotFound) {
+								return fmt.Errorf("cannot look up operation %s: %w", id, lookupErr)
 							}
-							op, err = r.Operations.Get(ctx, tenant, id)
-							if err != nil {
-								return fmt.Errorf("cannot adopt operation %s: %w", id, err)
+						}
+						if !found {
+							op, err = r.submit(ctx, tenant, op)
+							// Another runner may create the operation after our lookup, even
+							// if admission or offline validation rejects this submission.
+							if err != nil && r.Operations != nil {
+								existing, lookupErr := r.Operations.Get(ctx, tenant, id)
+								if lookupErr == nil {
+									op, err = existing, nil
+								} else if !errors.Is(lookupErr, store.ErrNotFound) || errors.Is(err, store.ErrExists) {
+									return fmt.Errorf("cannot adopt operation %s: %w", id, lookupErr)
+								}
+							} else if errors.Is(err, store.ErrExists) {
+								return fmt.Errorf("cannot adopt operation %s: no operation store", id)
 							}
 						}
 					}
