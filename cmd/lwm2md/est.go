@@ -27,6 +27,38 @@ func daemonESTConfigs(devices store.Devices) apiv1.ESTConfigStore {
 	return apiv1.NewMemoryESTConfigStore()
 }
 
+func estCertificateModes(certPath, keyPath string, devices store.Devices, configs apiv1.ESTConfigStore) (coap.CertificateModes, error) {
+	if keyPath == "" {
+		return coap.CertificateModes{}, nil
+	}
+	if certPath == "" {
+		return coap.CertificateModes{}, errors.New("server-key requires server-certificate")
+	}
+	pair, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return coap.CertificateModes{}, err
+	}
+	return coap.CertificateModes{Certificates: []tls.Certificate{pair}, DynamicClientCAs: func(endpoint string) *x509.CertPool {
+		cfg, ok := configs.Get("default")
+		if !ok || !cfg.Enabled {
+			return nil
+		}
+		device, err := devices.Get("default", endpoint)
+		if err != nil {
+			return nil
+		}
+		match, err := selector.Parse(cfg.Selector)
+		if err != nil || !match.Matches(device.Labels) {
+			return nil
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(cfg.Certificate)) {
+			return nil
+		}
+		return pool
+	}}, nil
+}
+
 // The daemon's DTLS security store is currently bound to the default tenant.
 func mountEST(binding *coap.Binding, srv *server.Server, devices store.Devices, configs apiv1.ESTConfigStore) error {
 	h := mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
@@ -37,17 +69,27 @@ func mountEST(binding *coap.Binding, srv *server.Server, devices store.Devices, 
 			return
 		}
 		state, ok := conn.ConnectionState()
-		if !ok || len(state.IdentityHint) == 0 {
+		if !ok {
 			reject(codes.Unauthorized)
 			return
 		}
 		identity := string(state.IdentityHint)
-		security, ok := srv.Security().ByPSKIdentity(identity)
-		if !ok {
+		endpoint := ""
+		if identity != "" {
+			if security, found := srv.Security().ByPSKIdentity(identity); found {
+				endpoint = security.Endpoint
+			}
+		} else if len(state.PeerCertificates) > 0 {
+			cert, err := x509.ParseCertificate(state.PeerCertificates[0])
+			if err == nil {
+				endpoint = cert.Subject.CommonName
+			}
+		}
+		if endpoint == "" {
 			reject(codes.Forbidden)
 			return
 		}
-		device, err := devices.Get("default", security.Endpoint)
+		device, err := devices.Get("default", endpoint)
 		if err != nil {
 			reject(codes.Forbidden)
 			return
@@ -78,7 +120,7 @@ func mountEST(binding *coap.Binding, srv *server.Server, devices store.Devices, 
 			return
 		}
 		s := est.Server{CA: &est.CA{Cert: cert, Key: key, Validity: time.Duration(cfg.ValidityDays) * 24 * time.Hour}, Authorize: func(id est.Identity, csr *x509.CertificateRequest) error {
-			if id.PSKIdentity != identity || csr.Subject.CommonName != device.Endpoint || len(csr.DNSNames) > 0 || len(csr.EmailAddresses) > 0 || len(csr.IPAddresses) > 0 || len(csr.URIs) > 0 {
+			if identity == "" || id.PSKIdentity != identity || csr.Subject.CommonName != device.Endpoint || len(csr.DNSNames) > 0 || len(csr.EmailAddresses) > 0 || len(csr.IPAddresses) > 0 || len(csr.URIs) > 0 {
 				return errors.New("CSR identity does not match endpoint")
 			}
 			return nil
@@ -90,7 +132,7 @@ func mountEST(binding *coap.Binding, srv *server.Server, devices store.Devices, 
 		}
 		router.ServeCOAP(w, m)
 	})
-	for _, p := range []string{est.Root + "/crts", est.Root + "/sen"} {
+	for _, p := range []string{est.Root + "/crts", est.Root + "/sen", est.Root + "/sren"} {
 		if err := binding.MountDTLS(p, h); err != nil {
 			return err
 		}

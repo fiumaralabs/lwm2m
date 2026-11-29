@@ -33,6 +33,7 @@ func TestConfigPrecedence(t *testing.T) {
 		{name: "defaults", want: map[string]string{"coap": ":5683", "metrics": "true", "cid": "6"}},
 		{name: "job interval file", contents: `{"job-tick-interval":"25ms"}`, want: map[string]string{"job-tick-interval": "25ms"}},
 		{name: "job interval flag overrides file", contents: `{"job-tick-interval":"25ms"}`, args: []string{"-job-tick-interval=50ms"}, want: map[string]string{"job-tick-interval": "50ms"}},
+		{name: "server key path", contents: `{"server-certificate":"cert.pem","server-key":"key.pem"}`, want: map[string]string{"server-certificate": "cert.pem", "server-key": "key.pem"}},
 		{name: "file only", contents: `{"coap":"","coaps":"a","tcp":"b","http":"c","metrics":false,"timeseries":false,"store":"sqlite:x","prefix":"/x","api-keys":"k","bs-coap":"d","bs-coaps":"e","bs-http":"f","cid":0,"fw-dir":"g","fw-coap":"h","fw-coaps":"i","v":true}`, want: map[string]string{"coap": "", "coaps": "a", "tcp": "b", "http": "c", "metrics": "false", "timeseries": "false", "store": "sqlite:x", "prefix": "/x", "api-keys": "k", "bs-coap": "d", "bs-coaps": "e", "bs-http": "f", "cid": "0", "fw-dir": "g", "fw-coap": "h", "fw-coaps": "i", "v": "true"}},
 		{name: "explicit flags override including defaults", contents: `{"coap":"file","metrics":false,"cid":0,"prefix":"/file"}`, args: []string{"-coap=:5683", "-metrics=true", "-cid=6"}, want: map[string]string{"coap": ":5683", "metrics": "true", "cid": "6", "prefix": "/file"}},
 		{name: "unknown key", contents: `{"bad-key":true}`, err: "bad-key"},
@@ -45,7 +46,7 @@ func TestConfigPrecedence(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fs := flag.NewFlagSet("test", flag.ContinueOnError)
-			defaults := map[string]string{"coap": ":5683", "coaps": ":5684", "tcp": "", "http": ":8080", "store": "memory", "prefix": "/api", "api-keys": "", "bs-coap": ":5783", "bs-coaps": ":5784", "bs-http": ":8081", "fw-dir": "", "fw-coap": ":5693", "fw-coaps": ":5694"}
+			defaults := map[string]string{"server-certificate": "", "server-key": "", "coap": ":5683", "coaps": ":5684", "tcp": "", "http": ":8080", "store": "memory", "prefix": "/api", "api-keys": "", "bs-coap": ":5783", "bs-coaps": ":5784", "bs-http": ":8081", "fw-dir": "", "fw-coap": ":5693", "fw-coaps": ":5694"}
 			for name, value := range defaults {
 				fs.String(name, value, "")
 			}
