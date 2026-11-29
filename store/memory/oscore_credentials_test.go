@@ -79,3 +79,41 @@ func TestOSCORESenderTupleSafety(t *testing.T) {
 		t.Fatalf("tuple not released: %v", err)
 	}
 }
+
+func TestOSCOREEffectiveSaltSenderLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second []byte
+	}{
+		{"absent and zero", nil, []byte{0}},
+		{"trailing zero", []byte{1}, []byte{1, 0}},
+		{"block boundary", make([]byte, 64), make([]byte, 65)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &memory.OSCORECredentials{}
+			p := oscore.Params{MasterSecret: []byte{1}, MasterSalt: tc.first, SenderID: []byte{2}, RecipientID: []byte{3}}
+			q := p
+			q.MasterSalt = tc.second
+			q.RecipientID = []byte{4}
+			q.SenderID = []byte{5}
+			if _, err := s.Put("a", "one", p); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.Put("b", "two", q); err != nil {
+				t.Fatal(err)
+			}
+			q.SenderID = p.SenderID
+			if _, err := s.Put("b", "two", q); err != store.ErrDuplicateOSCORESender {
+				t.Fatalf("conflicting update: %v", err)
+			}
+			got, _ := s.Get("b", "two")
+			if got.Params.SenderID[0] != 5 {
+				t.Fatal("failed update changed record")
+			}
+			s.Delete("a", "one")
+			if _, err := s.Put("b", "two", q); err != nil {
+				t.Fatalf("reuse after delete: %v", err)
+			}
+		})
+	}
+}

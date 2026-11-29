@@ -65,3 +65,29 @@ func TestOSCORECredentialLifecycle(t *testing.T) {
 		t.Fatalf("reuse after DELETE: %d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestOSCORECredentialEquivalentSaltConflict(t *testing.T) {
+	s := server.New(server.Config{})
+	defer s.Close()
+	keys := Keys{entries: map[string]credential{"test": {hash: sha256.Sum256([]byte("lwm_test_secret")), scopes: ",devices:read,devices:write,credentials:write,", tenant: "default"}}}
+	h := New(Options{Keys: keys, Server: s})
+	for _, ep := range []string{"a", "b"} {
+		if w := deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"`+ep+`"}`); w.Code != 201 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	first := `{"oscore":{"masterSecret":"hex:01","senderId":"hex:01","recipientId":"hex:02"}}`
+	second := `{"oscore":{"masterSecret":"hex:01","senderId":"hex:01","recipientId":"hex:03","masterSalt":"hex:00"}}`
+	if w := deviceRequest(h, "PUT", "/v1/devices/a/credentials", first); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := deviceRequest(h, "PUT", "/v1/devices/b/credentials", second); w.Code != 409 || !strings.Contains(w.Body.String(), "duplicate_oscore_sender") {
+		t.Fatalf("equivalent salt: %d %s", w.Code, w.Body.String())
+	}
+	if w := deviceRequest(h, "DELETE", "/v1/devices/a/credentials", ""); w.Code != 204 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	if w := deviceRequest(h, "PUT", "/v1/devices/b/credentials", second); w.Code != 201 {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}
