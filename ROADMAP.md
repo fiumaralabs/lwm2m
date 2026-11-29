@@ -59,7 +59,6 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - Block1 reassembly and WebSocket messages are capped at 1 MiB (`transport/coap/block1.go:22`, `internal/coapws/coapws.go:24`). Make the caps configurable.
 - `model`: only `a..b` ranges and quoted enumerations are enforced. The registry's free-text ranges ("0-999", "8 bit", prose) are not (`model/schema.go:80`).
 - `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds for the Create-without-instance case (`codec/omajson/omajson.go:236`).
-- SenML: an explicit `"bt":0` cannot reset the base time (`codec/senml/senml.go:127`).
 - OBS-04: the client restarting its notification timer cannot be seen from the server. It stays partly proven by design.
 
 **Bootstrap**
