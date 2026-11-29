@@ -11,6 +11,9 @@ import (
 
 type oscoreKey struct{ tenant, endpoint string }
 
+// OSCORECredentials returns the store owned by the device store.
+func (s *Devices) OSCORECredentials() store.OSCORECredentials { return &s.oscore }
+
 // OSCORECredentials is a zero-value-ready in-memory OSCORE credential store.
 type OSCORECredentials struct {
 	mu      sync.RWMutex

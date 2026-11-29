@@ -20,6 +20,7 @@ type Devices struct {
 	records            map[string]map[string]store.Device
 	creates            map[string]map[string]store.DeviceCreateOutcome
 	security           *server.MemorySecurityStore
+	oscore             OSCORECredentials
 	deviceSecurityHook func(string) error
 	bootstrapConfigs   map[string]map[string]json.RawMessage
 	replayMu           sync.Mutex
@@ -109,6 +110,7 @@ func (s *Devices) Delete(tenant, ep string) error {
 		return store.ErrDeviceNotFound
 	}
 	delete(s.records[tenant], ep)
+	s.oscore.Delete(tenant, ep)
 	return nil
 }
 func (s *Devices) Seen(tenant, ep string, at time.Time) {
