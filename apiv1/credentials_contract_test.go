@@ -36,7 +36,7 @@ func TestCredentialsErrorsAndGeneration(t *testing.T) {
 		{`{"psk":{"identity":"a","key":"bad"}}`, "invalid_credential", 400},
 		{`{"rpk":{}}`, "rpk_unsupported", 501},
 		{`{"x509":{}}`, "security_mode_unsupported", 501},
-		{`{"oscore":{}}`, "security_mode_unsupported", 501},
+		{`{"oscore":{}}`, "invalid_credential", 400},
 	} {
 		w := deviceRequest(h, "PUT", "/v1/devices/a/credentials", tc.body)
 		if w.Code != tc.status || !strings.Contains(w.Body.String(), tc.code) {
