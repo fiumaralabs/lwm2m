@@ -107,6 +107,14 @@ func (d *Dispatcher) Start(parent context.Context) error {
 func (d *Dispatcher) Close() error {
 	d.cancel()
 	d.serial.Lock()
+	for key, q := range d.lanes {
+		for _, item := range q {
+			if item != nil {
+				d.backlog(-1)
+			}
+		}
+		delete(d.lanes, key)
+	}
 	d.serial.Unlock()
 	d.worker.Wait()
 	return nil
@@ -182,6 +190,7 @@ func (d *Dispatcher) Dispatch(parent context.Context) error {
 				if d.matches(h, e) {
 					key := [2]string{h.ID, e.Subject}
 					d.lanes[key] = append(d.lanes[key], &delivery{event: e})
+					d.backlog(1)
 				}
 			}
 			d.after = e.Sequence
@@ -237,6 +246,7 @@ func (d *Dispatcher) run(ctx context.Context, key [2]string, q []*delivery) {
 		now := d.now()
 		if item.delay != 0 && !now.Before(item.first.Add(24*time.Hour)) {
 			q[i] = nil
+			d.backlog(-1)
 			continue
 		}
 		if now.Before(item.next) {
@@ -245,11 +255,13 @@ func (d *Dispatcher) run(ctx context.Context, key [2]string, q []*delivery) {
 		h, err := d.hooks.Get(d.tenant, key[0])
 		if errors.Is(err, store.ErrWebhookNotFound) {
 			q[i] = nil
+			d.backlog(-1)
 			continue
 		}
 		if err != nil || h.Status != "active" {
 			if err == nil {
 				q[i] = nil
+				d.backlog(-1)
 				continue
 			}
 			return
@@ -270,6 +282,7 @@ func (d *Dispatcher) run(ctx context.Context, key [2]string, q []*delivery) {
 		d.failureMu.Unlock()
 		if success {
 			q[i] = nil
+			d.backlog(-1)
 			continue
 		}
 		if item.delay == 0 {
@@ -279,6 +292,13 @@ func (d *Dispatcher) run(ctx context.Context, key [2]string, q []*delivery) {
 		}
 		item.next = d.now().Add(item.delay)
 		return
+	}
+}
+
+// backlog is an optional observer on the deliveries store.
+func (d *Dispatcher) backlog(delta int64) {
+	if observer, ok := d.deliveries.(interface{ WebhookBacklog(int64) }); ok {
+		observer.WebhookBacklog(delta)
 	}
 }
 
