@@ -18,6 +18,11 @@ var _ apiv1.TimeSeriesStore = (*TimeSeries)(nil)
 
 func (s *Devices) TimeSeries() *TimeSeries { return &TimeSeries{db: s.db} }
 
+func (s *TimeSeries) PruneTimeSeries(tenant, endpoint string, before time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM timeseries_points WHERE tenant=? AND endpoint=? AND (seconds,nanos)<(?,?)`, tenant, endpoint, before.Unix(), before.Nanosecond())
+	return err
+}
+
 func seriesPath(path string) (string, error) {
 	p, err := lwm2m.ParsePath(path)
 	if err != nil || (!p.IsResource() && !p.IsResourceInstance()) {

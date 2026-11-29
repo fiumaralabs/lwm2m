@@ -46,7 +46,8 @@ func (o Options) timeSeries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := TenantFrom(r.Context())
-	if _, err := o.Devices.Get(tenant, ep); err != nil {
+	device, err := o.Devices.Get(tenant, ep)
+	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {
 			WriteProblem(w, 404, "not_found", "Device not found")
 		} else {
@@ -147,12 +148,42 @@ func (o Options) timeSeries(w http.ResponseWriter, r *http.Request) {
 		bad()
 		return
 	}
+	// Retention is enforced independently of the caller's range and cursor.
+	days := int64(0)
+	if profile, ok := o.DeviceProfiles.Get(tenant, device.Profile); ok {
+		var settings struct {
+			RetentionDays int64 `json:"retentionDays"`
+		}
+		if json.Unmarshal(profile.Timeseries, &settings) == nil && settings.RetentionDays > 0 {
+			days = settings.RetentionDays
+		}
+	}
+	if t, ok := o.limits.tenants.Get(tenant); ok && t.Limits.TimeseriesRetentionDays > 0 && (days == 0 || t.Limits.TimeseriesRetentionDays < days) {
+		days = t.Limits.TimeseriesRetentionDays
+	}
+	queryFrom := from
+	if days > 0 && days <= math.MaxInt64/86400 && now.Unix() >= math.MinInt64+days*86400 {
+		cutoff := time.Unix(now.Unix()-days*86400, int64(now.Nanosecond())).UTC()
+		if pruner, ok := o.TimeSeries.(TimeSeriesPruner); ok {
+			if err := pruner.PruneTimeSeries(tenant, ep, cutoff); err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot prune time series")
+				return
+			}
+		}
+		if queryFrom.Before(cutoff) {
+			queryFrom = cutoff
+		}
+	}
 	result := make([]responseSeries, 0, len(paths))
 	selectedCount := 0
 	hasMore := false
 	last := cur
 	for pathIndex, path := range paths {
-		points, err := o.TimeSeries.Query(tenant, ep, path, from, to)
+		points := []TimeSeriesPoint{}
+		var err error
+		if !queryFrom.After(to) {
+			points, err = o.TimeSeries.Query(tenant, ep, path, queryFrom, to)
+		}
 		if err != nil {
 			WriteProblem(w, 500, "internal_error", "Cannot query time series")
 			return
