@@ -46,24 +46,6 @@ func TestContractPrefix(t *testing.T) {
 	if _, err := c.Register(h.ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ kind, body string }{
-		{"set-lifetime", `{"lifetimeSeconds":300}`},
-		{"set-binding", `{"binding":"UQ"}`},
-		{"set-preferred-transport", `{"binding":"U"}`},
-		{"set-profile-hash-algorithm", `{"suite":0}`},
-	} {
-		o := operations.New("t", "dev", tc.kind, json.RawMessage(tc.body), nil, time.Now())
-		o.Prefix = "gw"
-		_, err := h.e.Submit(h.ctx, "t", o)
-		var unsupported *operations.ErrPrefixUnsupported
-		if !errors.As(err, &unsupported) {
-			t.Fatalf("prefix: %v", err)
-		}
-	}
-	stored, _, err := h.st.List(h.ctx, "t", operations.ListFilter{Device: "dev"}, "", 50)
-	if err != nil || len(stored) != 0 {
-		t.Fatalf("stored rejected prefixes: %+v %v", stored, err)
-	}
 	c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
 		f := lwm2m.FormatText
 		return codes.Content, &f, []byte("Acme"), true

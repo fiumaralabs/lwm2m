@@ -14,7 +14,11 @@ import (
 // whose Short Server ID (/1/i/0) equals ssid, or the only instance when
 // ssid is 0.
 func (s *Server) serverInstance(ctx context.Context, ep string, ssid uint16) (uint16, error) {
-	r, err := s.Read(ctx, ep, lwm2m.NewPath(1), ReadOptions{})
+	return s.serverInstanceWithPrefix(ctx, ep, ssid, "")
+}
+
+func (s *Server) serverInstanceWithPrefix(ctx context.Context, ep string, ssid uint16, prefix string) (uint16, error) {
+	r, err := s.Read(ctx, ep, lwm2m.NewPath(1), ReadOptions{Prefix: prefix})
 	if err != nil {
 		return 0, err
 	}
@@ -94,6 +98,23 @@ func (s *Server) writeServerResource(ctx context.Context, ep string, rid uint16,
 	}
 	p := lwm2m.NewPath(1, inst, rid)
 	return s.Write(ctx, ep, p, nodes(p), WriteOptions{})
+}
+
+// WriteServerResourceWithPrefix writes a resource on a gateway end device's server instance.
+func (s *Server) WriteServerResourceWithPrefix(ctx context.Context, ep, prefix string, rid uint16, value lwm2m.Value) (*Response, error) {
+	reg, err := s.lookup(ep)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkKnownEndDevice(ctx, reg, prefix); err != nil {
+		return nil, err
+	}
+	inst, err := s.serverInstanceWithPrefix(ctx, ep, s.cfg.ShortServerID, prefix)
+	if err != nil {
+		return nil, err
+	}
+	p := lwm2m.NewPath(1, inst, rid)
+	return s.Write(ctx, ep, p, []lwm2m.Node{lwm2m.ValueNode(p, value)}, WriteOptions{Prefix: prefix})
 }
 
 // SetPreferredTransport writes /1/x/22 (GEN-14): the single binding the

@@ -59,7 +59,7 @@ A device answering a request with an error code is **not** an HTTP error. The op
 | 412 | `If-Match` mismatch |
 | 422 | Valid JSON that the server refuses: invalid bootstrap config, weak PSK (BS-10) |
 | 429 | Rate limited, with `Retry-After` |
-| 501 | An unsupported feature, e.g. RPK credentials (`code: "rpk_unsupported"`) or prefixes on set-lifetime, set-binding, set-preferred-transport, or set-profile-hash-algorithm operations (`code: "prefix_unsupported"`) |
+| 501 | An unsupported feature, e.g. RPK credentials (`code: "rpk_unsupported"`) |
 
 ## 3. Authentication, authorisation and tenancy
 
@@ -369,10 +369,10 @@ continues to use `/o/i/r` paths.
 |---|---|---|
 | `read-acl` | none | Read /2; the result has `acl` (below) |
 | `set-rights` | `aclInstance`, `shortServerId`, `rights` (subset of `read`, `write`, `execute`, `delete`, `create`) | Partial update of /2/x/2 (DM-14) |
-| `set-lifetime` | `lifetimeSeconds` | Write /1/x/1 |
-| `set-binding` | `binding` | Write /1/x/7 (REG-25) |
-| `set-preferred-transport` | `binding` (one letter) | Write /1/x/22 (GEN-14) |
-| `set-profile-hash-algorithm` | `suite` | Write /1/x/27 (PROF-10) |
+| `set-lifetime` | `lifetimeSeconds` | Write /1/x/1 or /{prefix}/1/x/1 |
+| `set-binding` | `binding` | Write /1/x/7 or /{prefix}/1/x/7 (REG-25) |
+| `set-preferred-transport` | `binding` (one letter) | Write /1/x/22 or /{prefix}/1/x/22 (GEN-14) |
+| `set-profile-hash-algorithm` | `suite` | Write /1/x/27 or /{prefix}/1/x/27 (PROF-10) |
 | `advertise-versions` | none | Write the supported LwM2M versions to /1/x/25 (REG-26) |
 | `trigger-update` | `binding` (optional) | Execute /1/x/8 (REG-19, GEN-15) |
 | `trigger-bootstrap` | none | Execute /1/x/9 (BS-11) |

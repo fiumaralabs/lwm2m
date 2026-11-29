@@ -9,6 +9,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/codec/senml"
+	"github.com/fiumaralabs/lwm2m/codec/tlv"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/memory"
@@ -71,6 +72,14 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 			endDeviceValue.Store(nodes[0].Value.Int)
 			return codes.Changed, nil, nil, true
 		}
+		if r.Path == "/d01/1" {
+			f := lwm2m.FormatTLV
+			b, err := (tlv.Codec{}).Encode(lwm2m.NewPath(1), []lwm2m.Node{lwm2m.ValueNode(lwm2m.NewPath(1, 3, 0), lwm2m.Integer(1))})
+			if err != nil {
+				panic(err)
+			}
+			return codes.Content, &f, b, true
+		}
 		if strings.HasPrefix(r.Path, "/d01/") {
 			return codes.Changed, nil, nil, true
 		}
@@ -85,6 +94,10 @@ func TestOperationGatewayPrefixContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, body, path string }{
+		{"set-lifetime", `{"type":"set-lifetime","prefix":"d01","lifetimeSeconds":300}`, "/d01/1/3/1"},
+		{"set-binding", `{"type":"set-binding","prefix":"d01","binding":"UQ"}`, "/d01/1/3/7"},
+		{"set-preferred-transport", `{"type":"set-preferred-transport","prefix":"d01","binding":"U"}`, "/d01/1/3/22"},
+		{"set-profile-hash-algorithm", `{"type":"set-profile-hash-algorithm","prefix":"d01","suite":6}`, "/d01/1/3/27"},
 		{"sync-clock", `{"type":"sync-clock","prefix":"d01"}`, "/d01/3/0/13"},
 		{"write-attributes", `{"type":"write-attributes","prefix":"d01","path":"/3/0/9","attributes":{"pmin":10}}`, "/d01/3/0/9"},
 		{"discover", `{"type":"discover","prefix":"d01","path":"/3/0"}`, "/d01/3/0"},

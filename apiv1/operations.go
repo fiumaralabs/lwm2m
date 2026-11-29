@@ -334,10 +334,7 @@ func (o Options) listSelectedOperations(r *http.Request, tenant string, f operat
 }
 
 func operationError(w http.ResponseWriter, err error) {
-	var prefix *operations.ErrPrefixUnsupported
 	switch {
-	case errors.As(err, &prefix):
-		WriteProblem(w, 501, "prefix_unsupported", err.Error())
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrTenant):
 		WriteProblem(w, 404, "not_found", "Operation not found")
 	case errors.Is(err, operations.ErrNotRegistered):
