@@ -64,8 +64,6 @@ func decodeOSCORECredential(raw json.RawMessage) (oscore.Params, error) {
 	return p, err
 }
 
-// serveOSCORECredentials handles the OSCORE-only lifecycle. Mixed credentials
-// remain explicitly unsupported until both stores can be updated atomically.
 func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, tenant, ep string, contexts store.OSCORECredentials) bool {
 	c, exists := contexts.Get(tenant, ep)
 	switch r.Method {
