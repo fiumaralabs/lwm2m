@@ -115,6 +115,11 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 	if o.Settings == nil {
 		o.Settings = &memory.Settings{}
 	}
+	if o.Events == nil {
+		o.Events = &memory.Events{Settings: o.Settings}
+	} else if events, ok := o.Events.(*memory.Events); ok && events.Settings == nil {
+		events.Settings = o.Settings
+	}
 	if o.Webhooks == nil {
 		o.Webhooks = &memory.Webhooks{}
 	}

@@ -20,7 +20,9 @@ type Events struct {
 	mu        sync.Mutex
 	Clock     func() time.Time
 	Retention time.Duration
-	tenants   map[string]*eventLog
+	// Settings is consulted on every append and list when Retention is unset.
+	Settings store.Settings
+	tenants  map[string]*eventLog
 }
 type eventLog struct {
 	sequence uint64
@@ -59,11 +61,25 @@ func cloneEvent(e store.Event) store.Event {
 	e.Data = append(json.RawMessage(nil), e.Data...)
 	return e
 }
-func (s *Events) trim(log *eventLog, now time.Time) {
-	retention := s.Retention
-	if retention <= 0 {
-		retention = 7 * 24 * time.Hour
+func (s *Events) retention(tenant string) (time.Duration, error) {
+	if s.Retention > 0 {
+		return s.Retention, nil
 	}
+	if s.Settings == nil {
+		return 7 * 24 * time.Hour, nil
+	}
+	v, err := s.Settings.Get(tenant)
+	if err != nil {
+		return 0, err
+	}
+	const day = 24 * time.Hour
+	if v.Events.RetentionDays > int64((1<<63-1)/day) {
+		return 1<<63 - 1, nil
+	}
+	return time.Duration(v.Events.RetentionDays) * day, nil
+}
+
+func (s *Events) trim(log *eventLog, now time.Time, retention time.Duration) {
 	cutoff := now.Add(-retention)
 	for len(log.expiry) > 0 && log.expiry[0].at.Before(cutoff) {
 		expired := heap.Pop(&log.expiry).(eventExpiry)
@@ -107,6 +123,10 @@ func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, 
 	if f.Limit < 1 || f.After != "" && !store.ValidSequence(f.After) || f.Before != "" && !store.ValidSequence(f.Before) {
 		return nil, false, store.ErrEventQuery
 	}
+	retention, err := s.retention(tenant)
+	if err != nil {
+		return nil, false, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	result := make([]store.Event, 0)
@@ -114,7 +134,7 @@ func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, 
 	if log == nil {
 		return result, false, nil
 	}
-	s.trim(log, s.now())
+	s.trim(log, s.now(), retention)
 	start, end := 0, len(log.items)
 	if f.After != "" {
 		start = sort.Search(len(log.items), func(i int) bool { return log.items[i].Sequence > f.After })
@@ -139,6 +159,10 @@ func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, 
 	return result, f.After != "" && f.After < log.low, nil
 }
 func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (store.Event, error) {
+	retention, err := s.retention(tenant)
+	if err != nil {
+		return store.Event{}, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -168,7 +192,7 @@ func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (stor
 	}
 	log.sequence++
 	e := store.Event{SpecVersion: "1.0", ID: "evt_" + string(encoded[:]), Source: "/tenants/" + tenant, Type: kind, Time: now, Subject: device, Sequence: fmt.Sprintf("%018d", log.sequence), DataContentType: "application/json", Data: data}
-	s.trim(log, now)
+	s.trim(log, now, retention)
 	log.items = append(log.items, cloneEvent(e))
 	heap.Push(&log.expiry, eventExpiry{at: now, index: len(log.items) - 1})
 	return cloneEvent(e), nil
