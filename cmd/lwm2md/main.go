@@ -194,7 +194,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	srv := server.New(cfg)
 	observations = apiv1.NewObservationDelivery(srv, observationStore, state, events, "default")
-	executor = operations.NewExecutor(srv, operationStore, operations.ExecutorOptions{State: state, OnTerminal: func(kind string, status operations.Status) { obs.Process.Operation(kind, string(status)) }})
+	executor = operations.NewExecutor(srv, operationStore, operations.ExecutorOptions{State: state, OnTerminalDuration: func(kind string, status operations.Status, duration time.Duration) {
+		obs.Process.OperationDuration(kind, string(status), duration)
+	}})
 	api.Attach(srv)
 	var series apiv1.TimeSeriesStore
 	if enabled {

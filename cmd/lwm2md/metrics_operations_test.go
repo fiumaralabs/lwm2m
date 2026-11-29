@@ -49,6 +49,7 @@ func TestOperationAndWebhookMetrics(t *testing.T) {
 		}
 		return values
 	}
+	labels = append(labels, `lwm2m_operation_duration_seconds_count{kind="execute",status="succeeded"}`, `lwm2m_operation_duration_seconds_count{kind="read",status="failed"}`, `lwm2m_operation_duration_seconds_count{kind="read",status="cancelled"}`, `lwm2m_operation_duration_seconds_count{kind="read",status="expired"}`)
 	before := scrape()
 	srv, native, executor, dispatcher := newDaemon(server.Config{}, leshanapi.New(leshanapi.Options{}), keys)
 	defer srv.Close()

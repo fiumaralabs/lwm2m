@@ -35,6 +35,8 @@ type Operations interface {
 type ExecutorOptions struct {
 	// OnTerminal observes a committed terminal transition.
 	OnTerminal func(string, Status)
+	// OnTerminalDuration observes the same transition with creation-to-terminal latency.
+	OnTerminalDuration func(string, Status, time.Duration)
 	// State records successful results before they become visible to Wait callers.
 	State  interface{ Record(Operation) error }
 	Now    func() time.Time
@@ -45,22 +47,23 @@ type deviceKey struct{ tenant, device string }
 // Executor claims queued operations before asynchronously delivering them.
 // Wire HandleEvent to Config.OnEvent and HandleQueued to Config.OnQueued.
 type Executor struct {
-	onTerminal func(string, Status)
-	state      interface{ Record(Operation) error }
-	expiryOnly map[[2]string]bool // zero-TTL operations whose immediate delivery chance has ended
-	logger     *slog.Logger
-	retries    map[deviceKey]*time.Timer
-	ctx        context.Context
-	cancel     context.CancelFunc
-	closed     bool
-	wg         sync.WaitGroup
-	srv        *server.Server
-	st         Operations
-	now        func() time.Time
-	mu         sync.Mutex
-	devices    map[deviceKey]bool
-	timers     map[[2]string]*time.Timer
-	sessions   map[[2]string]string // reject operations belong to one registration
+	onTerminal         func(string, Status)
+	onTerminalDuration func(string, Status, time.Duration)
+	state              interface{ Record(Operation) error }
+	expiryOnly         map[[2]string]bool // zero-TTL operations whose immediate delivery chance has ended
+	logger             *slog.Logger
+	retries            map[deviceKey]*time.Timer
+	ctx                context.Context
+	cancel             context.CancelFunc
+	closed             bool
+	wg                 sync.WaitGroup
+	srv                *server.Server
+	st                 Operations
+	now                func() time.Time
+	mu                 sync.Mutex
+	devices            map[deviceKey]bool
+	timers             map[[2]string]*time.Timer
+	sessions           map[[2]string]string // reject operations belong to one registration
 }
 type serverWriteRequest struct {
 	LifetimeSeconds *uint32 `json:"lifetimeSeconds"`
@@ -113,7 +116,7 @@ func NewExecutor(srv *server.Server, st Operations, opts ExecutorOptions) *Execu
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Executor{onTerminal: opts.OnTerminal, state: opts.State, expiryOnly: make(map[[2]string]bool), logger: opts.Logger, retries: make(map[deviceKey]*time.Timer), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
+	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, expiryOnly: make(map[[2]string]bool), logger: opts.Logger, retries: make(map[deviceKey]*time.Timer), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
 }
 
 var ErrNotRegistered = server.ErrNotRegistered

@@ -106,8 +106,13 @@ func (e *Executor) Start(ctx context.Context) error {
 
 func (e *Executor) update(ctx context.Context, o Operation, from Status, c Change) error {
 	err := e.st.Update(ctx, o.Tenant, o.ID, from, c)
-	if err == nil && e.onTerminal != nil && c.Status != Queued && c.Status != Sent {
-		e.onTerminal(o.Type, c.Status)
+	if err == nil && c.Status != Queued && c.Status != Sent {
+		if e.onTerminal != nil {
+			e.onTerminal(o.Type, c.Status)
+		}
+		if e.onTerminalDuration != nil {
+			e.onTerminalDuration(o.Type, c.Status, c.At.Sub(o.CreatedAt))
+		}
 	}
 	if err != nil {
 		e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
