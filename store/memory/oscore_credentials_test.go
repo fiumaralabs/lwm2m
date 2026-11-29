@@ -1,6 +1,10 @@
 package memory_test
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/sha512"
+
 	"github.com/fiumaralabs/lwm2m/store/memory"
 	"github.com/fiumaralabs/lwm2m/store/storetest"
 	"testing"
@@ -81,6 +85,11 @@ func TestOSCORESenderTupleSafety(t *testing.T) {
 }
 
 func TestOSCOREEffectiveSaltSenderLifecycle(t *testing.T) {
+	long256 := bytes.Repeat([]byte{9}, 65)
+	digest256 := sha256.Sum256(long256)
+	long512 := bytes.Repeat([]byte{9}, 129)
+	digest384 := sha512.Sum384(long512)
+	digest512 := sha512.Sum512(long512)
 	for _, tc := range []struct {
 		name          string
 		first, second []byte
@@ -88,6 +97,9 @@ func TestOSCOREEffectiveSaltSenderLifecycle(t *testing.T) {
 		{"absent and zero", nil, []byte{0}},
 		{"trailing zero", []byte{1}, []byte{1, 0}},
 		{"block boundary", make([]byte, 64), make([]byte, 65)},
+		{"sha256 oversized salt", long256, digest256[:]},
+		{"sha384 oversized salt", long512, digest384[:]},
+		{"sha512 oversized salt", long512, digest512[:]},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &memory.OSCORECredentials{}
@@ -115,5 +127,18 @@ func TestOSCOREEffectiveSaltSenderLifecycle(t *testing.T) {
 				t.Fatalf("reuse after delete: %v", err)
 			}
 		})
+	}
+}
+
+func TestOSCOREDistinctSaltSenderAllowed(t *testing.T) {
+	s := &memory.OSCORECredentials{}
+	p := oscore.Params{MasterSecret: []byte{1}, MasterSalt: []byte{1}, SenderID: []byte{2}, RecipientID: []byte{3}}
+	if _, err := s.Put("a", "one", p); err != nil {
+		t.Fatal(err)
+	}
+	p.MasterSalt = []byte{2}
+	p.RecipientID = []byte{4}
+	if _, err := s.Put("b", "two", p); err != nil {
+		t.Fatalf("distinct salts rejected: %v", err)
 	}
 }

@@ -2,6 +2,10 @@ package memory
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/sha512"
+	"hash"
 	"sync"
 	"time"
 
@@ -37,6 +41,23 @@ func (s *OSCORECredentials) Get(tenant, endpoint string) (store.OSCORECredential
 	return c, ok
 }
 
+// equivalentSalt reports whether either supported HKDF can produce the same
+// extract output. HMAC pads short keys and hashes oversized keys, so comparing
+// the salt bytes themselves is insufficient. Check all supported hashes to
+// retain the store's conservative cross-algorithm uniqueness rule.
+func equivalentSalt(secret, a, b []byte) bool {
+	for _, newHash := range []func() hash.Hash{sha256.New, sha512.New384, sha512.New} {
+		left := hmac.New(newHash, a)
+		left.Write(secret)
+		right := hmac.New(newHash, b)
+		right.Write(secret)
+		if hmac.Equal(left.Sum(nil), right.Sum(nil)) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -51,7 +72,7 @@ func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool,
 		if bytes.Equal(c.Params.RecipientID, p.RecipientID) {
 			return false, store.ErrDuplicateOSCORERecipient
 		}
-		if bytes.Equal(c.Params.MasterSecret, p.MasterSecret) && bytes.Equal(c.Params.MasterSalt, p.MasterSalt) && bytes.Equal(c.Params.IDContext, p.IDContext) && bytes.Equal(c.Params.SenderID, p.SenderID) {
+		if bytes.Equal(c.Params.MasterSecret, p.MasterSecret) && bytes.Equal(c.Params.IDContext, p.IDContext) && bytes.Equal(c.Params.SenderID, p.SenderID) && equivalentSalt(p.MasterSecret, c.Params.MasterSalt, p.MasterSalt) {
 			return false, store.ErrDuplicateOSCORESender
 		}
 	}
