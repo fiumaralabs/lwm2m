@@ -303,3 +303,43 @@ renewed:
 		t.Fatalf("operations: %d %v", len(ops), err)
 	}
 }
+
+func TestExpiredRunnerCannotSubmitAfterCancellation(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now()
+	jobs := db.Jobs().WithClock(func() time.Time { return now })
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	executor := operations.NewExecutor(srv, db.Operations(), operations.ExecutorOptions{})
+	defer executor.Close()
+	stalled := &stalledClaimer{Jobs: jobs, claims: make(chan []apiv1.JobTask, 1), release: make(chan struct{})}
+	runner := apiv1.JobRunner{}
+	apiv1.New(apiv1.Options{Jobs: stalled, Operations: db.Operations(), Executor: executor, ServerTenant: "tenant", JobRunner: &runner})
+	done := make(chan error, 1)
+	go func() { done <- runner.Tick(context.Background()) }()
+	<-stalled.claims
+	now = now.Add(6 * time.Minute)
+	if err := jobs.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !jobs.UpdateStatus("tenant", job.ID, "cancelled") {
+		t.Fatal("cancel failed")
+	}
+	close(stalled.release)
+	<-done
+	ops, _, err := db.Operations().List(context.Background(), "tenant", operations.ListFilter{}, "", 100)
+	if err != nil || len(ops) != 0 {
+		t.Fatalf("cancelled job created %d operations: %v", len(ops), err)
+	}
+}
