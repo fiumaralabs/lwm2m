@@ -25,7 +25,7 @@ import (
 // starts its own acceptor, stopped by Close.
 func (b *Binding) WebSocketHandler() http.Handler {
 	l := &wsListener{conns: make(chan net.Conn), done: make(chan struct{})}
-	b.serveTCP(l)
+	b.serveTCP(l, uint32(b.maxWSMessage)+4)
 	up := websocket.Upgrader{Subprotocols: []string{coapws.Subprotocol}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !slices.Contains(websocket.Subprotocols(r), coapws.Subprotocol) {
@@ -36,7 +36,7 @@ func (b *Binding) WebSocketHandler() http.Handler {
 		if err != nil {
 			return // Upgrade wrote the error response
 		}
-		conn := net.Conn(coapws.NewConn(ws))
+		conn := net.Conn(coapws.NewConn(ws, coapws.WithMaxMessage(b.maxWSMessage)))
 		if r.TLS != nil && len(r.TLS.VerifiedChains) > 0 && len(r.TLS.PeerCertificates) > 0 {
 			leaf := r.TLS.PeerCertificates[0]
 			conn = &wsIdentityConn{Conn: conn, identity: server.Identity{Mode: server.ModeX509, CertCN: leaf.Subject.CommonName, Cert: leaf}}
