@@ -139,7 +139,15 @@ func decodePSKCredential(w http.ResponseWriter, r *http.Request) (string, string
 		WriteProblem(w, 501, "rpk_unsupported", "RPK is not supported")
 		return "", "", nil, false, false
 	}
-	if len(input.X509) > 0 || len(input.OSCORE) > 0 {
+	if len(input.X509) > 0 {
+		WriteProblem(w, 501, "security_mode_unsupported", "Security mode is not supported")
+		return "", "", nil, false, false
+	}
+	if len(input.OSCORE) > 0 {
+		if _, err := decodeOSCORECredential(input.OSCORE); err != nil {
+			WriteProblem(w, 400, "invalid_credential", "Invalid OSCORE parameters")
+			return "", "", nil, false, false
+		}
 		WriteProblem(w, 501, "security_mode_unsupported", "Security mode is not supported")
 		return "", "", nil, false, false
 	}
