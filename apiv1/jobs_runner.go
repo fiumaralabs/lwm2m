@@ -235,6 +235,7 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 					identity, _ := json.Marshal([]any{job.ID, task.Device, task.Step})
 					op.ID = id.Deterministic("op", job.CreatedAt, identity)
 					op.Job = &job.ID
+					op.ClaimToken = task.ClaimToken
 					if job.Action.ProfileApply != nil {
 						step := task.Step
 						op.JobStep = &step

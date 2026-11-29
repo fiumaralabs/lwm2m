@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"time"
@@ -37,6 +38,37 @@ func (s *Operations) Create(ctx context.Context, tenant string, o operations.Ope
 		return err
 	}
 	defer tx.Rollback()
+	if o.Job != nil && o.ClaimToken != "" {
+		// This write reserves the SQLite writer lock before checking the job. It
+		// serializes lease recovery and cancellation with operation insertion.
+		result, err := tx.ExecContext(ctx, `UPDATE job_claim_leases SET owner=owner WHERE tenant=? AND job_id=? AND device=? AND owner=? AND owner<>''`, tenant, *o.Job, o.Device, o.ClaimToken)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("job claim lost")
+		}
+		// Check time only after the writer lock is acquired: waiting for it can
+		// outlast an otherwise live lease.
+		var expiry int64
+		if err = tx.QueryRowContext(ctx, `SELECT expires_at FROM job_claim_leases WHERE tenant=? AND job_id=? AND device=? AND owner=?`, tenant, *o.Job, o.Device, o.ClaimToken).Scan(&expiry); err != nil {
+			return err
+		}
+		if expiry <= time.Now().UnixNano() {
+			return errors.New("job claim expired")
+		}
+		var payload []byte
+		if err = tx.QueryRowContext(ctx, `SELECT payload FROM jobs WHERE tenant=? AND id=?`, tenant, *o.Job).Scan(&payload); err != nil {
+			return err
+		}
+		if decodeJob(payload).Status != "running" {
+			return errors.New("job is not running")
+		}
+	}
 	result, err := tx.ExecContext(ctx, "INSERT INTO operations(tenant,id,device,status,seq,body) VALUES(?,?,?,?,?,?) ON CONFLICT(tenant,id) DO NOTHING", tenant, o.ID, o.Device, o.Status, o.CreatedAt.UnixNano(), string(body))
 	if err != nil {
 		return err

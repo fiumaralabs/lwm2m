@@ -65,7 +65,7 @@ func TestExpiredClaimReclaimedOnlyAfterExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Now()
 	ja := a.Jobs().WithClock(func() time.Time { return now })
 	jb := b.Jobs().WithClock(func() time.Time { return now })
 	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
@@ -153,7 +153,7 @@ func TestClaimRenewalProtectsLiveLease(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Now()
 	jobs := db.Jobs().WithClock(func() time.Time { return now })
 	job := apiv1.Job{ID: "renew", Target: apiv1.JobTarget{Devices: []string{"device"}}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
 	if err := jobs.Create("tenant", job); err != nil {
@@ -232,7 +232,7 @@ func TestLiveRunnerRenewalSurvivesConcurrentRecovery(t *testing.T) {
 	}
 	defer b.Close()
 	var clock atomic.Int64
-	clock.Store(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).UnixNano())
+	clock.Store(time.Now().UnixNano())
 	now := func() time.Time { return time.Unix(0, clock.Load()) }
 	ja, jb := a.Jobs().WithClock(now), b.Jobs().WithClock(now)
 	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
@@ -341,5 +341,104 @@ func TestExpiredRunnerCannotSubmitAfterCancellation(t *testing.T) {
 	ops, _, err := db.Operations().List(context.Background(), "tenant", operations.ListFilter{}, "", 100)
 	if err != nil || len(ops) != 0 {
 		t.Fatalf("cancelled job created %d operations: %v", len(ops), err)
+	}
+}
+
+// A claimant can lose ownership after its final renewal but before Create.
+func TestOperationInsertFencesCancelledJob(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Now()
+	jobs := db.Jobs().WithClock(func() time.Time { return now })
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	claim, err := jobs.ClaimTasks("tenant", job.ID)
+	if err != nil || len(claim) != 1 {
+		t.Fatalf("claim: %v %v", claim, err)
+	}
+	op := operations.New("tenant", "device", "read", []byte(`{"paths":["/3/0/0"]}`), nil, now)
+	op.Job = &job.ID
+	op.ClaimToken = claim[0].ClaimToken
+	now = now.Add(6 * time.Minute)
+	if err := jobs.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !jobs.UpdateStatus("tenant", job.ID, "cancelled") {
+		t.Fatal("cancel failed")
+	}
+	if err := db.Operations().Create(context.Background(), "tenant", op); err == nil {
+		t.Fatal("stale operation was inserted")
+	}
+	got, _, err := db.Operations().List(context.Background(), "tenant", operations.ListFilter{}, "", 10)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("operations: %v %v", got, err)
+	}
+}
+
+func TestRenewalIgnoresAlreadyRecordedTask(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	jobs := db.Jobs()
+	now := time.Now()
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	tasks, err := jobs.ClaimTasks("tenant", job.ID)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("claim: %v %v", tasks, err)
+	}
+	recorded := tasks[0]
+	recorded.Status = "running"
+	recorded.Operation = "op"
+	if !jobs.PutTask("tenant", job.ID, recorded) {
+		t.Fatal("record failed")
+	}
+	if err := jobs.RenewJobClaims(context.Background(), "tenant", job.ID, tasks); err != nil {
+		t.Fatalf("already recorded task: %v", err)
+	}
+}
+
+func TestOperationInsertFencesCancellationWithLiveLease(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	jobs := db.Jobs()
+	now := time.Now()
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	tasks, err := jobs.ClaimTasks("tenant", job.ID)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("claim: %v %v", tasks, err)
+	}
+	if !jobs.UpdateStatus("tenant", job.ID, "cancelled") {
+		t.Fatal("cancel failed")
+	}
+	op := operations.New("tenant", "device", "read", []byte(`{"paths":["/3/0/0"]}`), nil, now)
+	op.Job = &job.ID
+	op.ClaimToken = tasks[0].ClaimToken
+	if err := db.Operations().Create(context.Background(), "tenant", op); err == nil {
+		t.Fatal("cancelled job operation was inserted")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/gob"
 	"encoding/hex"
+	"errors"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
@@ -104,9 +105,30 @@ func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []a
 		if task.ClaimToken == "" {
 			continue
 		}
-		_, err := s.db.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=? WHERE tenant=? AND job_id=? AND device=? AND owner=? AND expires_at>?`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
+		result, err := s.db.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=? WHERE tenant=? AND job_id=? AND device=? AND owner=? AND expires_at>?`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
 		if err != nil {
 			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			var payload []byte
+			err := s.db.QueryRowContext(ctx, `SELECT payload FROM job_tasks WHERE tenant=? AND job_id=? AND device=?`, tenant, job, task.Device).Scan(&payload)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			if err == nil {
+				var current apiv1.JobTask
+				if err := gob.NewDecoder(bytes.NewReader(payload)).Decode(&current); err != nil {
+					return err
+				}
+				if current.Status == "running" && current.Operation != "" {
+					continue
+				}
+			}
+			return errors.New("job claim lost")
 		}
 	}
 	return nil
