@@ -30,7 +30,7 @@ func TestDeviceDeleteRemovesOSCORECredentials(t *testing.T) {
 	if _, err := creds.Put("a", "node", oscore.Params{MasterSecret: []byte{1}, RecipientID: []byte{2}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := creds.Put("b", "node", oscore.Params{MasterSecret: []byte{1}, RecipientID: []byte{3}}); err != nil {
+	if _, err := creds.Put("b", "node", oscore.Params{MasterSecret: []byte{1}, SenderID: []byte{4}, RecipientID: []byte{3}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Delete("a", "node"); err != nil {
@@ -41,5 +41,41 @@ func TestDeviceDeleteRemovesOSCORECredentials(t *testing.T) {
 	}
 	if _, ok := creds.Get("b", "node"); !ok {
 		t.Fatal("other tenant lost credentials")
+	}
+}
+
+func TestOSCORESenderTupleSafety(t *testing.T) {
+	s := &memory.OSCORECredentials{}
+	p := oscore.Params{MasterSecret: []byte{1}, MasterSalt: []byte{2}, IDContext: []byte{3}, SenderID: []byte{4}, RecipientID: []byte{5}}
+	if _, err := s.Put("a", "one", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Put("a", "one", p); err != nil {
+		t.Fatalf("self update: %v", err)
+	}
+	q := p
+	q.RecipientID = []byte{6}
+	if _, err := s.Put("b", "two", q); err == nil {
+		t.Fatal("duplicate sender tuple accepted")
+	}
+	q.SenderID = q.RecipientID
+	if _, err := s.Put("b", "two", q); err == nil {
+		t.Fatal("equal IDs accepted")
+	}
+	q.SenderID = []byte{7}
+	if _, err := s.Put("b", "two", q); err != nil {
+		t.Fatal(err)
+	}
+	q.SenderID = p.SenderID
+	if _, err := s.Put("b", "two", q); err == nil {
+		t.Fatal("conflicting update accepted")
+	}
+	got, _ := s.Get("b", "two")
+	if got.Params.SenderID[0] != 7 {
+		t.Fatal("conflict changed record")
+	}
+	s.Delete("a", "one")
+	if _, err := s.Put("b", "two", q); err != nil {
+		t.Fatalf("tuple not released: %v", err)
 	}
 }

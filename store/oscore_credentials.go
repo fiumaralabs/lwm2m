@@ -14,8 +14,10 @@ type OSCORECredential struct {
 }
 
 var ErrDuplicateOSCORERecipient = errors.New("store: OSCORE recipient ID already exists")
+var ErrDuplicateOSCORESender = errors.New("store: OSCORE sender tuple already exists")
+var ErrEqualOSCOREIDs = errors.New("store: OSCORE sender and recipient IDs must differ")
 
-// OSCORECredentials is concurrency-safe. Recipient IDs are deployment-wide unique.
+// OSCORECredentials is concurrency-safe. Recipient IDs and sender key tuples are deployment-wide unique.
 // Returned parameters and inputs are owned copies. All returns all tenant/endpoint records.
 type OSCORECredentials interface {
 	Get(tenant, endpoint string) (OSCORECredential, bool)

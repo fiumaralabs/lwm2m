@@ -60,6 +60,7 @@ func OSCORECredentials(t *testing.T, s store.OSCORECredentials) {
 		t.Fatal("delete")
 	}
 	p.RecipientID = []byte{5}
+	p.SenderID = []byte{8}
 	if existed, err := s.Put("a", "two", p); existed || err != nil {
 		t.Fatalf("reuse: %v %v", existed, err)
 	}

@@ -41,9 +41,18 @@ func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool,
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := oscoreKey{tenant, endpoint}
+	if bytes.Equal(p.SenderID, p.RecipientID) {
+		return false, store.ErrEqualOSCOREIDs
+	}
 	for other, c := range s.records {
-		if other != key && bytes.Equal(c.Params.RecipientID, p.RecipientID) {
+		if other == key {
+			continue
+		}
+		if bytes.Equal(c.Params.RecipientID, p.RecipientID) {
 			return false, store.ErrDuplicateOSCORERecipient
+		}
+		if bytes.Equal(c.Params.MasterSecret, p.MasterSecret) && bytes.Equal(c.Params.MasterSalt, p.MasterSalt) && bytes.Equal(c.Params.IDContext, p.IDContext) && bytes.Equal(c.Params.SenderID, p.SenderID) {
+			return false, store.ErrDuplicateOSCORESender
 		}
 	}
 	if s.records == nil {

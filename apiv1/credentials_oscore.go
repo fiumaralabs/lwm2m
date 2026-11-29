@@ -28,7 +28,9 @@ func decodeOSCORECredential(raw json.RawMessage) (oscore.Params, error) {
 		HMAC         int    `json:"hmacAlgorithm"`
 	}
 	var p oscore.Params
-	if string(raw) == "null" || json.Unmarshal(raw, &in) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if string(raw) == "null" || decoder.Decode(&in) != nil {
 		return p, errors.New("invalid OSCORE parameters")
 	}
 	decode := func(s string) ([]byte, error) {
@@ -58,6 +60,9 @@ func decodeOSCORECredential(raw json.RawMessage) (oscore.Params, error) {
 	}
 	if p.IDContext, err = decode(in.IDContext); err != nil {
 		return p, err
+	}
+	if bytes.Equal(p.SenderID, p.RecipientID) {
+		return p, store.ErrEqualOSCOREIDs
 	}
 	p.AEAD, p.HKDF = in.AEAD, in.HMAC
 	_, err = oscore.New(p)
@@ -117,6 +122,14 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 		_, err = contexts.Put(tenant, ep, p)
 		if errors.Is(err, store.ErrDuplicateOSCORERecipient) {
 			WriteProblem(w, 409, "duplicate_oscore_recipient", "OSCORE recipient already exists")
+			return true
+		}
+		if errors.Is(err, store.ErrDuplicateOSCORESender) {
+			WriteProblem(w, 409, "duplicate_oscore_sender", "OSCORE sender tuple already exists")
+			return true
+		}
+		if errors.Is(err, store.ErrEqualOSCOREIDs) {
+			WriteProblem(w, 400, "invalid_credential", "Invalid OSCORE parameters")
 			return true
 		}
 		if err != nil {

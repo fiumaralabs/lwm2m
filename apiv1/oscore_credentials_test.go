@@ -18,6 +18,8 @@ func TestOSCORECredentialValidation(t *testing.T) {
 	}
 	for _, body := range []string{
 		`{"oscore":{}}`,
+		`{"oscore":{"masterSecret":"hex:01","senderId":"hex:01","recipientId":"hex:01"}}`,
+		`{"oscore":{"masterSecret":"hex:01","senderId":"hex:01","recipientId":"hex:02","aeadAlgoritm":999}}`,
 		`{"oscore":{"masterSecret":"hex:zz"}}`,
 		`{"oscore":{"masterSecret":"hex:01","senderId":"hex:0102030405060708"}}`,
 		`{"oscore":{"masterSecret":"hex:01","aeadAlgorithm":999}}`,
@@ -52,7 +54,14 @@ func TestOSCORECredentialLifecycle(t *testing.T) {
 	if w := deviceRequest(h, "PUT", "/v1/devices/b/credentials", body); w.Code != 409 {
 		t.Fatalf("duplicate PUT: %d %s", w.Code, w.Body.String())
 	}
+	conflict := `{"oscore":{"masterSecret":"hex:01020304","senderId":"hex:01","recipientId":"hex:04","masterSalt":"hex:03"}}`
+	if w := deviceRequest(h, "PUT", "/v1/devices/b/credentials", conflict); w.Code != 409 || !strings.Contains(w.Body.String(), "duplicate_oscore_sender") {
+		t.Fatalf("duplicate sender PUT: %d %s", w.Code, w.Body.String())
+	}
 	if w := deviceRequest(h, "DELETE", "/v1/devices/a/credentials", ""); w.Code != 204 {
 		t.Fatalf("DELETE: %d %s", w.Code, w.Body.String())
+	}
+	if w := deviceRequest(h, "PUT", "/v1/devices/b/credentials", conflict); w.Code != 201 {
+		t.Fatalf("reuse after DELETE: %d %s", w.Code, w.Body.String())
 	}
 }
