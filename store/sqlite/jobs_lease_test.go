@@ -195,16 +195,18 @@ func TestClaimRenewalProtectsLiveLease(t *testing.T) {
 // blockedRecordingJobs holds runner A after operation creation while renewals continue.
 type blockedRecordingJobs struct {
 	*sqlite.Jobs
-	renewals chan struct{}
+	renewals chan int64
+	clock    func() time.Time
 	entered  chan struct{}
 	release  chan struct{}
 }
 
 func (s *blockedRecordingJobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []apiv1.JobTask) error {
+	at := s.clock().UnixNano()
 	err := s.Jobs.RenewJobClaims(ctx, tenant, job, tasks)
 	if err == nil {
 		select {
-		case s.renewals <- struct{}{}:
+		case s.renewals <- at:
 		default:
 		}
 	}
@@ -240,7 +242,7 @@ func TestLiveRunnerRenewalSurvivesConcurrentRecovery(t *testing.T) {
 	if ok, err := ja.StartJob("tenant", job.ID, job.Target.Devices, now()); !ok || err != nil {
 		t.Fatalf("start: %v %v", ok, err)
 	}
-	held := &blockedRecordingJobs{Jobs: ja, renewals: make(chan struct{}, 1), entered: make(chan struct{}), release: make(chan struct{})}
+	held := &blockedRecordingJobs{Jobs: ja, renewals: make(chan int64, 1), clock: now, entered: make(chan struct{}), release: make(chan struct{})}
 	srv := server.New(server.Config{})
 	defer srv.Close()
 	ex := operations.NewExecutor(srv, a.Operations(), operations.ExecutorOptions{})
@@ -251,20 +253,26 @@ func TestLiveRunnerRenewalSurvivesConcurrentRecovery(t *testing.T) {
 	go func() { done <- runnerA.Tick(context.Background()) }()
 	select {
 	case <-held.entered:
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(5 * time.Second):
 		close(held.release)
 		<-done
 		t.Fatal("runner did not dispatch")
 	}
-	<-held.renewals
-	clock.Add(int64(4 * time.Minute))
-	select {
-	case <-held.renewals:
-	case <-time.After(100 * time.Millisecond):
-		close(held.release)
-		<-done
-		t.Fatal("runner did not renew")
+	target := clock.Add(int64(4 * time.Minute))
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case at := <-held.renewals:
+			if at >= target {
+				goto renewed
+			}
+		case <-deadline:
+			close(held.release)
+			<-done
+			t.Fatal("runner did not renew after clock advance")
+		}
 	}
+renewed:
 	clock.Add(int64(2 * time.Minute))
 	if err := jb.RecoverJobClaims(context.Background()); err != nil {
 		close(held.release)
