@@ -111,7 +111,7 @@ func (r JobRunner) Tick(ctx context.Context) error {
 				if !ok {
 					return fmt.Errorf("job store does not support atomic claims")
 				}
-				// TODO(#177): recover claims orphaned by a crash before recording the operation.
+				// Durable stores must recover orphaned claims before starting any runners.
 				claimed, err := claimer.ClaimTasks(tenant, job.ID)
 				if err != nil {
 					return err
