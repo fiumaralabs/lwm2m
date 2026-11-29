@@ -74,7 +74,7 @@ func (s *Jobs) ClaimTasks(tenant, id string) ([]apiv1.JobTask, error) {
 			return nil, err
 		}
 		task.ClaimToken = hex.EncodeToString(token[:])
-		if _, err = conn.ExecContext(ctx, `INSERT INTO job_claim_leases(tenant,job_id,device,owner,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(tenant,job_id,device) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at`, tenant, id, task.Device, task.ClaimToken, s.now().Add(5*time.Minute).UnixNano()); err != nil {
+		if _, err = conn.ExecContext(ctx, `INSERT INTO job_claim_leases(tenant,job_id,device,owner,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(tenant,job_id,device) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at`, tenant, id, task.Device, task.ClaimToken, s.now().Add(jobClaimTTL).UnixNano()); err != nil {
 			return nil, err
 		}
 		task.Status = "dispatching"
@@ -92,4 +92,22 @@ func (s *Jobs) ClaimTasks(tenant, id string) ([]apiv1.JobTask, error) {
 		return nil, err
 	}
 	return claimed, nil
+}
+
+// jobClaimTTL bounds the time an abandoned dispatch can occupy a rollout slot.
+const jobClaimTTL = 5 * time.Minute
+
+// RenewJobClaims extends only still-live claims owned by this dispatch batch.
+func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []apiv1.JobTask) error {
+	now := s.now()
+	for _, task := range tasks {
+		if task.ClaimToken == "" {
+			continue
+		}
+		_, err := s.db.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=? WHERE tenant=? AND job_id=? AND device=? AND owner=? AND expires_at>?`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

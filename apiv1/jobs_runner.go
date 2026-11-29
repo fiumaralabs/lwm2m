@@ -32,8 +32,9 @@ type JobRunner struct {
 	Operations interface {
 		Get(context.Context, string, string) (operations.Operation, error)
 	}
-	Clock  func() time.Time
-	submit func(context.Context, string, operations.Operation) (operations.Operation, error)
+	claimRenewalInterval time.Duration
+	Clock                func() time.Time
+	submit               func(context.Context, string, operations.Operation) (operations.Operation, error)
 }
 
 // Tick discovers tenants from the job store and snapshots each due job once.
@@ -116,6 +117,33 @@ func (r JobRunner) Tick(ctx context.Context) error {
 				claimed, err := claimer.ClaimTasks(tenant, job.ID)
 				if err != nil {
 					return err
+				}
+				if renewer, ok := r.Jobs.(interface {
+					RenewJobClaims(context.Context, string, string, []JobTask) error
+				}); ok && len(claimed) > 0 {
+					if err := renewer.RenewJobClaims(ctx, tenant, job.ID, claimed); err != nil {
+						return err
+					}
+					renewCtx, stop := context.WithCancel(ctx)
+					done := make(chan struct{})
+					interval := r.claimRenewalInterval
+					if interval <= 0 {
+						interval = time.Minute
+					}
+					go func(tenant, job string, tasks []JobTask) {
+						defer close(done)
+						ticker := time.NewTicker(interval)
+						defer ticker.Stop()
+						for {
+							select {
+							case <-renewCtx.Done():
+								return
+							case <-ticker.C:
+								_ = renewer.RenewJobClaims(renewCtx, tenant, job, tasks)
+							}
+						}
+					}(tenant, job.ID, claimed)
+					defer func() { stop(); <-done }()
 				}
 				var admissionErr error
 				for _, task := range claimed {

@@ -281,6 +281,7 @@ func main() {
 	metrics := flag.Bool("metrics", true, "expose Prometheus metrics on /metrics")
 	timeSeries := flag.Bool("timeseries", true, "enable time series (persistent with SQLite)")
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
+	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory or sqlite:<path>")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
@@ -303,6 +304,9 @@ func main() {
 		if err := applyConfig(flag.CommandLine, *configPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *jobRecoveryInterval <= 0 {
+		log.Fatal("job-claim-recovery-interval must be positive")
 	}
 	if *jobInterval <= 0 {
 		log.Fatal("job-tick-interval must be positive")
@@ -410,6 +414,26 @@ func main() {
 	}
 	if err := executor.Start(ctx); err != nil {
 		log.Fatal(err)
+	}
+	recoveryDone := make(chan struct{})
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		go func() {
+			defer close(recoveryDone)
+			ticker := time.NewTicker(*jobRecoveryInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if err := durable.Jobs().RecoverJobClaims(ctx); err != nil && ctx.Err() == nil {
+						log.Printf("recover job claims: %v", err)
+					}
+				}
+			}
+		}()
+	} else {
+		close(recoveryDone)
 	}
 	runnerDone := make(chan struct{})
 	go func() {
@@ -532,6 +556,7 @@ func main() {
 
 	<-ctx.Done()
 	<-runnerDone
+	<-recoveryDone
 	probes.SetReady(false)
 	log.Print("shutting down")
 	for _, hs := range servers {

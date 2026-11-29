@@ -84,7 +84,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	marker := filepath.Join(dir, "claimed")
 	start := func(pause bool) *exec.Cmd {
 		t.Helper()
-		cmd := exec.Command(binary, "-job-tick-interval=500ms", "-store", "sqlite:"+path, "-http", addr, "-coap=", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
+		cmd := exec.Command(binary, "-job-tick-interval=500ms", "-job-claim-recovery-interval=50ms", "-store", "sqlite:"+path, "-http", addr, "-coap=", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
 		for _, env := range os.Environ() {
 			if !strings.HasPrefix(env, "LWM2M_TEST_CLAIM_MARKER=") {
 				cmd.Env = append(cmd.Env, env)
@@ -141,6 +141,20 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 		t.Fatal("process was not killed mid-dispatch")
 	}
 	restarted := start(false)
+	// Expire the abandoned lease after startup to exercise the periodic sweep.
+	leaseDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaseDB.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := leaseDB.Exec(`UPDATE job_claim_leases SET expires_at=0`); err != nil {
+		t.Fatal(err)
+	}
+	if err := leaseDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	deadline = time.Now().Add(30 * time.Second)

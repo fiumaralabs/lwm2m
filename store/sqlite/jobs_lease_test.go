@@ -38,6 +38,20 @@ func TestRecoveryDoesNotResetLiveClaim(t *testing.T) {
 	}
 }
 
+// stalledClaimer pauses runner A just after its durable claim commits.
+type stalledClaimer struct {
+	*sqlite.Jobs
+	claims  chan []apiv1.JobTask
+	release chan struct{}
+}
+
+func (s *stalledClaimer) ClaimTasks(tenant, job string) ([]apiv1.JobTask, error) {
+	tasks, err := s.Jobs.ClaimTasks(tenant, job)
+	s.claims <- tasks
+	<-s.release
+	return tasks, err
+}
+
 func TestExpiredClaimReclaimedOnlyAfterExpiry(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.db")
 	a, err := sqlite.Open(path)
@@ -60,9 +74,27 @@ func TestExpiredClaimReclaimedOnlyAfterExpiry(t *testing.T) {
 	if ok, err := ja.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
 		t.Fatalf("start: %v %v", ok, err)
 	}
-	old, err := ja.ClaimTasks("tenant", job.ID)
-	if err != nil || len(old) != 1 {
-		t.Fatalf("claim A: %v %v", old, err)
+	srvA := server.New(server.Config{})
+	defer srvA.Close()
+	executorA := operations.NewExecutor(srvA, a.Operations(), operations.ExecutorOptions{})
+	defer executorA.Close()
+	stalled := &stalledClaimer{Jobs: ja, claims: make(chan []apiv1.JobTask, 1), release: make(chan struct{})}
+	runnerA := apiv1.JobRunner{}
+	apiv1.New(apiv1.Options{Jobs: stalled, Operations: a.Operations(), Executor: executorA, ServerTenant: "tenant", JobRunner: &runnerA})
+	ctxA, stopA := context.WithCancel(context.Background())
+	doneA := make(chan error, 1)
+	go func() { doneA <- runnerA.Tick(ctxA) }()
+	old := <-stalled.claims
+	if len(old) != 1 {
+		stopA()
+		close(stalled.release)
+		<-doneA
+		t.Fatalf("claim A: %v", old)
+	}
+	stopA()
+	close(stalled.release)
+	if err := <-doneA; err == nil {
+		t.Fatal("stopped runner returned no error")
 	}
 	if err := jb.RecoverJobClaims(context.Background()); err != nil {
 		t.Fatal(err)
@@ -111,5 +143,50 @@ func TestExpiredClaimReclaimedOnlyAfterExpiry(t *testing.T) {
 	ops, _, err = b.Operations().List(ctx, "tenant", operations.ListFilter{}, "", 100)
 	if err != nil || len(ops) != 1 {
 		t.Fatalf("operations after completion: %d %v", len(ops), err)
+	}
+}
+
+func TestClaimRenewalProtectsLiveLease(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	jobs := db.Jobs().WithClock(func() time.Time { return now })
+	job := apiv1.Job{ID: "renew", Target: apiv1.JobTarget{Devices: []string{"device"}}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	claims, err := jobs.ClaimTasks("tenant", job.ID)
+	if err != nil || len(claims) != 1 {
+		t.Fatalf("claim: %v %v", claims, err)
+	}
+	renewer, ok := any(jobs).(interface {
+		RenewJobClaims(context.Context, string, string, []apiv1.JobTask) error
+	})
+	if !ok {
+		t.Fatal("store cannot renew claims")
+	}
+	now = now.Add(4 * time.Minute)
+	if err := renewer.RenewJobClaims(context.Background(), "tenant", job.ID, claims); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(2 * time.Minute)
+	if err := jobs.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs.ListTasks("tenant", job.ID, ""); len(got) != 1 || got[0].Status != "dispatching" {
+		t.Fatalf("renewed claim reset: %+v", got)
+	}
+	now = now.Add(4 * time.Minute)
+	if err := jobs.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := jobs.ListTasks("tenant", job.ID, ""); len(got) != 1 || got[0].Status != "pending" {
+		t.Fatalf("expired claim not recovered: %+v", got)
 	}
 }
