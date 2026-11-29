@@ -212,22 +212,50 @@ type Binding struct {
 	closers []func() error
 	closed  bool
 
-	peers     sync.Map // mux.Conn -> *coapPeer
-	pskMu     sync.Mutex
-	pskConns  map[io.Closer]string      // empty identity means handshake in progress
-	epochs    map[string]*pskEpoch      // protected by pskMu
-	sessions  map[io.Closer]*pskSession // protected by pskMu
-	afterHook func()                    // test completion seam
-	amu       sync.Mutex
-	afters    map[mux.Conn][]func()
-	oscore    atomic.Pointer[OSCORE] // set by EnableOSCORE (oscore.go)
-	held      heldConns              // keeps sessions of registered clients open (keepconn.go)
-	block1    block1Assembler        // client Block1 reassembly (block1.go)
+	peers        sync.Map // mux.Conn -> *coapPeer
+	pskMu        sync.Mutex
+	pskConns     map[io.Closer]string      // empty identity means handshake in progress
+	epochs       map[string]*pskEpoch      // protected by pskMu
+	sessions     map[io.Closer]*pskSession // protected by pskMu
+	afterHook    func()                    // test completion seam
+	amu          sync.Mutex
+	afters       map[mux.Conn][]func()
+	oscore       atomic.Pointer[OSCORE] // set by EnableOSCORE (oscore.go)
+	held         heldConns              // keeps sessions of registered clients open (keepconn.go)
+	block1       block1Assembler        // client Block1 reassembly (block1.go)
+	maxWSMessage int64
+}
+
+// Option configures a Binding before its listeners are started.
+type Option func(*Binding)
+
+// WithMaxBlock1Body sets the maximum reassembled body in bytes. Non-positive
+// values retain the 1 MiB default. Values above 2^32-1 are clamped to Size1's range.
+func WithMaxBlock1Body(n int) Option {
+	return func(b *Binding) {
+		if n > 0 {
+			b.block1.maxBody = min(uint64(n), uint64(^uint32(0)))
+		}
+	}
+}
+
+// WithMaxWebSocketMessage sets the inbound message cap in bytes. Non-positive
+// values retain the 1 MiB default. Values above 2^32-5 are clamped to leave
+// room for the converted TCP framing.
+func WithMaxWebSocketMessage(n int64) Option {
+	return func(b *Binding) {
+		if n > 0 {
+			b.maxWSMessage = min(n, int64(^uint32(0))-4)
+		}
+	}
 }
 
 // New returns a Binding for srv. Call Listen* to start serving.
-func New(srv *server.Server) *Binding {
-	b := &Binding{srv: srv}
+func New(srv *server.Server, opts ...Option) *Binding {
+	b := &Binding{srv: srv, maxWSMessage: 1 << 20}
+	for _, opt := range opts {
+		opt(b)
+	}
 	b.router = mux.NewRouter()
 	b.router.DefaultHandle(mux.HandlerFunc(b.serveCoAP))
 	b.dtlsRouter = mux.NewRouter()

@@ -68,14 +68,18 @@ func (b *Binding) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 	return l.Addr(), nil
 }
 
-func (b *Binding) serveTCP(l tcpServer.Listener) {
-	srv := tcp.NewServer(
+func (b *Binding) serveTCP(l tcpServer.Listener, wsMax ...uint32) {
+	opts := []tcpServer.Option{
 		options.WithMux(mux.HandlerFunc(b.serveTCPMessage)),
 		options.WithBlockwise(true, BlockSZX, b.requestTimeout()),
 		options.WithOnNewConn(func(cc *tcpClient.Conn) {
 			cc.SetContextValue(tcpPeerKey{}, &coapPeer{cc: cc, binding: "T"})
 		}),
-	)
+	}
+	if len(wsMax) > 0 {
+		opts = append(opts, options.WithMaxMessageSize(wsMax[0]))
+	}
+	srv := tcp.NewServer(opts...)
 	b.mu.Lock()
 	b.closers = append(b.closers, func() error { srv.Stop(); return nil })
 	b.mu.Unlock()

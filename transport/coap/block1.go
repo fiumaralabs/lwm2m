@@ -18,9 +18,7 @@ const (
 	codeIPATCH codes.Code = 7
 )
 
-// maxBlock1Body bounds a reassembled Block1 request; larger is 4.13.
-// ponytail: fixed 1 MiB, Send and Register bodies are far smaller; make it
-// a Config field if a use needs more.
+// maxBlock1Body is the default maximum reassembled request size.
 const maxBlock1Body = 1 << 20
 
 // block1Lifetime is EXCHANGE_LIFETIME: an unfinished transfer older than
@@ -46,8 +44,9 @@ type block1Transfer struct {
 }
 
 type block1Assembler struct {
-	mu sync.Mutex
-	m  map[block1Key]*block1Transfer
+	mu      sync.Mutex
+	m       map[block1Key]*block1Transfer
+	maxBody uint64
 }
 
 // handle runs before go-coap's blockwise layer. It answers a non-final
@@ -69,15 +68,20 @@ func (a *block1Assembler) handle(req *pool.Message, cc *client.Conn) bool {
 	if err != nil {
 		return false
 	}
-	if num == 0 && !more {
-		return false // a single block: nothing to reassemble
-	}
 	path, _ := req.Path()
 	tag, _ := req.GetOptionBytes(optRequestTag)
 	key := block1Key{cc: cc, code: req.Code(), path: path, tag: string(tag)}
 	payload, err := req.ReadBody()
 	if err != nil {
 		return a.reply(req, cc, codes.BadRequest, 0)
+	}
+	limit := a.maxBody
+	if limit == 0 {
+		limit = maxBlock1Body
+	}
+	if num == 0 && !more && uint64(len(payload)) <= limit {
+		req.SetBody(bytes.NewReader(payload))
+		return false
 	}
 	now := time.Now()
 
@@ -107,7 +111,7 @@ func (a *block1Assembler) handle(req *pool.Message, cc *client.Conn) bool {
 		delete(a.m, key)
 		a.mu.Unlock()
 		return a.reply(req, cc, codes.RequestEntityIncomplete, 0)
-	case len(t.body)+len(payload) > maxBlock1Body:
+	case uint64(len(t.body))+uint64(len(payload)) > limit:
 		delete(a.m, key)
 		a.mu.Unlock()
 		return a.reply(req, cc, codes.RequestEntityTooLarge, 0)
@@ -140,6 +144,13 @@ func (a *block1Assembler) reply(req *pool.Message, cc *client.Conn, code codes.C
 	}
 	if block != 0 {
 		resp.SetOptionUint32(message.Block1, block)
+	}
+	if code == codes.RequestEntityTooLarge {
+		limit := a.maxBody
+		if limit == 0 {
+			limit = maxBlock1Body
+		}
+		resp.SetOptionUint32(message.Size1, uint32(limit))
 	}
 	_ = cc.Session().WriteMessage(resp)
 	cc.ReleaseMessage(resp)

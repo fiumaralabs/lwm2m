@@ -21,8 +21,21 @@ import (
 const Subprotocol = "coap"
 
 // MaxMessage bounds one inbound WebSocket message.
-// ponytail: fixed 1 MiB; larger bodies go blockwise (RFC 8323 §6).
 const MaxMessage = 1 << 20
+
+// Option configures an inbound WebSocket connection.
+type Option func(*connConfig)
+type connConfig struct{ maxMessage int64 }
+
+// WithMaxMessage sets the inbound message limit in bytes. Non-positive values
+// retain the default.
+func WithMaxMessage(n int64) Option {
+	return func(c *connConfig) {
+		if n > 0 {
+			c.maxMessage = n
+		}
+	}
+}
 
 // Conn is a net.Conn speaking the RFC 8323 TCP framing over ws.
 type Conn struct {
@@ -34,8 +47,12 @@ type Conn struct {
 }
 
 // NewConn wraps ws, whose handshake has negotiated Subprotocol.
-func NewConn(ws *websocket.Conn) *Conn {
-	ws.SetReadLimit(MaxMessage)
+func NewConn(ws *websocket.Conn, opts ...Option) *Conn {
+	cfg := connConfig{maxMessage: MaxMessage}
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	ws.SetReadLimit(cfg.maxMessage)
 	return &Conn{ws: ws}
 }
 
