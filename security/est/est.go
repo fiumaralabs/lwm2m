@@ -247,7 +247,7 @@ func (s *Server) issued(c *x509.Certificate) bool {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(s.CA.Cert)
-	_, err := c.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, CurrentTime: c.NotBefore.Add(time.Minute)})
+	_, err := c.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
 	return err == nil
 }
 

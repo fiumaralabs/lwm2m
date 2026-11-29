@@ -272,6 +272,7 @@ func main() {
 	advertiseCoAP := flag.String("advertise-coap", "", "device-facing CoAP URI to advertise")
 	advertiseCoAPS := flag.String("advertise-coaps", "", "device-facing CoAPS URI to advertise")
 	serverCertificate := flag.String("server-certificate", "", "path to public PEM certificate chain for /v1/info")
+	serverKey := flag.String("server-key", "", "path to PEM private key for the DTLS server certificate")
 	tcp := flag.String("tcp", "", "CoAP/TCP address (RFC 8323); empty disables")
 	mqttBroker := flag.String("mqtt-broker", "", "MQTT broker URI; empty disables")
 	mqttPrefix := flag.String("mqtt-prefix", "", "MQTT topic prefix")
@@ -439,9 +440,11 @@ func main() {
 	}
 	listen("coap", *coapAddr, func(a string) (net.Addr, error) { return cb.ListenUDP(a) })
 	listen("coaps", *coaps, func(a string) (net.Addr, error) {
-		// DTLSConfig adds session resumption (SEC-11) to the PSK lookup:
-		// devices with session caching resume instead of a full handshake.
-		dc, err := cb.DTLSConfig(coap.CertificateModes{})
+		modes, err := estCertificateModes(*serverCertificate, *serverKey, devices, estConfigs)
+		if err != nil {
+			return nil, err
+		}
+		dc, err := cb.DTLSConfig(modes)
 		if err != nil {
 			return nil, err
 		}

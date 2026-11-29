@@ -23,9 +23,14 @@ type CertificateModes struct {
 	// SNI when there are several (SEC-14). A credential that is not an
 	// X.509 chain (a raw key) is refused with server.ErrRPKUnsupported.
 	Certificates []tls.Certificate
-	// ClientCAs is the trust store for X.509 clients (SEC-10). nil
-	// accepts no X.509 client.
+	// ClientCAs is the static trust store for X.509 clients (SEC-10).
+	// nil accepts no X.509 client unless DynamicClientCAs is configured.
 	ClientCAs *x509.CertPool
+	// DynamicClientCAs replaces ClientCAs for verification and is consulted
+	// on each certificate handshake. The endpoint comes from the untrusted
+	// leaf subject; callers must return only the roots allowed for that endpoint.
+	// A nil result rejects the certificate. Returned pools must not be mutated.
+	DynamicClientCAs func(endpoint string) *x509.CertPool
 	// SessionTTL bounds how long a session can be resumed (SEC-11);
 	// default 24 h. PSK-capable listeners do not cache sessions, so
 	// this has no effect on listeners created by Binding.ListenDTLS.
@@ -43,9 +48,9 @@ const DTLSExtensions uint32 = 1<<0 | 1<<12
 // server-assigned Connection IDs (CID-01). Session resumption is disabled
 // for this PSK-capable listener, including certificate clients; CID is unaffected.
 //
-// Certificate clients must authenticate (ClientAuth RequireAndVerify): an
-// X.509 client needs a chain to ClientCAs and a stored SecurityInfo with
-// X509 for its CN. Anything else fails the handshake with
+// Certificate clients must authenticate: an X.509 client needs a chain to
+// its configured roots and a stored SecurityInfo with X509 for its CN.
+// Anything else fails the handshake with
 // bad_certificate (42), a "Fail" alert for the client (T Tbl 5.2.10-1).
 func (b *Binding) DTLSConfig(m CertificateModes) (DTLSConfig, error) {
 	cas := m.ClientCAs
@@ -70,11 +75,40 @@ func (b *Binding) DTLSConfig(m CertificateModes) (DTLSConfig, error) {
 			}
 		}
 	}
+	auth := piondtls.RequireAndVerifyClientCert
+	if m.DynamicClientCAs != nil {
+		auth = piondtls.RequireAnyClientCert
+	}
 	opts := []piondtls.ServerOption{
 		piondtls.WithPSK(b.pskLookup),
-		piondtls.WithClientAuth(piondtls.RequireAndVerifyClientCert),
+		piondtls.WithClientAuth(auth),
 		piondtls.WithClientCAs(cas),
 		piondtls.WithVerifyPeerCertificate(func(raw [][]byte, chains [][]*x509.Certificate) error {
+			if m.DynamicClientCAs != nil {
+				if len(raw) == 0 {
+					return errPeerCredential
+				}
+				leaf, err := x509.ParseCertificate(raw[0])
+				if err != nil {
+					return errPeerCredential
+				}
+				intermediates := x509.NewCertPool()
+				for _, der := range raw[1:] {
+					cert, err := x509.ParseCertificate(der)
+					if err != nil {
+						return errPeerCredential
+					}
+					intermediates.AddCert(cert)
+				}
+				roots := m.DynamicClientCAs(leaf.Subject.CommonName)
+				if roots == nil {
+					return errPeerCredential
+				}
+				chains, err = leaf.Verify(x509.VerifyOptions{Roots: roots, Intermediates: intermediates, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}})
+				if err != nil {
+					return errPeerCredential
+				}
+			}
 			return b.verifyPeer(raw, chains, own)
 		}),
 	}

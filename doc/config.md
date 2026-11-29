@@ -44,7 +44,9 @@ Only enable `mqtt-trust-broker-acl` if the broker authenticates each publisher a
 
 `advertise-coap` and `advertise-coaps` optionally set the device-reachable URIs reported in `/v1/info`, for example `coap://devices.example.com:5683` and `coaps://devices.example.com:5684`. They are also available as flags. Choose addresses reachable by your devices, including any externally mapped ports. The daemon never derives advertised URIs from its bind addresses, and omits a URI when its corresponding listener is disabled. With no advertised URIs, `endpoints` is empty.
 
-`server-certificate` optionally names a file containing only the public PEM certificate chain to return as `serverCertificate` in `/v1/info`. Never include a private key. Invalid or mixed files stop startup. This setting only publishes the certificate; it does not configure a DTLS certificate or enable X.509 on the listener. With no file configured, the field is omitted.
+`server-certificate` optionally names a file containing only the public PEM certificate chain to return as `serverCertificate` in `/v1/info`. Never include a private key in this file. Invalid or mixed files stop startup. With no file configured, the field is omitted. By itself, this setting does not configure a DTLS certificate.
+
+`server-key` optionally names a separate PEM private key file. When set together with `server-certificate`, the pair configures the DTLS listener's server certificate. The key must match the certificate; a missing certificate, invalid pair, or unreadable file stops startup. Protect the private key file. Certificate-mode client authentication additionally requires an enabled EST issuer configuration and an authorized endpoint; configuring the server pair alone does not grant client access.
 
 ## Admission configuration
 
