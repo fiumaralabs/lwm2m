@@ -1,0 +1,115 @@
+package sqlite_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/fiumaralabs/lwm2m/apiv1"
+	"github.com/fiumaralabs/lwm2m/operations"
+	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store/sqlite"
+)
+
+func TestRecoveryDoesNotResetLiveClaim(t *testing.T) {
+	db, err := sqlite.Open(filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+	if err := db.Jobs().Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := db.Jobs().StartJob("tenant", job.ID, job.Target.Devices, time.Now()); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	claimed, err := db.Jobs().ClaimTasks("tenant", job.ID)
+	if err != nil || len(claimed) != 1 {
+		t.Fatalf("claim: %v %v", claimed, err)
+	}
+	if err := db.Jobs().RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	tasks := db.Jobs().ListTasks("tenant", job.ID, "")
+	if len(tasks) != 1 || tasks[0].Status != "dispatching" {
+		t.Fatalf("recovery reset a live claim: %+v", tasks)
+	}
+}
+
+func TestExpiredClaimReclaimedOnlyAfterExpiry(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	a, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	b, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ja := a.Jobs().WithClock(func() time.Time { return now })
+	jb := b.Jobs().WithClock(func() time.Time { return now })
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := ja.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := ja.StartJob("tenant", job.ID, job.Target.Devices, now); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	old, err := ja.ClaimTasks("tenant", job.ID)
+	if err != nil || len(old) != 1 {
+		t.Fatalf("claim A: %v %v", old, err)
+	}
+	if err := jb.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := jb.ClaimTasks("tenant", job.ID)
+	if err != nil || len(blocked) != 0 {
+		t.Fatalf("premature reclaim: %v %v", blocked, err)
+	}
+	now = now.Add(24 * time.Hour)
+	if err := jb.RecoverJobClaims(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	executor := operations.NewExecutor(srv, b.Operations(), operations.ExecutorOptions{})
+	defer executor.Close()
+	runner := apiv1.JobRunner{}
+	apiv1.New(apiv1.Options{Jobs: jb, Operations: b.Operations(), Executor: executor, ServerTenant: "tenant", JobRunner: &runner})
+	if err := runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	old[0].Status = "running"
+	if ja.PutTask("tenant", job.ID, old[0]) {
+		t.Fatal("stale claimant overwrote live claim")
+	}
+	ops, _, err := b.Operations().List(ctx, "tenant", operations.ListFilter{}, "", 100)
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("operations: %d %v", len(ops), err)
+	}
+	for _, change := range []struct{ from, to operations.Status }{{operations.Queued, operations.Sent}, {operations.Sent, operations.Succeeded}} {
+		if err := b.Operations().Update(ctx, "tenant", ops[0].ID, change.from, operations.Change{Status: change.to, At: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, ok := jb.Get("tenant", job.ID)
+	if !ok || got.Status != "succeeded" {
+		t.Fatalf("job: %+v", got)
+	}
+	if err := runner.Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ops, _, err = b.Operations().List(ctx, "tenant", operations.ListFilter{}, "", 100)
+	if err != nil || len(ops) != 1 {
+		t.Fatalf("operations after completion: %d %v", len(ops), err)
+	}
+}

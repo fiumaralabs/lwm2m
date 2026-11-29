@@ -3,8 +3,11 @@ package sqlite
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/gob"
+	"encoding/hex"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
 )
@@ -65,6 +68,14 @@ func (s *Jobs) ClaimTasks(tenant, id string) ([]apiv1.JobTask, error) {
 	for _, task := range pending {
 		if available <= 0 {
 			break
+		}
+		var token [16]byte
+		if _, err = rand.Read(token[:]); err != nil {
+			return nil, err
+		}
+		task.ClaimToken = hex.EncodeToString(token[:])
+		if _, err = conn.ExecContext(ctx, `INSERT INTO job_claim_leases(tenant,job_id,device,owner,expires_at) VALUES(?,?,?,?,?) ON CONFLICT(tenant,job_id,device) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at`, tenant, id, task.Device, task.ClaimToken, s.now().Add(5*time.Minute).UnixNano()); err != nil {
+			return nil, err
 		}
 		task.Status = "dispatching"
 		var buf bytes.Buffer

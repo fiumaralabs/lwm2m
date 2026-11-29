@@ -37,7 +37,7 @@ func TestRecoverOrphanedJobClaims(t *testing.T) {
 	if err := db.Operations().Update(context.Background(), "tenant", op.ID, operations.Queued, operations.Change{Status: operations.Expired, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	recoverer, ok := any(jobs).(interface{ RecoverJobClaims(context.Context) error })
+	recoverer, ok := any(jobs.WithClock(func() time.Time { return time.Now().Add(24 * time.Hour) })).(interface{ RecoverJobClaims(context.Context) error })
 	if !ok {
 		t.Fatal("job store does not recover orphaned claims")
 	}

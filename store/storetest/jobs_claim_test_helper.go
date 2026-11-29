@@ -60,8 +60,9 @@ func JobClaims(t *testing.T, s apiv1.JobStore) {
 	if j.Counts.Running != 3 || j.Counts.Pending != 7 {
 		t.Fatalf("counts: %+v", j.Counts)
 	}
-	for device := range seen {
-		if !s.PutTask("a", job.ID, apiv1.JobTask{Device: device, Status: "succeeded"}) {
+	for _, task := range s.ListTasks("a", job.ID, "dispatching") {
+		task.Status = "succeeded"
+		if !s.PutTask("a", job.ID, task) {
 			t.Fatal("complete task")
 		}
 		break

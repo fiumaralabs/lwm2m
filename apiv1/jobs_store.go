@@ -50,6 +50,7 @@ type Job struct {
 	CompletedAt *time.Time `json:"completedAt"`
 }
 type JobTask struct {
+	ClaimToken      string `json:"-"`
 	ProfileRevision string `json:"-"`
 	Step            int    `json:"step,omitempty"`
 	Device          string `json:"device"`
