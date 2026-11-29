@@ -146,10 +146,12 @@ func (o Options) tenantUsage(s TenantStore, w http.ResponseWriter, r *http.Reque
 		cursor = next
 	}
 	type day struct {
-		Operations int `json:"operations"`
-		Events     int `json:"events"`
+		Operations    int `json:"operations"`
+		Events        int `json:"events"`
+		ActiveDevices int `json:"activeDevices"`
 	}
 	daily := map[string]day{}
+	active := map[string]map[string]struct{}{}
 	for cursor := ""; ; {
 		items, next, err := o.Operations.List(r.Context(), id, operations.ListFilter{}, cursor, 500)
 		if err != nil {
@@ -177,6 +179,16 @@ func (o Options) tenantUsage(s TenantStore, w http.ResponseWriter, r *http.Reque
 			key := event.Time.UTC().Format(time.DateOnly)
 			d := daily[key]
 			d.Events++
+			switch event.Type {
+			case "lwm2m.registration.created", "lwm2m.registration.updated", "lwm2m.notification", "lwm2m.send":
+				if event.Subject != "" {
+					if active[key] == nil {
+						active[key] = map[string]struct{}{}
+					}
+					active[key][event.Subject] = struct{}{}
+					d.ActiveDevices = len(active[key])
+				}
+			}
 			daily[key] = d
 		}
 		if len(items) < 500 {
