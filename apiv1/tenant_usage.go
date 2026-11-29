@@ -184,9 +184,24 @@ func (o Options) tenantUsage(s TenantStore, w http.ResponseWriter, r *http.Reque
 		}
 		cursor = items[len(items)-1].Sequence
 	}
+	var firmwareBytes int64
+	if sizer, ok := o.Firmware.(FirmwareStorageSizer); ok {
+		firmwareBytes = sizer.FirmwareStorageBytes(id)
+	} else if contentStore, ok := o.Firmware.(FirmwareContentStore); ok {
+		for _, artifact := range o.Firmware.List(id) {
+			if content, found := contentStore.GetFirmwareContent(id, artifact.ID); found {
+				firmwareBytes += int64(len(content))
+			}
+		}
+	}
 	deviceJSON(w, 200, struct {
 		Devices    int            `json:"devices"`
 		Registered int            `json:"registered"`
 		Daily      map[string]day `json:"daily"`
-	}{devices, registered, daily})
+		Storage    struct {
+			FirmwareBytes int64 `json:"firmwareBytes"`
+		} `json:"storage"`
+	}{Devices: devices, Registered: registered, Daily: daily, Storage: struct {
+		FirmwareBytes int64 `json:"firmwareBytes"`
+	}{firmwareBytes}})
 }
