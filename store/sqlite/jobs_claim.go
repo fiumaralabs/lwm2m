@@ -100,12 +100,21 @@ const jobClaimTTL = 5 * time.Minute
 
 // RenewJobClaims extends only still-live claims owned by this dispatch batch.
 func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []apiv1.JobTask) error {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return err
+	}
+	defer conn.ExecContext(ctx, "ROLLBACK")
 	now := s.now()
 	for _, task := range tasks {
 		if task.ClaimToken == "" {
 			continue
 		}
-		result, err := s.db.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=? WHERE tenant=? AND job_id=? AND device=? AND owner=? AND expires_at>?`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
+		result, err := conn.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=? WHERE tenant=? AND job_id=? AND device=? AND owner=? AND expires_at>?`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
 		if err != nil {
 			return err
 		}
@@ -115,7 +124,7 @@ func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []a
 		}
 		if n != 1 {
 			var payload []byte
-			err := s.db.QueryRowContext(ctx, `SELECT payload FROM job_tasks WHERE tenant=? AND job_id=? AND device=?`, tenant, job, task.Device).Scan(&payload)
+			err := conn.QueryRowContext(ctx, `SELECT payload FROM job_tasks WHERE tenant=? AND job_id=? AND device=?`, tenant, job, task.Device).Scan(&payload)
 			if err != nil && err != sql.ErrNoRows {
 				return err
 			}
@@ -131,5 +140,6 @@ func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []a
 			return errors.New("job claim lost")
 		}
 	}
-	return nil
+	_, err = conn.ExecContext(ctx, "COMMIT")
+	return err
 }

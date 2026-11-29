@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -440,5 +441,63 @@ func TestOperationInsertFencesCancellationWithLiveLease(t *testing.T) {
 	op.ClaimToken = tasks[0].ClaimToken
 	if err := db.Operations().Create(context.Background(), "tenant", op); err == nil {
 		t.Fatal("cancelled job operation was inserted")
+	}
+}
+
+func TestRenewalChecksExpiryAfterWaitingForWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	db, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	now := func() time.Time { return time.Unix(0, clock.Load()) }
+	jobs := db.Jobs().WithClock(now)
+	job := apiv1.Job{ID: "job", Target: apiv1.JobTarget{Devices: []string{"device"}}, Rollout: apiv1.JobRollout{MaxConcurrent: 1}, Action: apiv1.JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := jobs.StartJob("tenant", job.ID, job.Target.Devices, now()); !ok || err != nil {
+		t.Fatalf("start: %v %v", ok, err)
+	}
+	tasks, err := jobs.ClaimTasks("tenant", job.ID)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("claim: %v %v", tasks, err)
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	conn, err := raw.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{}, 1)
+	jobs = jobs.WithClock(func() time.Time {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		return now()
+	})
+	done := make(chan error, 1)
+	go func() { done <- jobs.RenewJobClaims(context.Background(), "tenant", job.ID, tasks) }()
+	select {
+	case <-called:
+	case <-time.After(300 * time.Millisecond):
+	}
+	clock.Add(int64(6 * time.Minute))
+	if _, err = conn.ExecContext(context.Background(), "COMMIT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err == nil {
+		t.Fatal("renewed claim after expiry while waiting for writer")
 	}
 }
