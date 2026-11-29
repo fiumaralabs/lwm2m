@@ -199,6 +199,21 @@ func TestBaseTimeReset(t *testing.T) {
 						t.Errorf("record %d: time = %v (has time %v), want %v", i, node.Time, node.HasTime, tc.want[i])
 					}
 				}
+				records, err := format.c.DecodeRecords(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				encoded, err := format.c.EncodeRecords(records)
+				if err != nil {
+					t.Fatal(err)
+				}
+				roundTripped, err := format.c.Decode(lwm2m.Root, encoded, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !lwm2m.NodesEqual(nodes, roundTripped) {
+					t.Errorf("record round-trip changed nodes: got %s want %s", lwm2m.FormatNodes(roundTripped), lwm2m.FormatNodes(nodes))
+				}
 			})
 		}
 	}

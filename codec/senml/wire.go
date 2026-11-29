@@ -117,7 +117,7 @@ func fields(r Record) (keys []string, vals []any) {
 	if r.BaseName != "" {
 		add("bn", r.BaseName)
 	}
-	if r.BaseTime != 0 {
+	if r.BaseTime != 0 || r.baseTimeZero {
 		add("bt", timeNum(r.BaseTime))
 	}
 	if r.Name != "" {
