@@ -25,8 +25,9 @@ func init() { oscoreSequencesMigration += "\n" + oscoreCredentialsMigration }
 
 type oscoreCredentials struct{ db *sql.DB }
 
-// OSCORECredentials returns the device store's persistent credential store.
-func (s *Devices) OSCORECredentials() store.OSCORECredentials { return &oscoreCredentials{db: s.db} }
+// OSCORECredentials returns a persistent credential store for explicit use.
+// It is not exposed as a Devices method: API and transport wiring are deferred.
+func OSCORECredentials(s *Devices) store.OSCORECredentials { return &oscoreCredentials{db: s.db} }
 
 var errOSCOREWrite = errors.New("sqlite: OSCORE credential write failed")
 

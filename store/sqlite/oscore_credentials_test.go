@@ -16,13 +16,7 @@ import (
 
 func oscoreStore(t *testing.T, d *sqlite.Devices) store.OSCORECredentials {
 	t.Helper()
-	provider, ok := any(d).(interface {
-		OSCORECredentials() store.OSCORECredentials
-	})
-	if !ok {
-		t.Fatal("SQLite device store does not expose OSCORE credentials")
-	}
-	return provider.OSCORECredentials()
+	return sqlite.OSCORECredentials(d)
 }
 
 func TestOSCORECredentials(t *testing.T) {
