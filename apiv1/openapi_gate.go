@@ -44,38 +44,48 @@ var openAPIGateRoutes = func() []openAPIRoute {
 	return routes
 }()
 
+// matchOpenAPIRoute returns the first matching path, preserving the gate's
+// literal-first precedence before checking the method.
+func matchOpenAPIRoute(routes []openAPIRoute, escapedPath string) *openAPIRoute {
+	parts := strings.Split(escapedPath, "/")
+	for i := range routes {
+		route := &routes[i]
+		if len(parts) != len(route.segments) {
+			continue
+		}
+		match := true
+		for j, template := range route.segments {
+			part, err := url.PathUnescape(parts[j])
+			if err != nil || (strings.HasPrefix(template, "{") && strings.HasSuffix(template, "}") && part == "") || (!(strings.HasPrefix(template, "{") && strings.HasSuffix(template, "}")) && template != part) {
+				match = false
+				break
+			}
+		}
+		if match {
+			return route
+		}
+	}
+	return nil
+}
+
 func openAPIGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(r.URL.EscapedPath(), "/")
-		for _, route := range openAPIGateRoutes {
-			if len(parts) != len(route.segments) {
-				continue
-			}
-			match := true
-			for i, template := range route.segments {
-				part, err := url.PathUnescape(parts[i])
-				if err != nil || (strings.HasPrefix(template, "{") && strings.HasSuffix(template, "}") && part == "") || (!(strings.HasPrefix(template, "{") && strings.HasSuffix(template, "}")) && template != part) {
-					match = false
-					break
-				}
-			}
-			if !match {
-				continue
-			}
-			if route.methods[r.Method] {
-				next.ServeHTTP(w, r)
-				return
-			}
-			var allow []string
-			for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"} {
-				if route.methods[method] {
-					allow = append(allow, method)
-				}
-			}
-			w.Header().Set("Allow", strings.Join(allow, ", "))
-			WriteProblem(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
+		route := matchOpenAPIRoute(openAPIGateRoutes, r.URL.EscapedPath())
+		if route == nil {
+			WriteProblem(w, http.StatusNotFound, "not_found", "Unknown API path")
 			return
 		}
-		WriteProblem(w, http.StatusNotFound, "not_found", "Unknown API path")
+		if route.methods[r.Method] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		var allow []string
+		for _, method := range []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE"} {
+			if route.methods[method] {
+				allow = append(allow, method)
+			}
+		}
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		WriteProblem(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed")
 	})
 }

@@ -1,6 +1,7 @@
 package apiv1
 
 import (
+	"net/url"
 	"reflect"
 	"sort"
 	"strings"
@@ -29,6 +30,10 @@ func uncoveredContractRoutes(routes []openAPIRoute, covered, allow map[string]bo
 func TestRouteContractCoverage(t *testing.T) {
 	covered := make(map[string]bool, len(openAPIRoutes))
 	for _, route := range openAPIRoutes {
+		if !probeMatchesGateRoute(route.Method, route.Path, route.Example) {
+			t.Errorf("probe %s %s resolves to a different route: %s", route.Method, route.Path, route.Example)
+			continue
+		}
 		covered[route.Method+" "+route.Path] = true
 	}
 	// OSCORE credential semantics are in flight in #415; generic route probes
@@ -62,4 +67,32 @@ func TestUncoveredContractRoutes(t *testing.T) {
 	if got := uncoveredContractRoutes(routes, covered, allow); len(got) != 0 {
 		t.Fatalf("uncovered routes after adding coverage: %v", got)
 	}
+}
+
+// TestProbeMatchesGateRoute rejects probes credited to a different route,
+// including malformed parameter examples and disallowed methods.
+func TestProbeMatchesGateRoute(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, example string
+		want                  bool
+	}{
+		{"GET", "/v1/info", "/v1/info", true},
+		{"GET", "/v1/info", "/v1/devices", false},
+		{"GET", "/v1/devices/{ep}", "/v1/devices/probe", true},
+		{"GET", "/v1/devices/{ep}", "/v1/devices/", false},
+		{"DELETE", "/v1/info", "/v1/info", false},
+	} {
+		if got := probeMatchesGateRoute(tc.method, tc.path, tc.example); got != tc.want {
+			t.Errorf("%s %s example %s: got %v, want %v", tc.method, tc.path, tc.example, got, tc.want)
+		}
+	}
+}
+
+func probeMatchesGateRoute(method, path, example string) bool {
+	u, err := url.ParseRequestURI(example)
+	if err != nil {
+		return false
+	}
+	route := matchOpenAPIRoute(openAPIGateRoutes, u.EscapedPath())
+	return route != nil && route.methods[method] && strings.Join(route.segments, "/") == path
 }
