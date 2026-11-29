@@ -802,6 +802,8 @@ A profile is what devices of one kind have in common. It is applied on every reg
 | `timeseries` | Retention, and whether reads also feed the time series |
 | `bootstrapTemplate` | The bootstrap config for devices of this profile without their own, with `"server": "self"` and `generate`, so devices of the same kind need no per-device bootstrap setup |
 
+Time-series reads use the shorter nonzero retention period of the device profile and tenant limit (§17.1). A zero period imposes no limit at that level.
+
 `GET/POST /v1/device-profiles`, `GET/PATCH/DELETE /v1/device-profiles/{id}`. Changing a profile applies to devices at their next registration; `POST /v1/device-profiles/{id}/apply` applies it to every registered device now (as a job, §13). Deleting a profile in use is 409.
 
 ## 13. Fleet jobs
@@ -984,6 +986,8 @@ A message bus sink (MQTT, NATS, Kafka) for the same events is deployment configu
 | `GET`, `PATCH`, `DELETE` | `/v1/tenants/{id}` | `status: "suspended"` refuses the tenant's API calls and device registrations; `DELETE` removes all of its data |
 
 `limits`: `devices`, `operationsPerMinute`, `eventsPerSecond`, `firmwareStorageBytes`, `timeseriesRetentionDays`. Going over a limit is 429 on the API and a refused registration on the device side.
+
+For time series, a positive `timeseriesRetentionDays` caps the device profile's retention at that many days; zero imposes no tenant cap. Reads exclude older points. The built-in memory and SQLite stores prune expired points for the device when its time series is read; they do not run a background retention sweep. Custom stores may implement the optional pruning interface.
 
 `GET /v1/tenants/{id}/usage`: device count, registered count, operations and events per day, and current firmware content storage bytes.
 

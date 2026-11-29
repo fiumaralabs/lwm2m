@@ -24,6 +24,11 @@ type TimeSeriesStore interface {
 	Query(tenant, endpoint, path string, from, to time.Time) ([]TimeSeriesPoint, error)
 }
 
+// TimeSeriesPruner optionally removes points older than a device's cutoff.
+type TimeSeriesPruner interface {
+	PruneTimeSeries(tenant, endpoint string, before time.Time) error
+}
+
 type seriesKey struct{ tenant, endpoint, path string }
 
 // MemoryTimeSeriesStore keeps time series in process memory.
@@ -33,6 +38,28 @@ type MemoryTimeSeriesStore struct {
 }
 
 func NewMemoryTimeSeriesStore() *MemoryTimeSeriesStore { return &MemoryTimeSeriesStore{} }
+
+func (s *MemoryTimeSeriesStore) PruneTimeSeries(tenant, endpoint string, before time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key, points := range s.points {
+		if key.tenant != tenant || key.endpoint != endpoint {
+			continue
+		}
+		kept := points[:0]
+		for _, point := range points {
+			if !point.T.Before(before) {
+				kept = append(kept, point)
+			}
+		}
+		if len(kept) == 0 {
+			delete(s.points, key)
+		} else {
+			s.points[key] = kept
+		}
+	}
+	return nil
+}
 
 func (s *MemoryTimeSeriesStore) Append(tenant, endpoint, path string, t time.Time, value any) error {
 	p, err := lwm2m.ParsePath(path)

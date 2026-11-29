@@ -11,9 +11,10 @@ import (
 
 // Counters are process-local and contain only bounded, non-identifying labels.
 type Counters struct {
-	mu         sync.Mutex
-	operations map[[2]string]uint64
-	deliveries map[string]uint64
+	mu            sync.Mutex
+	operations    map[[2]string]uint64
+	deliveries    map[string]uint64
+	registrations map[string]uint64
 }
 
 // Process is the daemon's process-local metric registry.
@@ -24,6 +25,21 @@ var operationTypes = map[string]bool{
 	"read-acl": true, "set-rights": true, "set-lifetime": true, "set-binding": true, "set-preferred-transport": true,
 	"set-profile-hash-algorithm": true, "advertise-versions": true, "trigger-update": true, "trigger-bootstrap": true,
 	"disable": true, "sync-clock": true, "firmware-reset": true, "raw": true,
+}
+
+// Registration records a registration lifecycle event with a bounded kind.
+func (c *Counters) Registration(kind string) {
+	switch kind {
+	case "register", "update", "deregister", "expired":
+	default:
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.registrations == nil {
+		c.registrations = make(map[string]uint64)
+	}
+	c.registrations[kind]++
 }
 
 // Operation records a successful transition to a terminal status.
@@ -78,7 +94,17 @@ func (c *Counters) write(w io.Writer) {
 	for k, v := range c.deliveries {
 		deliveries[k] = v
 	}
+	registrations := make(map[string]uint64, len(c.registrations))
+	for k, v := range c.registrations {
+		registrations[k] = v
+	}
 	c.mu.Unlock()
+	fmt.Fprint(w, "# HELP lwm2m_registration_events_total Registration lifecycle events.\n# TYPE lwm2m_registration_events_total counter\n")
+	for _, kind := range []string{"register", "update", "deregister", "expired"} {
+		if n := registrations[kind]; n > 0 {
+			fmt.Fprintf(w, "lwm2m_registration_events_total{kind=%q} %d\n", kind, n)
+		}
+	}
 	fmt.Fprint(w, "# HELP lwm2m_operations_total Operations reaching a terminal status.\n# TYPE lwm2m_operations_total counter\n")
 	keys := make([][2]string, 0, len(operations))
 	for key := range operations {
