@@ -188,6 +188,8 @@ func (r JobRunner) Tick(ctx context.Context) error {
 						Attributes map[string]json.RawMessage `json:"attributes,omitempty"`
 					}{input.Paths, input.Path, input.Depth, input.Values, input.Mode, input.Arguments, input.Attributes})
 					op := operations.New(tenant, task.Device, input.Type, request, input.TTL, now)
+					identity, _ := json.Marshal([]any{job.ID, task.Device, task.Step})
+					op.ID = fmt.Sprintf("op_%x", sha256.Sum256(identity))
 					op.Job = &job.ID
 					if job.Action.ProfileApply != nil {
 						step := task.Step
@@ -201,7 +203,17 @@ func (r JobRunner) Tick(ctx context.Context) error {
 						err = parseErr
 						op = operations.Operation{}
 					} else {
+						id := op.ID
 						op, err = r.submit(ctx, tenant, op)
+						if errors.Is(err, store.ErrExists) {
+							if r.Operations == nil {
+								return fmt.Errorf("cannot adopt operation %s: no operation store", id)
+							}
+							op, err = r.Operations.Get(ctx, tenant, id)
+							if err != nil {
+								return fmt.Errorf("cannot adopt operation %s: %w", id, err)
+							}
+						}
 					}
 					if errors.Is(err, errOperationLimit) || errors.Is(err, errOperationAdmission) {
 						task.Status = "pending"
