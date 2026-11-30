@@ -29,6 +29,15 @@ type admittingRegistrations struct {
 	pending map[[32]byte]pendingRegister
 }
 
+func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admissionHook) *admittingRegistrations {
+	for _, reg := range registrations.All() {
+		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
+			hook.admitted.Store(id, struct{}{})
+		}
+	}
+	return &admittingRegistrations{Registrations: registrations, hook: hook}
+}
+
 func admissionIdentity(endpoint string, identity server.Identity) (string, error) {
 	// Admission identities must be based on transport-authenticated credentials.
 	if !identity.Secure() {

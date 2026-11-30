@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -245,6 +246,7 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 		return
 	}
 	if !s.admittedIngress(reg, peer.Identity()) {
+		log.Print("admission: dropped notification count=1")
 		return
 	}
 	// Observe reordering (RFC 7641 §3.4): drop a notification older than the

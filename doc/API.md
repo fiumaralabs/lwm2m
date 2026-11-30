@@ -1128,12 +1128,13 @@ Items 1 to 6, with devices, operations, observations, credentials and SSE, are t
 
 The optional hook is off by default. Without explicit configuration the
 server makes no outbound admission requests. With the hook enabled, Register
-obtains a decision for a new authenticated identity. Update and Send from a
-restored registration without an admission record receive 4.03; notifications
-from that identity are ignored before effects (a notification is a response,
-not a request to which 4.03 can be sent). Existing admitted identities are
-not re-decided. Admitted identity keys are loaded into memory at startup and
-updated after admission commits, so ingress checks do not query SQLite.
+obtains a decision for a new authenticated identity. Registrations restored at
+startup are allowed to Update and Send. Notifications from identities not in
+the admitted set are ignored before effects (a notification is a response,
+not a request to which 4.03 can be sent). Identities with admission records
+are not re-decided. Admitted identity keys and restored registrations are
+loaded into memory at startup and updated after admission commits, so ingress
+checks do not query SQLite.
 
 The Register gate uses tenant `default` and a hash of the security mode,
 endpoint and authenticated credential as the identity key. It commits the

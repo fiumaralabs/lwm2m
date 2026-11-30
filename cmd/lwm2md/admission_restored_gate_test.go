@@ -15,7 +15,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
-func TestAdmissionRestoredUnadmittedUpdateRequiresDecision(t *testing.T) {
+func TestAdmissionRestoredRegistrationRemainsAvailable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "daemon.db")
 	devices, err := sqlite.Open(path)
 	if err != nil {
@@ -54,15 +54,7 @@ func TestAdmissionRestoredUnadmittedUpdateRequiresDecision(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != codes.Forbidden {
-		t.Fatalf("unadmitted restored identity Update: %v, want Forbidden", res.Code)
-	}
-	reg, ok := devices.Registrations().ByID("old")
-	if !ok || !reg.LastUpdate.Equal(now) || reg.Lifetime != time.Hour {
-		t.Fatalf("rejected Update changed registration: %+v", reg)
-	}
-	res, err = c.Raw(ctx, codes.POST, "/dp", nil, nil, nil)
-	if err != nil || res.Code != codes.Forbidden {
-		t.Fatalf("unadmitted Send = %+v, %v; want Forbidden", res, err)
+	if res.Code != codes.Changed {
+		t.Fatalf("restored registration Update: %v, want Changed", res.Code)
 	}
 }

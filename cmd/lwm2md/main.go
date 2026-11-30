@@ -89,7 +89,7 @@ func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1
 		if !ok {
 			panic("admission requires SQLite devices")
 		}
-		cfg.Store = &admittingRegistrations{Registrations: durable.Registrations(), hook: hook}
+		cfg.Store = newAdmittingRegistrations(durable.Registrations(), hook)
 	}
 	var advertised daemonInfo
 	if len(info) != 0 {
