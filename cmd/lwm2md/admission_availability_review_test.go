@@ -65,6 +65,9 @@ func TestRestoredNoSecIngress(t *testing.T) {
 	if resp == nil || resp.Code != codes.Changed {
 		t.Fatalf("restored Update = %+v", resp)
 	}
+	if _, ok := s.Remove("old"); !ok {
+		t.Fatal("remove restored registration")
+	}
 	for _, peer := range []struct {
 		endpoint string
 		identity server.Identity
