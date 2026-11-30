@@ -1127,13 +1127,13 @@ Items 1 to 6, with devices, operations, observations, credentials and SSE, are t
 ## Appendix D. Admission hook
 
 The optional hook is off by default. Without explicit configuration the
-server makes no outbound admission requests. With the hook enabled, the
-implemented gate applies to Register, not Update, Send or Notify. A restored
-registration without an admission record can currently reach Update without
-a decision. The required boundary is that an authenticated unadmitted identity
-must receive a decision before its Update, Send or Notify is accepted; this
-is not yet enforced on those paths. Existing admitted identities must not be
-re-decided or disconnected by the hook.
+server makes no outbound admission requests. With the hook enabled, Register
+obtains a decision for a new authenticated identity. Update and Send from a
+restored registration without an admission record receive 4.03; notifications
+from that identity are ignored before effects (a notification is a response,
+not a request to which 4.03 can be sent). Existing admitted identities are
+not re-decided. Admitted identity keys are loaded into memory at startup and
+updated after admission commits, so ingress checks do not query SQLite.
 
 The Register gate uses tenant `default` and a hash of the security mode,
 endpoint and authenticated credential as the identity key. It commits the
@@ -1234,8 +1234,8 @@ receipt requirements.
 
 ### Durable acceptance evidence
 
-When enabled, each authenticated accepted Register, Update, Send or Notify
-has a durable exchange ID and receipt, including subsequent exchanges of
+The proposed contract would give each authenticated accepted Register,
+Update, Send or Notify a durable exchange ID and receipt, including subsequent exchanges of
 already-admitted identities. A subsequent receipt is marked
 `existing_admission` and has no decision or reservation ID. Admission state,
 accepted effects and the receipt must commit atomically before acknowledgement

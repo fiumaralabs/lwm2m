@@ -453,6 +453,9 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 		}
 		return replyCode(codes.NotFound) // NoSec address change: client must Register again (REG-17)
 	}
+	if !s.admittedIngress(reg, peer) {
+		return replyCode(codes.Forbidden)
+	}
 	p, err := regparam.ParseUpdate(m.Query, reg.Version)
 	if err != nil {
 		return replyCode(codes.BadRequest) // REG-14

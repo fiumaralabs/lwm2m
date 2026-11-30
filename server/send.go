@@ -17,6 +17,9 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	if !ok {
 		return replyCode(codes.BadRequest) // Send from an unregistered client
 	}
+	if !s.admittedIngress(reg, peer.Identity()) {
+		return replyCode(codes.Forbidden)
+	}
 	if m.Format == nil || !sendFormats[*m.Format] {
 		return replyCode(codes.BadRequest) // SEND-01: Content-Format is mandatory and limited
 	}
