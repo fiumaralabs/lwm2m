@@ -29,12 +29,11 @@ type admittingRegistrations struct {
 	pending map[[32]byte]pendingRegister
 }
 
-func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg *server.Registration) (*server.Registration, error) {
+func admissionIdentity(endpoint string, identity server.Identity) (string, error) {
 	// Admission identities must be based on transport-authenticated credentials.
-	if !c.Identity.Secure() {
-		return nil, errors.New("admission requires authenticated identity")
+	if !identity.Secure() {
+		return "", errors.New("admission requires authenticated identity")
 	}
-	identity := c.Identity
 	identity.Addr = ""
 	identity.CertCN = ""
 	var credential []byte
@@ -53,15 +52,31 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 		}
 	}
 	if len(credential) == 0 {
-		return nil, errors.New("admission: empty authenticated identity")
+		return "", errors.New("admission: empty authenticated identity")
 	}
 	encoded, _ := json.Marshal(struct {
 		Mode       server.SecurityMode
 		Endpoint   string
 		Credential []byte
-	}{identity.Mode, c.Endpoint, credential})
+	}{identity.Mode, endpoint, credential})
 	identityHash := sha256.Sum256(encoded)
-	identityID := hex.EncodeToString(identityHash[:])
+	return hex.EncodeToString(identityHash[:]), nil
+}
+
+func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity server.Identity) bool {
+	id, err := admissionIdentity(endpoint, identity)
+	if err != nil {
+		return false
+	}
+	_, ok := s.hook.admitted.Load(id)
+	return ok
+}
+
+func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg *server.Registration) (*server.Registration, error) {
+	identityID, err := admissionIdentity(c.Endpoint, c.Identity)
+	if err != nil {
+		return nil, err
+	}
 	fingerprint := hex.EncodeToString(c.Fingerprint[:])
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -123,6 +138,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	if err != nil {
 		return nil, server.ErrRegistrationUnavailable
 	}
+	s.hook.admitted.Store(identityID, struct{}{})
 	if c.Exchange != nil && !admitted {
 		s.mu.Lock()
 		delete(s.pending, *c.Exchange)

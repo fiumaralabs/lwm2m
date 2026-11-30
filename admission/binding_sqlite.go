@@ -145,6 +145,24 @@ func NewSQLiteBindingStoreDB(db *sql.DB, retention ...time.Duration) (*SQLiteBin
 	return &SQLiteBindingStore{db: db, retention: d}, nil
 }
 
+// AdmittedIdentities returns the durable identities for a tenant at startup.
+func (s *SQLiteBindingStore) AdmittedIdentities(ctx context.Context, tenant string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT identity_id FROM admission_stable_identities WHERE tenant_id=?`, tenant)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // Close closes databases opened by OpenSQLiteBindingStore, not borrowed databases.
 func (s *SQLiteBindingStore) Close() error {
 	if s.owned {

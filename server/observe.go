@@ -235,13 +235,16 @@ func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active 
 
 // handleNotification processes a notification for a known observation;
 // others are ignored here (the CoAP binding answers them with Reset).
-func (s *Server) handleNotification(_ Peer, m *Message) {
+func (s *Server) handleNotification(peer Peer, m *Message) {
 	ob, ok := s.obs.get(m.Token)
 	if !ok {
 		return
 	}
 	reg, ok := s.store.ByID(ob.RegistrationID)
 	if !ok {
+		return
+	}
+	if !s.admittedIngress(reg, peer.Identity()) {
 		return
 	}
 	// Observe reordering (RFC 7641 §3.4): drop a notification older than the
