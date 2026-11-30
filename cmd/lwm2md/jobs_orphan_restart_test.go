@@ -152,6 +152,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if len(db.Jobs().ListTasks("default", job.ID, "dispatching")) == 0 {
 		t.Fatal("signaled claim was not persisted")
 	}
+	stopped := time.Now()
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -163,7 +164,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	restarted := start(false)
 	// The test-only overlay shortens the lease; its real expiry is not modified.
 	// A ten-minute runner tick must not delay recovery-driven redispatch.
-	deadline = time.Now().Add(2*time.Second + 50*time.Millisecond + time.Second)
+	deadline = stopped.Add(2*time.Second + 50*time.Millisecond + time.Second)
 	var tasks []apiv1.JobTask
 	for time.Now().Before(deadline) {
 		tasks = db.Jobs().ListTasks("default", job.ID, "")

@@ -391,9 +391,12 @@ func main() {
 	security := coap.NewRevokingSecurityStore(securityStore, func(id string) { cb.RevokePSKIdentity(id) })
 	sessions := bootstrapSessions(devices)
 	runner := &apiv1.JobRunner{}
+	wakeRunner := make(chan struct{}, 1)
 	if durable, ok := devices.(*sqlite.Devices); ok {
-		if err := durable.Jobs().RecoverJobClaims(ctx); err != nil {
+		if count, err := durable.Jobs().RecoverJobClaimsCount(ctx); err != nil {
 			log.Fatalf("recover job claims: %v", err)
+		} else if count > 0 {
+			wakeRunner <- struct{}{}
 		}
 	}
 	estConfigs := daemonESTConfigs(devices)
@@ -426,8 +429,16 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					if err := durable.Jobs().RecoverJobClaims(ctx); err != nil && ctx.Err() == nil {
+					count, err := durable.Jobs().RecoverJobClaimsCount(ctx)
+					if err != nil && ctx.Err() == nil {
 						log.Printf("recover job claims: %v", err)
+					} else if count > 0 {
+						// Recovery wakes dispatch independently of the normal job tick.
+						// Device and operation completion time is not bounded here.
+						select {
+						case wakeRunner <- struct{}{}:
+						default:
+						}
 					}
 				}
 			}
@@ -445,6 +456,10 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("job runner: %v", err)
+				}
+			case <-wakeRunner:
 				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("job runner: %v", err)
 				}
