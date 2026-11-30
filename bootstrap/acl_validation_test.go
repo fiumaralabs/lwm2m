@@ -12,12 +12,12 @@ func TestACLServerReferences(t *testing.T) {
 		return SecurityConfig{URI: "coap://server", SecurityMode: ModeNoSec, ServerID: &id, BootstrapServer: bs}
 	}
 	for _, tc := range []struct {
-		name string
-		servers map[uint16]ServerConfig
+		name     string
+		servers  map[uint16]ServerConfig
 		security map[uint16]SecurityConfig
-		owner uint16
-		ssid uint16
-		invalid bool
+		owner    uint16
+		ssid     uint16
+		invalid  bool
 	}{
 		{"partial config", nil, nil, 7, 8, false},
 		{"bootstrap only is partial", nil, map[uint16]SecurityConfig{0: security(9, true)}, 7, 8, false},
@@ -36,7 +36,9 @@ func TestACLServerReferences(t *testing.T) {
 			if tc.invalid && (!errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "BS-26")) {
 				t.Fatalf("got %v, want BS-26 invalid config", err)
 			}
-			if !tc.invalid && err != nil { t.Fatal(err) }
+			if !tc.invalid && err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
@@ -44,8 +46,8 @@ func TestACLServerReferences(t *testing.T) {
 // Proves: BS-25
 func TestCreateACLRequiresCreateBit(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		rights uint16
+		name    string
+		rights  uint16
 		invalid bool
 	}{
 		{"missing create", 15, true},
@@ -58,7 +60,9 @@ func TestCreateACLRequiresCreateBit(t *testing.T) {
 			if tc.invalid && (!errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "BS-25")) {
 				t.Fatalf("got %v, want BS-25 invalid config", err)
 			}
-			if !tc.invalid && err != nil { t.Fatal(err) }
+			if !tc.invalid && err != nil {
+				t.Fatal(err)
+			}
 		})
 	}
 }
