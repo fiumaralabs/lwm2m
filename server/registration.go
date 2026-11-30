@@ -120,6 +120,16 @@ type ContextCheckedAdder interface {
 	AddCheckedContext(RegisterContext, *Registration) (replaced *Registration, err error)
 }
 
+// IngressAdmission optionally gates authenticated non-Register traffic.
+type IngressAdmission interface {
+	AdmittedIngress(endpoint string, identity Identity) bool
+}
+
+func (s *Server) admittedIngress(reg *Registration, peer Identity) bool {
+	gate, ok := s.store.(IngressAdmission)
+	return !ok || (sameClient(reg, peer) && gate.AdmittedIngress(reg.Endpoint, peer))
+}
+
 // CheckedAdder optionally lets a Store reject a Register before it is acknowledged.
 // On error, AddChecked must leave the store and any existing registration unchanged.
 // Implementations must be safe for concurrent use.
