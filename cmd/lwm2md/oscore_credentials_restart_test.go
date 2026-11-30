@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/testclient"
@@ -106,6 +107,17 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 	if !strings.Contains(string(before), `"oscore"`) || strings.Contains(string(before), `"masterSecret"`) || strings.Contains(string(before), `"masterSalt"`) {
 		t.Fatalf("unexpected credentials response: %s", before)
 	}
+	unbound := testclient.New(testclient.Config{Endpoint: "unbound"})
+	defer unbound.Close()
+	if err := unbound.Dial(coap); err != nil { t.Fatal(err) }
+	unboundCtx, cancelUnbound := context.WithTimeout(context.Background(), 5*time.Second)
+	unboundResult, unboundErr := unbound.Register(unboundCtx)
+	cancelUnbound()
+	if unboundErr != nil || unboundResult.Code != codes.Created { t.Fatalf("unbound register: %v %v", unboundResult, unboundErr) }
+	db, err := sql.Open("sqlite", path)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	if _, err := db.Exec("ALTER TABLE oscore_credentials RENAME TO oscore_credentials_hidden"); err != nil { t.Fatal(err) }
 	plain := testclient.New(testclient.Config{Endpoint: "pump"})
 	defer plain.Close()
 	if err := plain.Dial(coap); err != nil {
@@ -115,8 +127,9 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 	plainResult, plainErr := plain.Register(plainCtx)
 	plainCancel()
 	if plainErr != nil || plainResult.Code != codes.Unauthorized {
-		t.Fatalf("unprotected register: %v %v", plainResult, plainErr)
+		t.Fatalf("unprotected register during credential store failure: %v %v", plainResult, plainErr)
 	}
+	if _, err := db.Exec("ALTER TABLE oscore_credentials_hidden RENAME TO oscore_credentials"); err != nil { t.Fatal(err) }
 	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
