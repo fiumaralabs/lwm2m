@@ -130,9 +130,19 @@ func (s *oscoreCredentials) Delete(tenant, endpoint string) bool {
 	return err == nil && n > 0
 }
 func (s *oscoreCredentials) All() []store.OSCORECredentialRecord {
+	records, _ := s.all()
+	return records
+}
+
+// AllOSCORECredentials reads all credentials and reports storage failures.
+func AllOSCORECredentials(s *Devices) ([]store.OSCORECredentialRecord, error) {
+	return (&oscoreCredentials{db: s.db}).all()
+}
+
+func (s *oscoreCredentials) all() ([]store.OSCORECredentialRecord, error) {
 	rows, err := s.db.Query("SELECT tenant,endpoint,params,updated_at FROM oscore_credentials ORDER BY tenant,endpoint")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer rows.Close()
 	out := make([]store.OSCORECredentialRecord, 0)
@@ -140,17 +150,20 @@ func (s *oscoreCredentials) All() []store.OSCORECredentialRecord {
 		var r store.OSCORECredentialRecord
 		var raw []byte
 		var stamp string
-		if rows.Scan(&r.Tenant, &r.Endpoint, &raw, &stamp) != nil || json.Unmarshal(raw, &r.Credential.Params) != nil {
-			return nil
+		if err := rows.Scan(&r.Tenant, &r.Endpoint, &raw, &stamp); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &r.Credential.Params); err != nil {
+			return nil, err
 		}
 		r.Credential.UpdatedAt, err = time.Parse(time.RFC3339Nano, stamp)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		out = append(out, r)
 	}
-	if rows.Err() != nil {
-		return nil
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return out
+	return out, nil
 }
