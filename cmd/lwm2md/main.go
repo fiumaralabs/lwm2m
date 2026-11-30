@@ -80,10 +80,10 @@ func newDaemonWithSessions(cfg server.Config, api *leshanapi.API, keys apiv1.Key
 }
 
 func newDaemonWithAdmission(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithAdmissionEST(cfg, api, keys, enabled, sessions, runner, hook, devices, nil, info...)
+	return newDaemonWithAdmissionEST(cfg, api, keys, enabled, sessions, runner, hook, devices, nil, nil, info...)
 }
 
-func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, wakeJobs func(), info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if hook != nil {
 		durable, ok := devices.(*sqlite.Devices)
 		if !ok {
@@ -95,14 +95,14 @@ func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1
 	if len(info) != 0 {
 		advertised = info[0]
 	}
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, configs, devices)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, configs, wakeJobs, devices)
 }
 
 func newDaemonWithRunner(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, nil, stores...)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, nil, nil, stores...)
 }
 
-func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, configs apiv1.ESTConfigStore, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, configs apiv1.ESTConfigStore, wakeJobs func(), stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if info.endpoints == nil {
 		info.endpoints = map[string]map[string]string{}
 	}
@@ -200,6 +200,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	observations = apiv1.NewObservationDelivery(srv, observationStore, state, events, "default")
 	executor = operations.NewExecutor(srv, operationStore, operations.ExecutorOptions{State: state, OnTerminalDuration: func(kind string, status operations.Status, duration time.Duration) {
 		obs.Process.OperationDuration(kind, string(status), duration)
+		if wakeJobs != nil {
+			wakeJobs()
+		}
 	}})
 	api.Attach(srv)
 	var series apiv1.TimeSeriesStore
@@ -281,6 +284,7 @@ func main() {
 	metrics := flag.Bool("metrics", true, "expose Prometheus metrics on /metrics")
 	timeSeries := flag.Bool("timeseries", true, "enable time series (persistent with SQLite)")
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
+	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory or sqlite:<path>")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
@@ -303,6 +307,9 @@ func main() {
 		if err := applyConfig(flag.CommandLine, *configPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *jobRecoveryInterval <= 0 {
+		log.Fatal("job-claim-recovery-interval must be positive")
 	}
 	if *jobInterval <= 0 {
 		log.Fatal("job-tick-interval must be positive")
@@ -387,13 +394,21 @@ func main() {
 	security := coap.NewRevokingSecurityStore(securityStore, func(id string) { cb.RevokePSKIdentity(id) })
 	sessions := bootstrapSessions(devices)
 	runner := &apiv1.JobRunner{}
+	wakeRunner := make(chan struct{}, 1)
 	if durable, ok := devices.(*sqlite.Devices); ok {
-		if err := durable.Jobs().RecoverJobClaims(ctx); err != nil {
+		if count, err := durable.Jobs().RecoverJobClaimsCount(ctx); err != nil {
 			log.Fatalf("recover job claims: %v", err)
+		} else if count > 0 {
+			wakeRunner <- struct{}{}
 		}
 	}
 	estConfigs := daemonESTConfigs(devices)
-	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, info)
+	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
+		select {
+		case wakeRunner <- struct{}{}:
+		default:
+		}
+	}, info)
 	cb = coap.New(srv)
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)
@@ -411,6 +426,34 @@ func main() {
 	if err := executor.Start(ctx); err != nil {
 		log.Fatal(err)
 	}
+	recoveryDone := make(chan struct{})
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		go func() {
+			defer close(recoveryDone)
+			ticker := time.NewTicker(*jobRecoveryInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					count, err := durable.Jobs().RecoverJobClaimsCount(ctx)
+					if err != nil && ctx.Err() == nil {
+						log.Printf("recover job claims: %v", err)
+					} else if count > 0 {
+						// Recovery wakes dispatch independently of the normal job tick.
+						// Device and operation completion time is not bounded here.
+						select {
+						case wakeRunner <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}
+		}()
+	} else {
+		close(recoveryDone)
+	}
 	runnerDone := make(chan struct{})
 	go func() {
 		defer close(runnerDone)
@@ -421,6 +464,10 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
+				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
+					log.Printf("job runner: %v", err)
+				}
+			case <-wakeRunner:
 				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
 					log.Printf("job runner: %v", err)
 				}
@@ -533,6 +580,7 @@ func main() {
 
 	<-ctx.Done()
 	<-runnerDone
+	<-recoveryDone
 	probes.SetReady(false)
 	log.Print("shutting down")
 	for _, hs := range servers {
