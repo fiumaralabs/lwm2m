@@ -402,16 +402,19 @@ func main() {
 	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, info)
 	cb = coap.New(srv)
 	if durable, ok := devices.(*sqlite.Devices); ok {
-		credentials := sqlite.OSCORECredentials(durable)
-		cb.EnableOSCORE().Lookup = func(kid []byte, endpoint string) (string, oscore.Params, bool) {
-			for _, record := range credentials.All() {
+		cb.EnableOSCORE().Lookup = func(kid []byte, endpoint string) (string, oscore.Params, bool, error) {
+			records, err := sqlite.AllOSCORECredentials(durable)
+			if err != nil {
+				return "", oscore.Params{}, false, err
+			}
+			for _, record := range records {
 				p := record.Credential.Params
 				if record.Tenant == "default" && ((endpoint != "" && record.Endpoint == endpoint) || (endpoint == "" && bytes.Equal(kid, p.RecipientID))) {
 					p.SequenceStore = durable
-					return record.Endpoint, p, true
+					return record.Endpoint, p, true, nil
 				}
 			}
-			return "", oscore.Params{}, false
+			return "", oscore.Params{}, false, nil
 		}
 	}
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
