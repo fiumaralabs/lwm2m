@@ -80,10 +80,10 @@ func newDaemonWithSessions(cfg server.Config, api *leshanapi.API, keys apiv1.Key
 }
 
 func newDaemonWithAdmission(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithAdmissionEST(cfg, api, keys, enabled, sessions, runner, hook, devices, nil, info...)
+	return newDaemonWithAdmissionEST(cfg, api, keys, enabled, sessions, runner, hook, devices, nil, nil, info...)
 }
 
-func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, wakeJobs func(), info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if hook != nil {
 		durable, ok := devices.(*sqlite.Devices)
 		if !ok {
@@ -95,14 +95,14 @@ func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1
 	if len(info) != 0 {
 		advertised = info[0]
 	}
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, configs, devices)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, advertised, configs, wakeJobs, devices)
 }
 
 func newDaemonWithRunner(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
-	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, nil, stores...)
+	return newDaemonWithInfo(cfg, api, keys, enabled, sessions, runner, daemonInfo{}, nil, nil, stores...)
 }
 
-func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, configs apiv1.ESTConfigStore, stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
+func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, info daemonInfo, configs apiv1.ESTConfigStore, wakeJobs func(), stores ...store.Devices) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if info.endpoints == nil {
 		info.endpoints = map[string]map[string]string{}
 	}
@@ -200,6 +200,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	observations = apiv1.NewObservationDelivery(srv, observationStore, state, events, "default")
 	executor = operations.NewExecutor(srv, operationStore, operations.ExecutorOptions{State: state, OnTerminalDuration: func(kind string, status operations.Status, duration time.Duration) {
 		obs.Process.OperationDuration(kind, string(status), duration)
+		if wakeJobs != nil {
+			wakeJobs()
+		}
 	}})
 	api.Attach(srv)
 	var series apiv1.TimeSeriesStore
@@ -400,7 +403,12 @@ func main() {
 		}
 	}
 	estConfigs := daemonESTConfigs(devices)
-	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, info)
+	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
+		select {
+		case wakeRunner <- struct{}{}:
+		default:
+		}
+	}, info)
 	cb = coap.New(srv)
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)

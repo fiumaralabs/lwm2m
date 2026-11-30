@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"database/sql"
+	"encoding/gob"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
+	"github.com/fiumaralabs/lwm2m/testclient"
+	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
 func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
@@ -88,6 +94,16 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if ok, err := db.Jobs().StartJob("default", job.ID, devices, time.Now()); !ok || err != nil {
 		t.Fatalf("start job: %v %v", ok, err)
 	}
+	audit, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := audit.Exec(`CREATE TABLE task_history(payload BLOB NOT NULL); CREATE TRIGGER record_task_update AFTER UPDATE ON job_tasks BEGIN INSERT INTO task_history(payload) VALUES(new.payload); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
 	// Keep the initialized connection open across both daemon runs. Opening a
 	// second store while the daemon writes can race SQLite migrations.
 	defer db.Close()
@@ -97,6 +113,12 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	ln.Close()
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	coapAddr := udp.LocalAddr().String()
+	_ = udp.Close()
 	marker := filepath.Join(dir, "claimed")
 	start := func(pause bool) *exec.Cmd {
 		t.Helper()
@@ -104,7 +126,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 		if pause {
 			interval = "50ms"
 		}
-		cmd := exec.Command(binary, "-job-tick-interval="+interval, "-job-claim-recovery-interval=50ms", "-store", "sqlite:"+path, "-http", addr, "-coap=", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
+		cmd := exec.Command(binary, "-job-tick-interval="+interval, "-job-claim-recovery-interval=500ms", "-store", "sqlite:"+path, "-http", addr, "-coap", coapAddr, "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
 		for _, env := range os.Environ() {
 			if !strings.HasPrefix(env, "LWM2M_TEST_CLAIM_MARKER=") {
 				cmd.Env = append(cmd.Env, env)
@@ -152,7 +174,17 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if len(db.Jobs().ListTasks("default", job.ID, "dispatching")) == 0 {
 		t.Fatal("signaled claim was not persisted")
 	}
-	stopped := time.Now()
+	leaseDB, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expires int64
+	if err := leaseDB.QueryRow(`SELECT expires_at FROM job_claim_leases WHERE tenant=? AND job_id=?`, "default", job.ID).Scan(&expires); err != nil {
+		t.Fatal(err)
+	}
+	if err := leaseDB.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -162,19 +194,48 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 		t.Fatal("process was not killed mid-dispatch")
 	}
 	restarted := start(false)
+	client := testclient.New(testclient.Config{Endpoint: devices[0]})
+	defer client.Close()
+	client.AddObject(3)
+	client.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
+		if r.Code == codes.GET && r.Path == "/3/0/1" {
+			cf := lwm2m.FormatText
+			return codes.Content, &cf, []byte("prompt"), true
+		}
+		return 0, nil, nil, false
+	})
+	if err := client.Dial(coapAddr); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if res, err := client.Register(ctx); err != nil || res.Code != codes.Created {
+		t.Fatalf("register: %+v %v", res, err)
+	}
 	// The test-only overlay shortens the lease; its real expiry is not modified.
 	// A ten-minute runner tick must not delay recovery-driven redispatch.
-	deadline = stopped.Add(2*time.Second + 50*time.Millisecond + time.Second)
+	deadline = time.Unix(0, expires).Add(500 * time.Millisecond)
 	var tasks []apiv1.JobTask
 	for time.Now().Before(deadline) {
 		tasks = db.Jobs().ListTasks("default", job.ID, "")
-		if len(tasks) == 1 && tasks[0].Status == "running" && tasks[0].Operation != "" {
+		if len(tasks) == 1 && tasks[0].Status == "succeeded" && tasks[0].Operation != "" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(tasks) != 1 || tasks[0].Status != "running" || tasks[0].Operation == "" {
-		t.Fatalf("claim not redispatched within lease + sweep interval + slack: %+v", tasks)
+	if len(tasks) != 1 || tasks[0].Status != "succeeded" || tasks[0].Operation == "" {
+		t.Fatalf("task not completed within lease + sweep interval: %+v", tasks)
+	}
+	// Observe two more sweeps to catch a second delivery or terminal update.
+	time.Sleep(time.Second + 100*time.Millisecond)
+	reads := 0
+	for _, req := range client.Requests() {
+		if req.Code == codes.GET && req.Path == "/3/0/1" {
+			reads++
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("got %d device requests, want exactly one", reads)
 	}
 	// Stop the owned daemon before inspecting the database with a raw connection.
 	// Unlike sqlite.Open, that connection has no busy timeout for concurrent writes.
@@ -190,6 +251,33 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer raw.Close()
+	rows, err := raw.Query(`SELECT payload FROM task_history`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := 0
+	for rows.Next() {
+		var data []byte
+		var task apiv1.JobTask
+		if err := rows.Scan(&data); err != nil {
+			t.Fatal(err)
+		}
+		if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&task); err != nil {
+			t.Fatal(err)
+		}
+		if task.Status == "succeeded" {
+			terminal++
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if terminal != 1 {
+		t.Fatalf("got %d successful terminal task updates, want exactly one", terminal)
+	}
 	var duplicate int
 	if err := raw.QueryRow(`SELECT count(*) FROM (SELECT device FROM operations WHERE tenant='default' GROUP BY device HAVING count(*) > 1)`).Scan(&duplicate); err != nil {
 		t.Fatal(err)
