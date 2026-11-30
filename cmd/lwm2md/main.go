@@ -409,7 +409,7 @@ func main() {
 		default:
 		}
 	}, info)
-	cb = coap.New(srv)
+	cb = newMetricsBinding(srv)
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)
 	}

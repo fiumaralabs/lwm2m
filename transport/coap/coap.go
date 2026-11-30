@@ -212,22 +212,29 @@ type Binding struct {
 	closers []func() error
 	closed  bool
 
-	peers        sync.Map // mux.Conn -> *coapPeer
-	pskMu        sync.Mutex
-	pskConns     map[io.Closer]string      // empty identity means handshake in progress
-	epochs       map[string]*pskEpoch      // protected by pskMu
-	sessions     map[io.Closer]*pskSession // protected by pskMu
-	afterHook    func()                    // test completion seam
-	amu          sync.Mutex
-	afters       map[mux.Conn][]func()
-	oscore       atomic.Pointer[OSCORE] // set by EnableOSCORE (oscore.go)
-	held         heldConns              // keeps sessions of registered clients open (keepconn.go)
-	block1       block1Assembler        // client Block1 reassembly (block1.go)
-	maxWSMessage int64
+	peers           sync.Map // mux.Conn -> *coapPeer
+	pskMu           sync.Mutex
+	pskConns        map[io.Closer]string      // empty identity means handshake in progress
+	epochs          map[string]*pskEpoch      // protected by pskMu
+	sessions        map[io.Closer]*pskSession // protected by pskMu
+	afterHook       func()                    // test completion seam
+	amu             sync.Mutex
+	afters          map[mux.Conn][]func()
+	oscore          atomic.Pointer[OSCORE] // set by EnableOSCORE (oscore.go)
+	held            heldConns              // keeps sessions of registered clients open (keepconn.go)
+	block1          block1Assembler        // client Block1 reassembly (block1.go)
+	maxWSMessage    int64
+	onDTLSHandshake func()
 }
 
 // Option configures a Binding before its listeners are started.
 type Option func(*Binding)
+
+// WithDTLSHandshakeCallback records successful handshakes without peer labels.
+// Configure the binding before starting its listeners.
+func WithDTLSHandshakeCallback(fn func()) Option {
+	return func(b *Binding) { b.onDTLSHandshake = fn }
+}
 
 // WithMaxBlock1Body sets the maximum reassembled body in bytes. Non-positive
 // values retain the 1 MiB default. Values above 2^32-1 are clamped to Size1's range.
@@ -345,6 +352,9 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		b.pskConns[conn] = ""
 	}
 	cfg.OnHandshake = func(conn io.Closer, identity string) {
+		if b.onDTLSHandshake != nil {
+			b.onDTLSHandshake()
+		}
 		b.pskMu.Lock()
 		defer b.pskMu.Unlock()
 		if _, tracked := b.pskConns[conn]; tracked {
