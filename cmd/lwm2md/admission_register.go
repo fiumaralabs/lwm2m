@@ -104,10 +104,10 @@ func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity serve
 
 func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg *server.Registration) (*server.Registration, error) {
 	// NoSec has no authenticated principal. Only the exact endpoint and address
-	// restored at startup may replace its existing registration; this is a
-	// compatibility exception, not authentication of a new device.
+	// restored at startup may register again; this is a compatibility
+	// exception, not authentication of a new device.
 	if c.Identity.Mode == server.ModeNoSec && s.AdmittedIngress(c.Endpoint, c.Identity) {
-		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); found && existing.Identity.Equal(c.Identity) {
+		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var old *server.Registration

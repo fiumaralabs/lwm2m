@@ -84,7 +84,14 @@ func TestRestoredNoSecIngress(t *testing.T) {
 		after()
 	}
 	if resp == nil || resp.Code != codes.Created {
-		t.Fatalf("restored Register = %+v", resp)
+		t.Fatalf("restored Register after removal = %+v", resp)
+	}
+	resp, after = srv.HandleUplink(&restoredPeer{id}, &server.Message{Code: codes.POST, Path: "/rd", Query: []string{"ep=device", "lt=600", "lwm2m=1.1"}})
+	if after != nil {
+		after()
+	}
+	if resp == nil || resp.Code != codes.Created {
+		t.Fatalf("restored Register with existing registration = %+v", resp)
 	}
 	if !s.AdmittedIngress("device", id) {
 		t.Fatal("re-registered NoSec ingress denied")
