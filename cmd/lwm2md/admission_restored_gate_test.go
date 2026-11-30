@@ -57,4 +57,8 @@ func TestAdmissionRestoredRegistrationRemainsAvailable(t *testing.T) {
 	if res.Code != codes.Changed {
 		t.Fatalf("restored registration Update: %v, want Changed", res.Code)
 	}
+	res, err = c.Register(ctx)
+	if err != nil || res.Code != codes.Created {
+		t.Fatalf("restored registration re-register: %+v, %v; want Created without a policy request", res, err)
+	}
 }
