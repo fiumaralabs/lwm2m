@@ -25,23 +25,34 @@ type pendingRegister struct {
 
 type admittingRegistrations struct {
 	*sqlite.Registrations
-	hook    *admissionHook
-	mu      sync.Mutex
-	pending map[[32]byte]pendingRegister
+	hook             *admissionHook
+	mu               sync.Mutex
+	pending          map[[32]byte]pendingRegister
+	restoredNoSec    map[string]string
+	restoredFallback map[string]struct{}
 }
 
 func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admissionHook) *admittingRegistrations {
 	var identities []string
+	nosec := make(map[string]string)
 	for _, reg := range registrations.All() {
+		if reg.Identity.Mode == server.ModeNoSec && reg.Identity.Addr != "" {
+			nosec[reg.Endpoint] = reg.Identity.Addr
+		}
 		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
 			hook.admitted.Store(id, struct{}{})
 			identities = append(identities, id)
 		}
 	}
+	s := &admittingRegistrations{Registrations: registrations, hook: hook, restoredNoSec: nosec}
 	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", identities); err != nil {
 		log.Printf("admission: could not persist restored identities: %v", err)
+		s.restoredFallback = make(map[string]struct{}, len(identities))
+		for _, id := range identities {
+			s.restoredFallback[id] = struct{}{}
+		}
 	}
-	return &admittingRegistrations{Registrations: registrations, hook: hook}
+	return s
 }
 
 func admissionIdentity(endpoint string, identity server.Identity) (string, error) {
@@ -79,6 +90,10 @@ func admissionIdentity(endpoint string, identity server.Identity) (string, error
 }
 
 func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity server.Identity) bool {
+	if identity.Mode == server.ModeNoSec {
+		addr, ok := s.restoredNoSec[endpoint]
+		return ok && addr != "" && addr == identity.Addr
+	}
 	id, err := admissionIdentity(endpoint, identity)
 	if err != nil {
 		return false
@@ -95,6 +110,20 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	fingerprint := hex.EncodeToString(c.Fingerprint[:])
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	if _, ok := s.restoredFallback[identityID]; ok {
+		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); found && existing.Identity.Equal(c.Identity) {
+			var old *server.Registration
+			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
+				var e error
+				old, e = s.Registrations.AddTx(ctx, tx, reg)
+				return e
+			})
+			if err != nil {
+				return nil, server.ErrRegistrationUnavailable
+			}
+			return old, nil
+		}
+	}
 	admitted, err := s.hook.bindings.IsAdmitted(ctx, "default", identityID, fingerprint)
 	if err != nil {
 		return nil, server.ErrRegistrationUnavailable

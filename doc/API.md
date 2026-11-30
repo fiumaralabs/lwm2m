@@ -1134,13 +1134,18 @@ the admitted set are ignored before effects (a notification is a response,
 not a request to which 4.03 can be sent). Identities with admission records
 are not re-decided. Admitted identity keys and restored registrations are
 loaded into memory at startup and updated after admission commits, so ingress
-checks do not query SQLite.
+checks do not query SQLite. Restored NoSec registrations remain bound to their
+original source address; new NoSec registrations are not admitted by the hook.
 
 The Register gate uses tenant `default` and a hash of the security mode,
 endpoint and authenticated credential as the identity key. It commits the
 registration effect and admission receipt together in SQLite. Existing
 admissions receive an `existing_admission` receipt without a new policy
-request. See [`admission_register.go`](../cmd/lwm2md/admission_register.go)
+request. If the startup binding transaction fails, the failure is logged and
+restored authenticated registrations remain available in that process: their
+re-registration commits without a policy request or admission receipt. On the
+next startup the server retries creating the durable bindings. See
+[`admission_register.go`](../cmd/lwm2md/admission_register.go)
 and [`admission_register_test.go`](../cmd/lwm2md/admission_register_test.go).
 The admission client persists pending exchange bindings; retrying the same
 exchange after reopening the store preserves its request body, as tested in

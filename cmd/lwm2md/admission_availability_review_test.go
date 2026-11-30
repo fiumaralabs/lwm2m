@@ -1,14 +1,30 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
+	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
+
+type restoredPeer struct{ id server.Identity }
+
+func (p restoredPeer) Identity() server.Identity { return p.id }
+func (p restoredPeer) RemoteAddr() net.Addr      { return nil }
+func (p restoredPeer) Binding() string           { return "U" }
+func (p restoredPeer) Exchange(context.Context, *server.Message) (*server.Message, error) {
+	return nil, nil
+}
 
 func TestRestoredNoSecIngress(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.db")
@@ -16,9 +32,16 @@ func TestRestoredNoSecIngress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
 	id := server.Identity{Mode: server.ModeNoSec, Addr: "127.0.0.1:1234"}
-	db.Registrations().Add(&server.Registration{ID: "old", Endpoint: "device", Identity: id})
+	db.Registrations().Add(&server.Registration{ID: "old", Endpoint: "device", Identity: id, Version: "1.1", Lifetime: time.Hour, LastUpdate: time.Now()})
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	h, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "A", ResponseKeyRef: "B"}, "sqlite:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +54,19 @@ func TestRestoredNoSecIngress(t *testing.T) {
 	if s.AdmittedIngress("other", id) || s.AdmittedIngress("device", server.Identity{Addr: "127.0.0.1:1235"}) {
 		t.Fatal("unrestored NoSec ingress admitted")
 	}
+	srv := server.New(server.Config{Store: s})
+	defer srv.Close()
+	resp, after := srv.HandleUplink(&restoredPeer{id}, &server.Message{Code: codes.POST, Path: "/rd/old", Query: []string{"lt=601"}})
+	after()
+	if resp == nil || resp.Code != codes.Changed {
+		t.Fatalf("restored Update = %+v", resp)
+	}
 }
 
 func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
+	var calls atomic.Int32
+	policy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(500) }))
+	defer policy.Close()
 	path := filepath.Join(t.TempDir(), "state.db")
 	db, err := sqlite.Open(path)
 	if err != nil {
@@ -47,6 +80,7 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
+	h.client = admission.NewClient(admission.Config{Enabled: true, Endpoint: policy.URL + "/v1/admission-decisions", Timeout: time.Second, RequestSecrets: []string{"whsec_cmVxdWVzdC1rZXk="}, ResponseSecrets: []string{"whsec_cmVzcG9uc2Uta2V5"}, Transport: policy.Client().Transport, BindingStore: h.bindings})
 	raw, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -65,5 +99,12 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	}
 	if _, ok := db.Registrations().ByID("new"); !ok {
 		t.Fatal("re-registration not stored")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("policy calls = %d, want 0", calls.Load())
+	}
+	other := server.Identity{Mode: server.ModePSK, PSKIdentity: "other-key"}
+	if _, err := s.AddCheckedContext(server.RegisterContext{Endpoint: "device", Identity: other}, &server.Registration{ID: "intruder", Endpoint: "device", Identity: other}); err == nil {
+		t.Fatal("unadmitted identity replaced restored registration")
 	}
 }

@@ -92,6 +92,23 @@ func (s *MemoryBindingStore) CommitExisting(ctx context.Context, exchangeID, ten
 	return nil
 }
 
+// CommitRestored persists an already restored registration when startup could not
+// persist its admission binding. The caller must authenticate and verify that
+// the registration was present at startup before calling this fallback.
+func (s *SQLiteBindingStore) CommitRestored(ctx context.Context, effect func(*sql.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = effect(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // CommitExisting atomically records the receipt and effect. The callback must
 // use only the provided transaction. The requestDigest must identify the authenticated
 // canonical request; identical exchange retries are no-ops.
