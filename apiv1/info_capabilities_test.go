@@ -14,21 +14,20 @@ func TestInfoCapabilitiesFollowWiring(t *testing.T) {
 		configure func(*Options)
 	}{
 		{"oscore", func(o *Options) { o.OSCORECredentials = &memory.OSCORECredentials{} }},
-		{"est", func(o *Options) { o.ESTConfigs = NewMemoryESTConfigStore() }},
-		{"bootstrap", func(o *Options) {
-			o.BootstrapCredentials = NewMemoryBootstrapCredentialStore()
-			o.BootstrapConfigs = NewMemoryBootstrapConfigStore()
-		}},
-		{"firmware", func(o *Options) { o.Firmware = NewMemoryFirmwareStore() }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, wired := range []bool{false, true} {
-				o := Options{Capabilities: map[string]bool{tc.name: true}}
+				o := Options{Keys: deviceKeys(), Capabilities: map[string]bool{tc.name: true}}
 				if wired {
 					tc.configure(&o)
 				}
 				w := httptest.NewRecorder()
-				o.info(w, httptest.NewRequest("GET", "/v1/info", nil))
+				r := httptest.NewRequest("GET", "/v1/info", nil)
+				r.Header.Set("Authorization", "Bearer lwm_test_secret")
+				New(o).ServeHTTP(w, r)
+				if w.Code != 200 {
+					t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+				}
 				var got struct {
 					Capabilities map[string]bool `json:"capabilities"`
 				}

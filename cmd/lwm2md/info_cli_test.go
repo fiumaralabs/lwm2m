@@ -104,8 +104,9 @@ func TestDaemonAdvertisedInfo(t *testing.T) {
 					continue
 				}
 				var info struct {
-					Endpoints   map[string]map[string]string `json:"endpoints"`
-					Certificate *string                      `json:"serverCertificate"`
+					Endpoints    map[string]map[string]string `json:"endpoints"`
+					Certificate  *string                      `json:"serverCertificate"`
+					Capabilities map[string]bool              `json:"capabilities"`
 				}
 				err = json.NewDecoder(res.Body).Decode(&info)
 				res.Body.Close()
@@ -114,6 +115,10 @@ func TestDaemonAdvertisedInfo(t *testing.T) {
 				}
 				if !reflect.DeepEqual(info.Endpoints, tc.want) {
 					t.Errorf("endpoints = %#v, want %#v", info.Endpoints, tc.want)
+				}
+				wantEST := tc.name == "configured"
+				if info.Capabilities["est"] != wantEST || !info.Capabilities["firmware"] || info.Capabilities["bootstrap"] {
+					t.Errorf("capabilities = %v, want est=%v firmware=true bootstrap=false", info.Capabilities, wantEST)
 				}
 				if tc.certificate == "" && info.Certificate != nil {
 					t.Error("unexpected server certificate")

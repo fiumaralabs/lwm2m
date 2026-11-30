@@ -42,6 +42,12 @@ func TestRouter(t *testing.T) {
 				t.Fatalf("unexpected timeseries capability: %+v", got.Capabilities)
 			}
 			delete(got.Capabilities, "timeseries")
+			if enabled, ok := got.Capabilities["oscore"]; !ok || enabled {
+				t.Fatalf("unexpected oscore capability: %+v", got.Capabilities)
+			}
+			delete(got.Capabilities, "oscore")
+			delete(got.Capabilities, "est")
+			delete(got.Capabilities, "firmware")
 			if !reflect.DeepEqual(got, opts) {
 				t.Fatalf("info=%+v", got)
 			}

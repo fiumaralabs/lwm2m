@@ -10,6 +10,11 @@ func (o Options) info(w http.ResponseWriter, r *http.Request) {
 	for key, enabled := range o.Capabilities {
 		caps[key] = enabled
 	}
+	caps["oscore"] = o.OSCORECredentials != nil
+	// EST and bootstrap also require their transport to be wired by the caller.
+	caps["est"] = caps["est"] && o.ESTConfigs != nil
+	caps["bootstrap"] = caps["bootstrap"] && o.BootstrapConfigs != nil && o.BootstrapCredentials != nil
+	caps["firmware"] = o.Firmware != nil
 	caps["timeseries"] = o.TimeSeries != nil
 	o.Capabilities = caps
 	w.Header().Set("Content-Type", "application/json")
