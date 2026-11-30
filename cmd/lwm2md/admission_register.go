@@ -111,6 +111,25 @@ func (s *admittingRegistrations) Remove(registrationID string) (*server.Registra
 	return s.Registrations.Remove(registrationID)
 }
 
+// addTx retains a restored identity if this transaction replaces its last registration.
+func (s *admittingRegistrations) addTx(ctx context.Context, tx *sql.Tx, reg *server.Registration) (*server.Registration, error) {
+	old, err := s.Registrations.AddTx(ctx, tx, reg)
+	if err != nil || old == nil {
+		return old, err
+	}
+	id, err := admissionIdentity(old.Endpoint, old.Identity)
+	if err != nil {
+		return old, nil
+	}
+	if _, fallback := s.restoredFallback[id]; fallback {
+		newID, _ := admissionIdentity(reg.Endpoint, reg.Identity)
+		if id != newID {
+			_, err = tx.ExecContext(ctx, `INSERT INTO admission_stable_identities (tenant_id,identity_id) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?)`, "default", id, "default", id)
+		}
+	}
+	return old, err
+}
+
 func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity server.Identity) bool {
 	if identity.Mode == server.ModeNoSec {
 		addr, ok := s.restoredNoSec[endpoint]
@@ -135,7 +154,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 			var old *server.Registration
 			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error
-				old, e = s.Registrations.AddTx(ctx, tx, reg)
+				old, e = s.addTx(ctx, tx, reg)
 				return e
 			})
 			if err != nil {
@@ -161,7 +180,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 			var old *server.Registration
 			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error
-				old, e = s.Registrations.AddTx(ctx, tx, reg)
+				old, e = s.addTx(ctx, tx, reg)
 				return e
 			})
 			if err != nil {
@@ -212,7 +231,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 		exchangeID = hex.EncodeToString(id[:])
 	}
 	var old *server.Registration
-	effect := func(tx *sql.Tx) error { var e error; old, e = s.Registrations.AddTx(ctx, tx, reg); return e }
+	effect := func(tx *sql.Tx) error { var e error; old, e = s.addTx(ctx, tx, reg); return e }
 	if admitted {
 		err = s.hook.bindings.CommitExisting(ctx, exchangeID, "default", identityID, fingerprint, fingerprint, effect)
 	} else {
