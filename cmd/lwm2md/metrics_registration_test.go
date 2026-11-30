@@ -73,15 +73,34 @@ func TestRegistrationEventMetrics(t *testing.T) {
 	if r, err := client.Deregister(ctx); err != nil || r.Code != 66 {
 		t.Fatalf("deregister: %v %v", r, err)
 	}
-	after := scrape()
-	for _, kind := range []string{"register", "update", "deregister"} {
-		if after[kind] != before[kind]+1 {
-			t.Errorf("%s: before %d after %d", kind, before[kind], after[kind])
+	// CoAP replies can arrive before their lifecycle callbacks update metrics.
+	waitFor := func(want map[string]uint64) map[string]uint64 {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			got := scrape()
+			match := true
+			for kind, n := range want {
+				if got[kind] > n {
+					t.Fatalf("%s counter exceeded %d: %v", kind, n, got)
+				}
+				match = match && got[kind] == n
+			}
+			if match {
+				return got
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("waiting for counters %v: got %v: %v", want, got, ctx.Err())
+			case <-ticker.C:
+			}
 		}
 	}
-	if after["expired"] != before["expired"] {
-		t.Error("unexpected expiry")
-	}
+	after := waitFor(map[string]uint64{
+		"register": before["register"] + 1, "update": before["update"] + 1,
+		"deregister": before["deregister"] + 1, "expired": before["expired"],
+	})
 	expiring := testclient.New(testclient.Config{Endpoint: "metrics-expiring", Lifetime: 60})
 	defer expiring.Close()
 	if err := expiring.Dial(addr.String()); err != nil {
@@ -91,15 +110,8 @@ func TestRegistrationEventMetrics(t *testing.T) {
 		t.Fatalf("register expiring client: %v %v", r, err)
 	}
 	clock.Add(61)
-	var expired map[string]uint64
-	for {
-		expired = scrape()
-		if expired["expired"] > after["expired"] || ctx.Err() != nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if expired["expired"] != after["expired"]+1 || expired["deregister"] != after["deregister"] {
-		t.Errorf("expiry counts: before %v after %v", after, expired)
-	}
+	waitFor(map[string]uint64{
+		"register": after["register"] + 1, "update": after["update"],
+		"deregister": after["deregister"], "expired": after["expired"] + 1,
+	})
 }
