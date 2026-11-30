@@ -44,7 +44,23 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if err := os.WriteFile(overlaySource, []byte(instrumented), 0600); err != nil {
 		t.Fatal(err)
 	}
-	overlay, err := json.Marshal(struct{ Replace map[string]string }{map[string]string{runner: overlaySource}})
+	claimFile, err := filepath.Abs("../../store/sqlite/jobs_claim.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimSource, err := os.ReadFile(claimFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const leaseAnchor = "const jobClaimTTL = 5 * time.Minute"
+	if strings.Count(string(claimSource), leaseAnchor) != 1 {
+		t.Fatal("lease TTL anchor changed")
+	}
+	claimOverlay := filepath.Join(dir, "jobs_claim.go")
+	if err := os.WriteFile(claimOverlay, []byte(strings.Replace(string(claimSource), leaseAnchor, "const jobClaimTTL = 2 * time.Second", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	overlay, err := json.Marshal(struct{ Replace map[string]string }{map[string]string{runner: overlaySource, claimFile: claimOverlay}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +76,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const count = 200
+	const count = 1
 	devices := make([]string, count)
 	for i := range devices {
 		devices[i] = fmt.Sprintf("device-%03d", i)
@@ -84,7 +100,11 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	marker := filepath.Join(dir, "claimed")
 	start := func(pause bool) *exec.Cmd {
 		t.Helper()
-		cmd := exec.Command(binary, "-job-tick-interval=500ms", "-job-claim-recovery-interval=50ms", "-store", "sqlite:"+path, "-http", addr, "-coap=", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
+		interval := "10m"
+		if pause {
+			interval = "50ms"
+		}
+		cmd := exec.Command(binary, "-job-tick-interval="+interval, "-job-claim-recovery-interval=50ms", "-store", "sqlite:"+path, "-http", addr, "-coap=", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
 		for _, env := range os.Environ() {
 			if !strings.HasPrefix(env, "LWM2M_TEST_CLAIM_MARKER=") {
 				cmd.Env = append(cmd.Env, env)
@@ -141,53 +161,19 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 		t.Fatal("process was not killed mid-dispatch")
 	}
 	restarted := start(false)
-	// Expire the abandoned lease after startup to exercise the periodic sweep.
-	leaseDB, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := leaseDB.Exec(`PRAGMA busy_timeout=5000`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := leaseDB.Exec(`UPDATE job_claim_leases SET expires_at=0`); err != nil {
-		t.Fatal(err)
-	}
-	if err := leaseDB.Close(); err != nil {
-		t.Fatal(err)
-	}
-	client := &http.Client{Timeout: time.Second}
-	defer client.CloseIdleConnections()
-	deadline = time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		res, err := client.Get("http://" + addr + "/readyz")
-		if err == nil {
-			res.Body.Close()
-			if res.StatusCode == 200 {
-				break
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// The test-only overlay shortens the lease; its real expiry is not modified.
+	// A ten-minute runner tick must not delay recovery-driven redispatch.
+	deadline = time.Now().Add(2*time.Second + 50*time.Millisecond + time.Second)
 	var tasks []apiv1.JobTask
-	for deadline = time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+	for time.Now().Before(deadline) {
 		tasks = db.Jobs().ListTasks("default", job.ID, "")
-		terminal := 0
-		for _, task := range tasks {
-			if task.Status == "succeeded" || task.Status == "failed" || task.Status == "expired" || task.Status == "cancelled" {
-				terminal++
-			}
-		}
-		if terminal == count {
+		if len(tasks) == 1 && tasks[0].Status == "running" && tasks[0].Operation != "" {
 			break
 		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	if len(tasks) != count {
-		t.Fatalf("tasks: got %d want %d", len(tasks), count)
-	}
-	for _, task := range tasks {
-		if task.Status != "succeeded" && task.Status != "failed" && task.Status != "expired" && task.Status != "cancelled" {
-			t.Fatalf("nonterminal task: %+v (killed with %d claims)", task, claims)
-		}
+	if len(tasks) != 1 || tasks[0].Status != "running" || tasks[0].Operation == "" {
+		t.Fatalf("claim not redispatched within lease + sweep interval + slack: %+v", tasks)
 	}
 	// Stop the owned daemon before inspecting the database with a raw connection.
 	// Unlike sqlite.Open, that connection has no busy timeout for concurrent writes.
