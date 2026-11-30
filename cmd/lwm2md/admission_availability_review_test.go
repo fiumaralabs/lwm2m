@@ -27,6 +27,9 @@ func (p restoredPeer) Exchange(context.Context, *server.Message) (*server.Messag
 }
 
 func TestRestoredNoSecIngress(t *testing.T) {
+	var calls atomic.Int32
+	policy := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(500) }))
+	defer policy.Close()
 	path := filepath.Join(t.TempDir(), "state.db")
 	db, err := sqlite.Open(path)
 	if err != nil {
@@ -47,6 +50,7 @@ func TestRestoredNoSecIngress(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h.Close()
+	h.client = admission.NewClient(admission.Config{Enabled: true, Endpoint: policy.URL + "/v1/admission-decisions", Timeout: time.Second, RequestSecrets: []string{"whsec_cmVxdWVzdC1rZXk="}, ResponseSecrets: []string{"whsec_cmVzcG9uc2Uta2V5"}, Transport: policy.Client().Transport, BindingStore: h.bindings})
 	s := newAdmittingRegistrations(db.Registrations(), h)
 	if !s.AdmittedIngress("device", id) {
 		t.Fatal("restored NoSec ingress denied")
@@ -60,6 +64,30 @@ func TestRestoredNoSecIngress(t *testing.T) {
 	after()
 	if resp == nil || resp.Code != codes.Changed {
 		t.Fatalf("restored Update = %+v", resp)
+	}
+	for _, peer := range []struct {
+		endpoint string
+		identity server.Identity
+	}{
+		{"other", id}, {"device", server.Identity{Mode: server.ModeNoSec, Addr: "127.0.0.1:1235"}},
+	} {
+		_, err := s.AddCheckedContext(server.RegisterContext{Endpoint: peer.endpoint, Identity: peer.identity}, &server.Registration{ID: "intruder", Endpoint: peer.endpoint, Identity: peer.identity})
+		if err == nil {
+			t.Fatal("unrestored NoSec Register admitted")
+		}
+	}
+	resp, after = srv.HandleUplink(&restoredPeer{id}, &server.Message{Code: codes.POST, Path: "/rd", Query: []string{"ep=device", "lt=600", "lwm2m=1.1"}})
+	if after != nil {
+		after()
+	}
+	if resp == nil || resp.Code != codes.Created {
+		t.Fatalf("restored Register = %+v", resp)
+	}
+	if !s.AdmittedIngress("device", id) {
+		t.Fatal("re-registered NoSec ingress denied")
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("policy calls = %d, want 0", calls.Load())
 	}
 }
 

@@ -103,6 +103,25 @@ func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity serve
 }
 
 func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg *server.Registration) (*server.Registration, error) {
+	// NoSec has no authenticated principal. Only the exact endpoint and address
+	// restored at startup may replace its existing registration; this is a
+	// compatibility exception, not authentication of a new device.
+	if c.Identity.Mode == server.ModeNoSec && s.AdmittedIngress(c.Endpoint, c.Identity) {
+		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); found && existing.Identity.Equal(c.Identity) {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			var old *server.Registration
+			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
+				var e error
+				old, e = s.Registrations.AddTx(ctx, tx, reg)
+				return e
+			})
+			if err != nil {
+				return nil, server.ErrRegistrationUnavailable
+			}
+			return old, nil
+		}
+	}
 	identityID, err := admissionIdentity(c.Endpoint, c.Identity)
 	if err != nil {
 		return nil, err
