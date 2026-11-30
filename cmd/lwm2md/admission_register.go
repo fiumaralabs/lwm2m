@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"sync"
 	"time"
 
@@ -30,10 +31,15 @@ type admittingRegistrations struct {
 }
 
 func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admissionHook) *admittingRegistrations {
+	var identities []string
 	for _, reg := range registrations.All() {
 		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
 			hook.admitted.Store(id, struct{}{})
+			identities = append(identities, id)
 		}
+	}
+	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", identities); err != nil {
+		log.Printf("admission: could not persist restored identities: %v", err)
 	}
 	return &admittingRegistrations{Registrations: registrations, hook: hook}
 }
