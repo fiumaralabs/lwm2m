@@ -68,8 +68,8 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 	provider, supported := o.Devices.(interface {
 		OSCORECredentials() store.OSCORECredentials
 	})
-	var contexts store.OSCORECredentials
-	if supported {
+	contexts := o.OSCORECredentials
+	if contexts == nil && supported {
 		contexts = provider.OSCORECredentials()
 	}
 	if contexts != nil && o.serveOSCORECredentials(w, r, tenant, ep, contexts) {
