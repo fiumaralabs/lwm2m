@@ -28,6 +28,10 @@ type oscoreCredentials struct{ db *sql.DB }
 // OSCORECredentials returns a persistent credential store for explicit use.
 // It is not exposed as a Devices method: API and transport wiring are deferred.
 func OSCORECredentials(s *Devices) store.OSCORECredentials { return &oscoreCredentials{db: s.db} }
+func (s *Devices) OwnsOSCORECredentials(c store.OSCORECredentials) bool {
+	v, ok := c.(*oscoreCredentials)
+	return ok && v.db == s.db
+}
 
 var errOSCOREWrite = errors.New("sqlite: OSCORE credential write failed")
 

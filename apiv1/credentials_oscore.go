@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
+	"github.com/fiumaralabs/lwm2m/server"
 )
 
 // decodeOSCORECredential validates parameters using the OSCORE implementation.
@@ -76,7 +77,11 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 		if !exists {
 			return false
 		}
-		deviceJSON(w, 200, oscoreView(c))
+		if info, ok := o.Server.Security().ByEndpoint(ep); ok && info.PSKIdentity != "" {
+			deviceJSON(w, 200, mixedCredentialView(info, c, ""))
+		} else {
+			deviceJSON(w, 200, oscoreView(c))
+		}
 		return true
 	case http.MethodDelete:
 		if !exists {
@@ -118,6 +123,56 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			return true
 		}
 		_, hasPSK := o.Server.Security().ByEndpoint(ep)
+		if input.PSK != nil && len(input.RPK) == 0 && len(input.X509) == 0 {
+			writer, ok := o.Devices.(interface {
+				PutCredentialSet(string, string, server.SecurityInfo, oscore.Params) (bool, error)
+			})
+			owner, shared := o.Devices.(interface {
+				OwnsSecurity(server.SecurityStore) bool
+				OwnsOSCORECredentials(store.OSCORECredentials) bool
+			})
+			if !ok || !shared || !owner.OwnsSecurity(o.Server.Security()) || !owner.OwnsOSCORECredentials(contexts) {
+				WriteProblem(w, 501, "security_mode_unsupported", "Atomic mixed credentials are not supported")
+				return true
+			}
+			input.OSCORE = nil
+			encodedInput, _ := json.Marshal(input)
+			r.Body = io.NopCloser(bytes.NewReader(encodedInput))
+			identity, encodedKey, key, generated, valid := decodePSKCredential(w, r)
+			if !valid {
+				return true
+			}
+			existed, err := writer.PutCredentialSet(tenant, ep, server.SecurityInfo{Endpoint: ep, PSKIdentity: identity, PSKKey: key}, p)
+			switch {
+			case errors.Is(err, server.ErrDuplicatePSKIdentity):
+				WriteProblem(w, 409, "duplicate_psk_identity", "PSK identity already exists")
+			case errors.Is(err, store.ErrDuplicateOSCORERecipient):
+				WriteProblem(w, 409, "duplicate_oscore_recipient", "OSCORE recipient already exists")
+			case errors.Is(err, store.ErrDuplicateOSCORESender):
+				WriteProblem(w, 409, "duplicate_oscore_sender", "OSCORE sender tuple already exists")
+			case errors.Is(err, store.ErrDeviceNotFound):
+				WriteProblem(w, 404, "not_found", "Device not found")
+			case err != nil:
+				WriteProblem(w, 500, "internal_error", "Cannot store credential")
+			default:
+				if existed {
+					o.Server.RemoveRegistration(ep)
+				}
+				info, _ := o.Server.Security().ByEndpoint(ep)
+				c, _ := contexts.Get(tenant, ep)
+				if !generated {
+					encodedKey = ""
+				} else {
+					w.Header().Set("Cache-Control", "no-store")
+				}
+				status := http.StatusCreated
+				if existed {
+					status = http.StatusOK
+				}
+				deviceJSON(w, status, mixedCredentialView(info, c, encodedKey))
+			}
+			return true
+		}
 		if input.PSK != nil || len(input.RPK) != 0 || len(input.X509) != 0 || hasPSK {
 			WriteProblem(w, 501, "security_mode_unsupported", "Mixed credentials are not supported")
 			return true
@@ -151,6 +206,26 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 		return true
 	}
 	return false
+}
+
+func mixedCredentialView(info server.SecurityInfo, c store.OSCORECredential, key string) any {
+	return struct {
+		PSK struct {
+			Identity string `json:"identity"`
+			Key      string `json:"key,omitempty"`
+		} `json:"psk"`
+		OSCORE struct {
+			SenderID    string `json:"senderId"`
+			RecipientID string `json:"recipientId"`
+		} `json:"oscore"`
+		UpdatedAt interface{} `json:"updatedAt"`
+	}{PSK: struct {
+		Identity string `json:"identity"`
+		Key      string `json:"key,omitempty"`
+	}{info.PSKIdentity, key}, OSCORE: struct {
+		SenderID    string `json:"senderId"`
+		RecipientID string `json:"recipientId"`
+	}{"hex:" + hex.EncodeToString(c.Params.SenderID), "hex:" + hex.EncodeToString(c.Params.RecipientID)}, UpdatedAt: c.UpdatedAt}
 }
 
 func oscoreView(c store.OSCORECredential) any {

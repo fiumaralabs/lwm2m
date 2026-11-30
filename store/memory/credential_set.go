@@ -8,8 +8,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
-// PutCredentialSet writes both credentials while holding the device lock and
-// the OSCORE lock. Direct credential writers use the same respective locks.
+// PutCredentialSet writes both credentials under the device store lock.
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, params oscore.Params) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -19,8 +18,6 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 	if security.Endpoint != endpoint {
 		return false, errors.New("memory: invalid security credential")
 	}
-	s.oscore.mu.Lock()
-	defer s.oscore.mu.Unlock()
 	key := oscoreKey{tenant, endpoint}
 	old, hadOSCORE := s.oscore.records[key]
 	_, hadSecurity := s.securityLocked().ByEndpoint(endpoint)
