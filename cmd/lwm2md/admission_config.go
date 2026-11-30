@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/admission"
@@ -19,6 +21,7 @@ type admissionSettings struct {
 type admissionHook struct {
 	client   *admission.Client
 	bindings *admission.SQLiteBindingStore
+	admitted sync.Map
 }
 
 func (h *admissionHook) Close() error {
@@ -52,6 +55,15 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 	if err != nil {
 		return nil, fmt.Errorf("admission binding store: %w", err)
 	}
+	ids, err := bindings.AdmittedIdentities(context.Background(), "default")
+	if err != nil {
+		bindings.Close()
+		return nil, fmt.Errorf("load admitted identities: %w", err)
+	}
 	client := admission.NewClient(admission.Config{Enabled: true, Endpoint: cfg.URL, Timeout: cfg.Timeout, RequestSecretRefs: []string{cfg.RequestKeyRef}, ResponseSecretRefs: []string{cfg.ResponseKeyRef}, BindingStore: bindings})
-	return &admissionHook{client: client, bindings: bindings}, nil
+	hook := &admissionHook{client: client, bindings: bindings}
+	for _, id := range ids {
+		hook.admitted.Store(id, struct{}{})
+	}
+	return hook, nil
 }

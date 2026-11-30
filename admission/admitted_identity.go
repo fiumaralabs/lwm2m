@@ -10,6 +10,23 @@ import (
 type admittedIdentity struct{ tenant, identity, fingerprint string }
 type stableIdentity struct{ tenant, identity string }
 
+// GrandfatherIdentities persists restored registrations as admitted in one transaction.
+func (s *SQLiteBindingStore) GrandfatherIdentities(ctx context.Context, tenant string, identities []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, identity := range identities {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO admission_stable_identities (tenant_id,identity_id) VALUES (?,?) ON CONFLICT DO NOTHING`, tenant, identity); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // ErrNotAdmitted indicates that the exact authenticated identity has not been admitted.
 var ErrNotAdmitted = errors.New("admission: identity not admitted")
 
@@ -73,6 +90,23 @@ func (s *MemoryBindingStore) CommitExisting(ctx context.Context, exchangeID, ten
 	s.bindings[exchangeID] = Binding{ExchangeID: exchangeID, TenantID: tenant, IdentityID: identity, Fingerprint: fingerprint, RequestDigest: requestDigest}
 	s.receipts[exchangeID] = Receipt{Kind: "existing_admission"}
 	return nil
+}
+
+// CommitRestored persists an already restored registration when startup could not
+// persist its admission binding. The caller must authenticate and verify that
+// the registration was present at startup before calling this fallback.
+func (s *SQLiteBindingStore) CommitRestored(ctx context.Context, effect func(*sql.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = effect(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // CommitExisting atomically records the receipt and effect. The callback must

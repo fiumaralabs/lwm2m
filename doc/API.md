@@ -1124,21 +1124,41 @@ Items 1 to 6, with devices, operations, observations, credentials and SSE, are t
 3. **Large integers.** Numbers within ±(2^53−1), decimal strings outside. The alternative is always strings for `integer` and `unsigned`: exact everywhere, but awkward for the common case.
 4. **Gateway end devices as devices.** Here they are addressed by `prefix` on their gateway. Making them first-class devices (own labels, profiles, state) is cleaner for fleets of sensors behind gateways, at the cost of IDs like `{gateway}/{prefix}`.
 
-## Appendix D. Proposed admission hook contract
+## Appendix D. Admission hook
 
-This section is a proposed contract, not an implemented API. The optional
-hook is off by default. Without explicit hook configuration the server keeps
-its current behaviour and makes no outbound admission requests.
+The optional hook is off by default. Without explicit configuration the
+server makes no outbound admission requests. With the hook enabled, Register
+obtains a decision for a new authenticated identity. Registrations restored at
+startup are allowed to Update and Send. Notifications from identities not in
+the admitted set are ignored before effects (a notification is a response,
+not a request to which 4.03 can be sent). Identities with admission records
+are not re-decided. Admitted identity keys and restored registrations are
+loaded into memory at startup and updated after admission commits, so ingress
+checks do not query SQLite. Restored NoSec registrations may re-register only
+from their original source address; new NoSec registrations are not admitted by
+the hook. A source address is not an authenticated identity and can be spoofed;
+use a secure transport when this distinction matters.
 
-An identity is bound to its authenticated tenant and stable device identity.
-After authentication, the first Register, Update, Send or Notify of a
-not-yet-admitted identity, including auto-provisioning, requires a decision
-before accepting application traffic or creating admission state. An
-already-admitted identity is never re-decided or disconnected by the hook,
-including during service failures or policy changes. Authentication,
-credential management, bootstrap and security traffic are never suppressed.
-The fixtures in `admission/testdata/paths.json` describe this boundary; they
-do not demonstrate implemented admission enforcement.
+The Register gate uses tenant `default` and a hash of the security mode,
+endpoint and authenticated credential as the identity key. It commits the
+registration effect and admission receipt together in SQLite. Existing
+admissions receive an `existing_admission` receipt without a new policy
+request. If the startup binding transaction fails, the failure is logged and
+restored authenticated registrations remain available in that process: their
+re-registration commits without a policy request or admission receipt. On the
+next startup the server retries creating the durable bindings. See
+[`admission_register.go`](../cmd/lwm2md/admission_register.go)
+and [`admission_register_test.go`](../cmd/lwm2md/admission_register_test.go).
+The admission client persists pending exchange bindings; retrying the same
+exchange after reopening the store preserves its request body, as tested in
+[`pending_restart_test.go`](../admission/pending_restart_test.go). This does
+not establish automatic recovery of every Register retransmission after a
+server restart.
+
+The rest of this appendix describes the proposed contract, not a claim that
+all paths or capabilities are implemented. The fixtures in
+[`paths.json`](../admission/testdata/paths.json) describe the intended
+boundary; they do not demonstrate enforcement.
 
 ### Decision exchange
 
@@ -1222,8 +1242,8 @@ receipt requirements.
 
 ### Durable acceptance evidence
 
-When enabled, each authenticated accepted Register, Update, Send or Notify
-has a durable exchange ID and receipt, including subsequent exchanges of
+The proposed contract would give each authenticated accepted Register,
+Update, Send or Notify a durable exchange ID and receipt, including subsequent exchanges of
 already-admitted identities. A subsequent receipt is marked
 `existing_admission` and has no decision or reservation ID. Admission state,
 accepted effects and the receipt must commit atomically before acknowledgement
