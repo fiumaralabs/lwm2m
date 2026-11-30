@@ -141,9 +141,33 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatalf("policy calls = %d, want 0", calls.Load())
 	}
-	if _, ok := s.Remove("new"); !ok {
-		t.Fatal("remove re-registration")
+	if _, ok := s.Remove("new"); ok {
+		t.Fatal("removed the only durable source while grandfather writes are failing")
 	}
+	if _, err := raw.Exec(`DROP TRIGGER reject_grandfather`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := s.Remove("new"); !ok {
+		t.Fatal("remove re-registration after writes recover")
+	}
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	h, err = buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "A", ResponseKeyRef: "B"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	h.client = admission.NewClient(admission.Config{Enabled: true, Endpoint: policy.URL + "/v1/admission-decisions", Timeout: time.Second, RequestSecrets: []string{"whsec_cmVxdWVzdC1rZXk="}, ResponseSecrets: []string{"whsec_cmVzcG9uc2Uta2V5"}, Transport: policy.Client().Transport, BindingStore: h.bindings})
+	s = newAdmittingRegistrations(db.Registrations(), h)
 	other := server.Identity{Mode: server.ModePSK, PSKIdentity: "other-key"}
 	if _, err := s.AddCheckedContext(server.RegisterContext{Endpoint: "device", Identity: other}, &server.Registration{ID: "intruder", Endpoint: "device", Identity: other}); err == nil {
 		t.Fatal("different credential admitted after removal")
