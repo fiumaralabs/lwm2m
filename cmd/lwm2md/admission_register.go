@@ -89,6 +89,28 @@ func admissionIdentity(endpoint string, identity server.Identity) (string, error
 	return hex.EncodeToString(identityHash[:]), nil
 }
 
+// Remove preserves the restored registration until its admission is durable.
+// This lets expiration or deregistration retry after a temporary write failure.
+func (s *admittingRegistrations) Remove(registrationID string) (*server.Registration, bool) {
+	if reg, ok := s.Registrations.ByID(registrationID); ok {
+		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
+			if _, fallback := s.restoredFallback[id]; fallback {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				admitted, err := s.hook.bindings.IsAdmitted(ctx, "default", id, "")
+				if err == nil && !admitted {
+					err = s.hook.bindings.GrandfatherIdentities(ctx, "default", []string{id})
+				}
+				cancel()
+				if err != nil {
+					log.Printf("admission: cannot remove restored registration before persisting identity: %v", err)
+					return nil, false
+				}
+			}
+		}
+	}
+	return s.Registrations.Remove(registrationID)
+}
+
 func (s *admittingRegistrations) AdmittedIngress(endpoint string, identity server.Identity) bool {
 	if identity.Mode == server.ModeNoSec {
 		addr, ok := s.restoredNoSec[endpoint]
@@ -131,6 +153,11 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	defer cancel()
 	if _, ok := s.restoredFallback[identityID]; ok {
 		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
+			// Keep accepting restored devices during a transient write failure, but
+			// retry the durable identity as soon as the store can accept it.
+			if err := s.hook.bindings.GrandfatherIdentities(ctx, "default", []string{identityID}); err != nil {
+				log.Printf("admission: could not persist restored identity: %v", err)
+			}
 			var old *server.Registration
 			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error

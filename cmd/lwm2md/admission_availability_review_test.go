@@ -113,6 +113,8 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	defer db.Close()
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "old-key"}
 	db.Registrations().Add(&server.Registration{ID: "old", Endpoint: "device", Identity: id})
+	second := server.Identity{Mode: server.ModePSK, PSKIdentity: "second-key"}
+	db.Registrations().Add(&server.Registration{ID: "second-old", Endpoint: "second", Identity: second})
 	h, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "A", ResponseKeyRef: "B"}, "sqlite:"+path)
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +148,16 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	}
 	if _, err := raw.Exec(`DROP TRIGGER reject_grandfather`); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.AddCheckedContext(server.RegisterContext{Endpoint: "second", Identity: second}, &server.Registration{ID: "second-new", Endpoint: "second", Identity: second}); err != nil {
+		t.Fatalf("re-register after writes recover: %v", err)
+	}
+	secondID, err := admissionIdentity("second", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if admitted, err := h.bindings.IsAdmitted(context.Background(), "default", secondID, ""); err != nil || !admitted {
+		t.Fatalf("recovered fallback did not persist identity: admitted=%v err=%v", admitted, err)
 	}
 	if _, ok := s.Remove("new"); !ok {
 		t.Fatal("remove re-registration after writes recover")
