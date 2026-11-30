@@ -34,8 +34,9 @@ type Observation struct {
 
 // observations indexes active observations by token.
 type observations struct {
-	mu      sync.Mutex
-	byToken map[string]*Observation
+	mu          sync.Mutex
+	byToken     map[string]*Observation
+	lastDropLog time.Time
 }
 
 func newObservations() *observations {
@@ -246,7 +247,16 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 		return
 	}
 	if !s.admittedIngress(reg, peer.Identity()) {
-		log.Print("admission: dropped notification count=1")
+		now := time.Now()
+		s.obs.mu.Lock()
+		shouldLog := s.obs.lastDropLog.IsZero() || now.Sub(s.obs.lastDropLog) >= time.Minute
+		if shouldLog {
+			s.obs.lastDropLog = now
+		}
+		s.obs.mu.Unlock()
+		if shouldLog {
+			log.Print("admission: dropped notification (rate limited)")
+		}
 		return
 	}
 	// Observe reordering (RFC 7641 §3.4): drop a notification older than the

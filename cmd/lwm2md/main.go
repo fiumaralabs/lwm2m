@@ -192,6 +192,21 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 		deviceEvents(e)
 		observations.HandleEvent(e)
+		if sent, ok := e.(server.SendReceived); ok {
+			format := map[string]string{"application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[sent.ContentFormat.Canonical().String()]
+			body, err := json.Marshal(map[string]any{"format": format, "values": operations.ObservationValues(sent.Nodes)})
+			if err != nil {
+				log.Printf("encode send event: %v", err)
+			} else {
+				now := time.Now().UTC()
+				if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
+					log.Printf("record send values: %v", err)
+				}
+				if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
+					log.Printf("append send event: %v", err)
+				}
+			}
+		}
 		registrationEvent(events, e)
 		executor.HandleEvent(e)
 		if onEvent != nil {

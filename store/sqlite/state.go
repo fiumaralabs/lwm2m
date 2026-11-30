@@ -19,7 +19,7 @@ func (s *State) Record(o operations.Operation) error {
 	if o.Status != operations.Succeeded || o.CompletedAt == nil {
 		return nil
 	}
-	if o.Type != "read" && o.Type != "write" && o.Type != "delete" && o.Type != "notification" {
+	if o.Type != "read" && o.Type != "write" && o.Type != "delete" && o.Type != "notification" && o.Type != "send" {
 		return nil
 	}
 	if o.Type == "delete" {
