@@ -1124,21 +1124,33 @@ Items 1 to 6, with devices, operations, observations, credentials and SSE, are t
 3. **Large integers.** Numbers within ±(2^53−1), decimal strings outside. The alternative is always strings for `integer` and `unsigned`: exact everywhere, but awkward for the common case.
 4. **Gateway end devices as devices.** Here they are addressed by `prefix` on their gateway. Making them first-class devices (own labels, profiles, state) is cleaner for fleets of sensors behind gateways, at the cost of IDs like `{gateway}/{prefix}`.
 
-## Appendix D. Proposed admission hook contract
+## Appendix D. Admission hook
 
-This section is a proposed contract, not an implemented API. The optional
-hook is off by default. Without explicit hook configuration the server keeps
-its current behaviour and makes no outbound admission requests.
+The optional hook is off by default. Without explicit configuration the
+server makes no outbound admission requests. With the hook enabled, the
+implemented gate applies to Register, not Update, Send or Notify. A restored
+registration without an admission record can currently reach Update without
+a decision. The required boundary is that an authenticated unadmitted identity
+must receive a decision before its Update, Send or Notify is accepted; this
+is not yet enforced on those paths. Existing admitted identities must not be
+re-decided or disconnected by the hook.
 
-An identity is bound to its authenticated tenant and stable device identity.
-After authentication, the first Register, Update, Send or Notify of a
-not-yet-admitted identity, including auto-provisioning, requires a decision
-before accepting application traffic or creating admission state. An
-already-admitted identity is never re-decided or disconnected by the hook,
-including during service failures or policy changes. Authentication,
-credential management, bootstrap and security traffic are never suppressed.
-The fixtures in `admission/testdata/paths.json` describe this boundary; they
-do not demonstrate implemented admission enforcement.
+The Register gate uses tenant `default` and a hash of the security mode,
+endpoint and authenticated credential as the identity key. It commits the
+registration effect and admission receipt together in SQLite. Existing
+admissions receive an `existing_admission` receipt without a new policy
+request. See [`admission_register.go`](../cmd/lwm2md/admission_register.go)
+and [`admission_register_test.go`](../cmd/lwm2md/admission_register_test.go).
+The admission client persists pending exchange bindings; retrying the same
+exchange after reopening the store preserves its request body, as tested in
+[`pending_restart_test.go`](../admission/pending_restart_test.go). This does
+not establish automatic recovery of every Register retransmission after a
+server restart.
+
+The rest of this appendix describes the proposed contract, not a claim that
+all paths or capabilities are implemented. The fixtures in
+[`paths.json`](../admission/testdata/paths.json) describe the intended
+boundary; they do not demonstrate enforcement.
 
 ### Decision exchange
 
