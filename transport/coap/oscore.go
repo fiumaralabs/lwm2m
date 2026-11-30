@@ -34,6 +34,8 @@ import (
 type OSCORE struct {
 	*oscore.Responder // contexts, Echo freshness, Appendix B.2 (shared with the Bootstrap-Server)
 	b                 *Binding
+	// Lookup finds a persisted context by recipient ID or endpoint. Set before serving.
+	Lookup func(kid []byte, endpoint string) (string, oscore.Params, bool)
 
 	mu     sync.Mutex
 	obs    map[string]*oscoreObs // token of an Observe registration
@@ -121,7 +123,26 @@ func (o *OSCORE) Context(ep string) (*oscore.Context, bool) {
 
 func (o *OSCORE) bound(ep string) bool {
 	_, ok := o.Get(ep)
+	if !ok {
+		o.load(nil, ep)
+		_, ok = o.Get(ep)
+	}
 	return ok
+}
+
+func (o *OSCORE) load(kid []byte, endpoint string) {
+	if o.Lookup == nil {
+		return
+	}
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
+	name, p, ok := o.Lookup(kid, endpoint)
+	if !ok {
+		return
+	}
+	if _, exists := o.Get(name); !exists {
+		_ = o.Responder.Put(name, p)
+	}
 }
 
 // intercept handles a message carrying the OSCORE option, and refuses
@@ -249,6 +270,11 @@ func WriteCoAP(w mux.ResponseWriter, m message.Message) {
 // and the core's after.
 func (o *OSCORE) serve(in message.Message, peerOf func(*oscore.Entry) *oscorePeer) (message.Message, func()) {
 	nop := func() {}
+	if v, err := in.Options.GetBytes(oscore.OptionOSCORE); err == nil {
+		if h, err := oscore.ParseHeader(v); err == nil && h.KID != nil && !o.HasRecipient(h.KID) {
+			o.load(h.KID, "")
+		}
+	}
 	q, reply := o.Verify(in)
 	if q == nil {
 		return reply, nop

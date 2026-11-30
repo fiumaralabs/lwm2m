@@ -130,6 +130,13 @@ func (r *Responder) byKID(kid []byte) []*Entry {
 	return append([]*Entry(nil), r.byRID[hex.EncodeToString(kid)]...)
 }
 
+// HasRecipient reports whether a context for the recipient ID is cached.
+func (r *Responder) HasRecipient(kid []byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.byRID[hex.EncodeToString(kid)]) != 0
+}
+
 // PlainError is an unprotected OSCORE error response (§8.2) with Outer
 // Max-Age 0 so intermediaries do not cache it (§4.1.3.1).
 func PlainError(code codes.Code, diag string) message.Message {

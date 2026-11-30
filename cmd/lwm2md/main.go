@@ -12,6 +12,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -35,6 +36,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/model"
 	"github.com/fiumaralabs/lwm2m/operations"
+	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/memory"
@@ -214,7 +216,11 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		bootstrapCredentials = durable.BootstrapCredentials()
 	}
 	deviceCreates, _ := devices.(store.DeviceCreateStore)
-	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
+	var oscoreCredentials store.OSCORECredentials
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		oscoreCredentials = sqlite.OSCORECredentials(durable)
+	}
+	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
 		LwM2MVersions: []string{"1.0", "1.1", "1.2"}, Capabilities: map[string]bool{},
 		Endpoints: info.endpoints, ServerCertificate: info.certificate})
 	deviceEvents = eventsAdapter
@@ -395,6 +401,19 @@ func main() {
 	estConfigs := daemonESTConfigs(devices)
 	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, info)
 	cb = coap.New(srv)
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		credentials := sqlite.OSCORECredentials(durable)
+		cb.EnableOSCORE().Lookup = func(kid []byte, endpoint string) (string, oscore.Params, bool) {
+			for _, record := range credentials.All() {
+				p := record.Credential.Params
+				if record.Tenant == "default" && ((endpoint != "" && record.Endpoint == endpoint) || (endpoint == "" && bytes.Equal(kid, p.RecipientID))) {
+					p.SequenceStore = durable
+					return record.Endpoint, p, true
+				}
+			}
+			return "", oscore.Params{}, false
+		}
+	}
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)
 	}
