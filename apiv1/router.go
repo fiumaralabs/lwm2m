@@ -39,11 +39,13 @@ type Options struct {
 	Observations      store.Observations      `json:"-"`
 	TimeSeries        TimeSeriesStore         `json:"-"`
 	// When Executor is supplied, its store is authoritative and Operations is ignored.
-	Operations    store.Operations        `json:"-"`
-	Executor      *operations.Executor    `json:"-"`
-	Devices       store.Devices           `json:"-"`
-	DeviceCreates store.DeviceCreateStore `json:"-"`
-	Server        *server.Server          `json:"-"`
+	Operations store.Operations     `json:"-"`
+	Executor   *operations.Executor `json:"-"`
+	Devices    store.Devices        `json:"-"`
+	// OSCORECredentials explicitly supplies a credential store shared with transport.
+	OSCORECredentials store.OSCORECredentials `json:"-"`
+	DeviceCreates     store.DeviceCreateStore `json:"-"`
+	Server            *server.Server          `json:"-"`
 	// ServerTenant identifies the sole tenant served by Server (default: default).
 	ServerTenant      string                       `json:"-"`
 	Keys              Keys                         `json:"-"`
