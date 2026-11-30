@@ -45,7 +45,7 @@ func TestRecoverRecordedOperationWithoutJobMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Jobs().RecoverJobClaims(ctx); err != nil {
+	if err := db.Jobs().WithClock(func() time.Time { return time.Now().Add(24 * time.Hour) }).RecoverJobClaims(ctx); err != nil {
 		t.Fatal(err)
 	}
 	tasks = db.Jobs().ListTasks("tenant", job.ID, "")

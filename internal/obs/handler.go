@@ -13,11 +13,12 @@ type Checker interface{ Check(context.Context) error }
 
 // Handler serves the daemon's observability endpoints.
 type Handler struct {
-	checker  Checker
-	count    func() int
-	metrics  bool
-	ready    atomic.Bool
-	counters *Counters
+	checker    Checker
+	count      func() int
+	metrics    bool
+	ready      atomic.Bool
+	counters   *Counters
+	queueDepth func(context.Context) (int, error)
 }
 
 // New starts unready. A nil checker means no dependency check.
@@ -31,6 +32,9 @@ func New(checker Checker, count func() int, metrics bool, counters ...*Counters)
 
 // SetReady marks startup complete or shutdown in progress.
 func (h *Handler) SetReady(ready bool) { h.ready.Store(ready) }
+
+// SetQueueDepth sets the scrape-time queue source before serving requests.
+func (h *Handler) SetQueueDepth(count func(context.Context) (int, error)) { h.queueDepth = count }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -55,12 +59,24 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.URL.Path == "/metrics" {
+		var depth int
+		if h.queueDepth != nil {
+			var err error
+			depth, err = h.queueDepth(r.Context())
+			if err != nil {
+				http.Error(w, "metrics unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 		if h.counters != nil {
 			h.counters.write(w)
 		}
 		if h.count != nil {
 			fmt.Fprintf(w, "# HELP lwm2m_registrations Current registrations in the store.\n# TYPE lwm2m_registrations gauge\nlwm2m_registrations %d\n", h.count())
+		}
+		if h.queueDepth != nil {
+			fmt.Fprintf(w, "# HELP lwm2m_operation_queue_depth Operations awaiting dispatch.\n# TYPE lwm2m_operation_queue_depth gauge\nlwm2m_operation_queue_depth %d\n", depth)
 		}
 		return
 	}

@@ -64,7 +64,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - When a client rejects Bootstrap-Finish with 4.06, the server reports it but does not correct the config and retry.
 - LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented.
 - The SMS resources of `/0` (6-9, 13, 15, 16) are not modelled (`bootstrap/config.go:103`).
-- Config validation does not check the C bit on create-rights ACLs (BS-25), or that ACL owners refer to provisioned server accounts (BS-26).
+- Bootstrap ACL account references cannot be checked against accounts already on the client when the config contains no server accounts (BS-26).
 - Bootstrap-Write over HTTP writes whole instances; Tbl 7.1.2-1 shows per-resource writes.
 
 **EST and Leshan API**

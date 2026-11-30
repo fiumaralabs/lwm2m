@@ -75,7 +75,7 @@ func testRecoverySteps(t *testing.T, duplicate, terminal bool) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	err = db.Jobs().RecoverJobClaims(ctx)
+	err = db.Jobs().WithClock(func() time.Time { return time.Now().Add(24 * time.Hour) }).RecoverJobClaims(ctx)
 	if duplicate {
 		if err == nil || !strings.Contains(err.Error(), `job "job"`) || !strings.Contains(err.Error(), `device "device"`) || !strings.Contains(err.Error(), "step 1") {
 			t.Fatalf("expected job, device and step in ambiguity error, got %v", err)
@@ -149,7 +149,7 @@ func TestRecoverOrphanedJobStepAfterReopen(t *testing.T) {
 				wantStatus = "running"
 			}
 			for attempt := 0; attempt < 2; attempt++ {
-				if err := db.Jobs().RecoverJobClaims(ctx); err != nil {
+				if err := db.Jobs().WithClock(func() time.Time { return time.Now().Add(24 * time.Hour) }).RecoverJobClaims(ctx); err != nil {
 					t.Fatal(err)
 				}
 				tasks := db.Jobs().ListTasks("tenant", job.ID, "")
@@ -200,7 +200,7 @@ func TestRecoverFirstProfileOperationPreservesRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Jobs().RecoverJobClaims(ctx); err != nil {
+	if err := db.Jobs().WithClock(func() time.Time { return time.Now().Add(24 * time.Hour) }).RecoverJobClaims(ctx); err != nil {
 		t.Fatal(err)
 	}
 	tasks = db.Jobs().ListTasks("tenant", job.ID, "")

@@ -12,7 +12,19 @@ import (
 )
 
 // Jobs shares its database with Devices. Operations without error results panic on database errors.
-type Jobs struct{ db *sql.DB }
+type Jobs struct {
+	db    *sql.DB
+	clock func() time.Time
+}
+
+// WithClock returns a job store using clock for lease timing.
+func (s *Jobs) WithClock(clock func() time.Time) *Jobs { return &Jobs{db: s.db, clock: clock} }
+func (s *Jobs) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
 
 var _ apiv1.JobStore = (*Jobs)(nil)
 var _ apiv1.JobReplayStore = (*Jobs)(nil)
@@ -212,6 +224,23 @@ func (s *Jobs) PutTask(tenant, id string, t apiv1.JobTask) bool {
 		return false
 	}
 	failJob(err)
+	var owner string
+	var expiry int64
+	err = conn.QueryRowContext(ctx, `SELECT owner,expires_at FROM job_claim_leases WHERE tenant=? AND job_id=? AND device=?`, tenant, id, t.Device).Scan(&owner, &expiry)
+	if err != nil && err != sql.ErrNoRows {
+		failJob(err)
+	}
+	if err == nil && (t.ClaimToken != owner || expiry <= s.now().UnixNano()) {
+		return false
+	}
+	if err == sql.ErrNoRows && t.ClaimToken != "" {
+		return false
+	}
+	if err == nil && t.Status != "dispatching" {
+		_, err = conn.ExecContext(ctx, `DELETE FROM job_claim_leases WHERE tenant=? AND job_id=? AND device=?`, tenant, id, t.Device)
+		failJob(err)
+		t.ClaimToken = ""
+	}
 	if t.Status == "pending" && decodeJob(jobData).Status == "cancelled" {
 		t.Status = "cancelled"
 	}

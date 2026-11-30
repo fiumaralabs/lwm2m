@@ -588,7 +588,7 @@ Exactly one of:
 | `x509` | `{}` | The device's certificate must chain to one of the tenant's trust anchors (§9.3) and carry the endpoint name as CN |
 | `rpk` | `publicKey` (base64 SubjectPublicKeyInfo) | 501 `rpk_unsupported` until pion/dtls supports RFC 7250 |
 
-And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`, `idContext`, `aeadAlgorithm`, `hmacAlgorithm` (Core E.9), for OSCORE alone or on top of (D)TLS. Mixed PSK+OSCORE is pending #440 and currently returns 501 `security_mode_unsupported`. Standalone OSCORE credentials are only stored in memory and are lost on restart; they are not wired into transport and do not authenticate devices. With the SQLite device store, standalone OSCORE returns 501 rather than being stored. A successful PUT is therefore not durable provisioning or functioning OSCORE device authentication. Sender and recipient IDs must differ, and sender key tuples must be unique across the deployment.
+And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`, `idContext`, `aeadAlgorithm`, `hmacAlgorithm` (Core E.9), for OSCORE alone or on top of (D)TLS. Mixed PSK+OSCORE is pending #440 and currently returns 501 `security_mode_unsupported`. By default, standalone OSCORE credentials with the memory device store are lost on restart; with the SQLite device store they return 501. Go API users can explicitly opt into persistent SQLite credentials by setting `apiv1.Options.OSCORECredentials` to `sqlite.OSCORECredentials(devices)` for their SQLite device store. This does not wire credentials into transport authentication or provide durable sender sequences; a successful PUT alone does not establish functioning OSCORE device authentication. Sender and recipient IDs must differ, and sender key tuples must be unique across the deployment.
 
 | Method | Path | Description |
 |---|---|---|
@@ -669,7 +669,7 @@ PUT /v1/devices/{ep}/bootstrap
 | `options.discover`, `options.read` | Bootstrap-Discover / and Bootstrap-Read of /1, /1/i, /2, /2/i after the writes (BS-05, BS-06) |
 | `options.refusePack` | Answer Bootstrap-Pack-Request with 4.05 so the device falls back to Bootstrap-Request (BS-12) |
 
-The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, ACL owners refer to a provisioned server (BS-26), keys are long enough (BS-10).
+The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, Create-rights ACL entries include the Create bit (BS-25), and keys are long enough (BS-10). When the config provisions at least one server account, ACL owners other than 65535 and non-default ACL server IDs must refer to an account provisioned in the same config (BS-26). With no server accounts in the config, references may point to accounts already on the device and are not checked.
 
 | Method | Path | Description |
 |---|---|---|

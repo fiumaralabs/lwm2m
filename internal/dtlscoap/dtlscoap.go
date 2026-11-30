@@ -120,11 +120,12 @@ func (l *Listener) Addr() net.Addr { return l.d.pc.LocalAddr() }
 // Conn is a server-side DTLS connection of a Listener.
 type Conn struct {
 	*dtls.Conn
-	pc          *packetConn
-	sessions    *SessionStore
-	onClose     func(io.Closer)
-	onHandshake func(io.Closer, string)
-	closeOnce   sync.Once
+	pc            *packetConn
+	sessions      *SessionStore
+	onClose       func(io.Closer)
+	onHandshake   func(io.Closer, string)
+	handshakeOnce sync.Once
+	closeOnce     sync.Once
 
 	mu       sync.Mutex
 	identity []byte // PSK identity restored on resumption
@@ -146,7 +147,7 @@ func (c *Conn) HandshakeContext(ctx context.Context) error {
 	default:
 	}
 	if st, ok := c.Conn.ConnectionState(); ok && c.onHandshake != nil {
-		c.onHandshake(c.pc, string(st.IdentityHint))
+		c.handshakeOnce.Do(func() { c.onHandshake(c.pc, string(st.IdentityHint)) })
 	}
 	c.pc.d.handshakeComplete(c.pc)
 	if st, ok := c.Conn.ConnectionState(); ok && c.sessions != nil && len(st.SessionID) > 0 {

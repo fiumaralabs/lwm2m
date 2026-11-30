@@ -32,12 +32,14 @@ type JobRunner struct {
 	Operations interface {
 		Get(context.Context, string, string) (operations.Operation, error)
 	}
-	Clock  func() time.Time
-	submit func(context.Context, string, operations.Operation) (operations.Operation, error)
+	// ClaimRenewalInterval overrides the default renewal period when shorter than one minute.
+	ClaimRenewalInterval time.Duration
+	Clock                func() time.Time
+	submit               func(context.Context, string, operations.Operation) (operations.Operation, error)
 }
 
 // Tick discovers tenants from the job store and snapshots each due job once.
-func (r JobRunner) Tick(ctx context.Context) error {
+func (r JobRunner) Tick(ctx context.Context) (result error) {
 	if r.cancelMu != nil {
 		r.cancelMu.Lock()
 		defer r.cancelMu.Unlock()
@@ -117,6 +119,47 @@ func (r JobRunner) Tick(ctx context.Context) error {
 				if err != nil {
 					return err
 				}
+				if renewer, ok := r.Jobs.(interface {
+					RenewJobClaims(context.Context, string, string, []JobTask) error
+				}); ok && len(claimed) > 0 {
+					if err := renewer.RenewJobClaims(ctx, tenant, job.ID, claimed); err != nil {
+						return err
+					}
+					renewCtx, stop := context.WithCancel(ctx)
+					done := make(chan struct{})
+					renewalErr := make(chan error, 1)
+					interval := r.ClaimRenewalInterval
+					if interval <= 0 || interval > time.Minute {
+						interval = time.Minute
+					}
+					go func(tenant, job string, tasks []JobTask) {
+						defer close(done)
+						ticker := time.NewTicker(interval)
+						defer ticker.Stop()
+						for {
+							select {
+							case <-renewCtx.Done():
+								return
+							case <-ticker.C:
+								if err := renewer.RenewJobClaims(renewCtx, tenant, job, tasks); err != nil && !errors.Is(err, context.Canceled) {
+									renewalErr <- err
+									return
+								}
+							}
+						}
+					}(tenant, job.ID, claimed)
+					defer func() {
+						stop()
+						<-done
+						select {
+						case err := <-renewalErr:
+							if result == nil {
+								result = fmt.Errorf("renew job claims: %w", err)
+							}
+						default:
+						}
+					}()
+				}
 				var admissionErr error
 				for _, task := range claimed {
 					if admissionErr != nil {
@@ -192,6 +235,7 @@ func (r JobRunner) Tick(ctx context.Context) error {
 					identity, _ := json.Marshal([]any{job.ID, task.Device, task.Step})
 					op.ID = id.Deterministic("op", job.CreatedAt, identity)
 					op.Job = &job.ID
+					op.ClaimToken = task.ClaimToken
 					if job.Action.ProfileApply != nil {
 						step := task.Step
 						op.JobStep = &step

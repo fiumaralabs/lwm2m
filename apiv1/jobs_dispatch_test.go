@@ -340,3 +340,100 @@ func TestJobRunnerRejectsUnknownOperationFields(t *testing.T) {
 		t.Fatalf("calls=%d task=%+v", calls, task)
 	}
 }
+
+// renewalProbe preserves real memory-store claiming while observing the runner's lease lifecycle.
+type renewalProbe struct {
+	JobStore
+	renewed chan struct{}
+}
+
+func (p *renewalProbe) ClaimTasks(tenant, id string) ([]JobTask, error) {
+	return p.JobStore.(interface {
+		ClaimTasks(string, string) ([]JobTask, error)
+	}).ClaimTasks(tenant, id)
+}
+func (p *renewalProbe) RenewJobClaims(ctx context.Context, tenant, id string, tasks []JobTask) error {
+	select {
+	case p.renewed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+func TestJobRunnerRenewsWhileDispatchBlocked(t *testing.T) {
+	jobs := &renewalProbe{JobStore: NewMemoryJobStore(), renewed: make(chan struct{}, 1)}
+	job := Job{ID: "job", Target: JobTarget{Devices: []string{"dev"}}, Action: JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.StartJob("tenant", "job", []string{"dev"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	entered, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	r := JobRunner{ClaimRenewalInterval: time.Millisecond, ServerTenant: "tenant", Jobs: jobs, Executor: jobSubmitterFunc(func(_ context.Context, _ string, op operations.Operation) (operations.Operation, error) {
+		close(entered)
+		<-release
+		return op, nil
+	})}
+	go func() { done <- tickUnrestricted(r, context.Background()) }()
+	<-entered
+	select {
+	case <-jobs.renewed:
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		<-done
+		t.Fatal("no lease renewal while submit is blocked")
+	}
+	select {
+	case <-jobs.renewed:
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		<-done
+		t.Fatal("no periodic lease renewal while submit is blocked")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// failingRenewalProbe lets the first renewal succeed, then fails a timer renewal.
+type failingRenewalProbe struct {
+	*renewalProbe
+	failed chan struct{}
+	calls  atomic.Int32
+}
+
+func (p *failingRenewalProbe) RenewJobClaims(ctx context.Context, tenant, id string, tasks []JobTask) error {
+	if p.calls.Add(1) > 1 {
+		close(p.failed)
+		return errors.New("renewal failed")
+	}
+	return nil
+}
+func TestJobRunnerReportsRenewalFailure(t *testing.T) {
+	jobs := &failingRenewalProbe{renewalProbe: &renewalProbe{JobStore: NewMemoryJobStore()}, failed: make(chan struct{})}
+	job := Job{ID: "job", Target: JobTarget{Devices: []string{"dev"}}, Action: JobAction{Operation: []byte(`{"type":"read","paths":["/3/0/0"]}`)}, Rollout: JobRollout{MaxConcurrent: 1}, TTLSeconds: 60}
+	if err := jobs.Create("tenant", job); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.StartJob("tenant", "job", []string{"dev"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	release, done := make(chan struct{}), make(chan error, 1)
+	r := JobRunner{ClaimRenewalInterval: time.Millisecond, ServerTenant: "tenant", Jobs: jobs, Executor: jobSubmitterFunc(func(_ context.Context, _ string, op operations.Operation) (operations.Operation, error) {
+		<-release
+		return op, nil
+	})}
+	go func() { done <- tickUnrestricted(r, context.Background()) }()
+	select {
+	case <-jobs.failed:
+	case <-time.After(100 * time.Millisecond):
+		close(release)
+		<-done
+		t.Fatal("renewal did not run")
+	}
+	close(release)
+	if err := <-done; err == nil {
+		t.Fatal("renewal failure was lost")
+	}
+}
