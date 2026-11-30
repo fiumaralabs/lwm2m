@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/bootstrap"
 	_ "github.com/fiumaralabs/lwm2m/codec/all"
@@ -166,6 +168,13 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		state = durable.State()
 	}
+	var series apiv1.TimeSeriesStore
+	if enabled {
+		series = apiv1.NewMemoryTimeSeriesStore()
+		if durable, ok := devices.(*sqlite.Devices); ok {
+			series = durable.TimeSeries()
+		}
+	}
 
 	onQueued := cfg.OnQueued
 	cfg.OnQueued = func(r *server.Registration) {
@@ -192,6 +201,50 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 		deviceEvents(e)
 		observations.HandleEvent(e)
+		if sent, ok := e.(server.SendReceived); ok {
+			if series != nil {
+				received := time.Now().UTC()
+				for _, n := range sent.Nodes {
+					if n.Kind != lwm2m.KindValue || (!n.Path.IsResource() && !n.Path.IsResourceInstance()) || n.Prefix != "" {
+						continue
+					}
+					var value any
+					switch n.Value.Type {
+					case lwm2m.TypeInteger:
+						value = n.Value.Int
+					case lwm2m.TypeUnsigned:
+						value = n.Value.Uint
+					case lwm2m.TypeFloat:
+						value = n.Value.Float
+					case lwm2m.TypeBoolean:
+						value = n.Value.Bool
+					default:
+						continue
+					}
+					at := received
+					if n.HasTime {
+						seconds, fraction := math.Modf(n.Time)
+						at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
+					}
+					if err := series.Append("default", sent.Registration.Endpoint, n.Path.String(), at, value); err != nil {
+						log.Printf("time series append failed: %v", err)
+					}
+				}
+			}
+			format := map[string]string{"application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[sent.ContentFormat.Canonical().String()]
+			body, err := json.Marshal(map[string]any{"format": format, "values": operations.ObservationValues(sent.Nodes)})
+			if err != nil {
+				log.Printf("encode send event: %v", err)
+			} else {
+				now := time.Now().UTC()
+				if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
+					log.Printf("record send values: %v", err)
+				}
+				if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
+					log.Printf("append send event: %v", err)
+				}
+			}
+		}
 		registrationEvent(events, e)
 		executor.HandleEvent(e)
 		if onEvent != nil {
@@ -207,13 +260,6 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 	}})
 	api.Attach(srv)
-	var series apiv1.TimeSeriesStore
-	if enabled {
-		series = apiv1.NewMemoryTimeSeriesStore()
-		if durable, ok := devices.(*sqlite.Devices); ok {
-			series = durable.TimeSeries()
-		}
-	}
 	bootstrapCredentials := apiv1.NewMemoryBootstrapCredentialStore()
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		bootstrapCredentials = durable.BootstrapCredentials()

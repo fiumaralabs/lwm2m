@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +25,26 @@ func (p admissionTestPeer) Exchange(context.Context, *Message) (*Message, error)
 func (p admissionTestPeer) Identity() Identity                                   { return p.id }
 func (p admissionTestPeer) RemoteAddr() net.Addr                                 { return nil }
 func (p admissionTestPeer) Binding() string                                      { return "U" }
+
+func TestRejectedNotificationLogIsBounded(t *testing.T) {
+	var output bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&output)
+	defer log.SetOutput(old)
+	store := &admissionTestStore{MemoryStore: NewMemoryStore()}
+	id := Identity{Mode: ModePSK, PSKIdentity: "one"}
+	store.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
+	s := New(Config{Store: store})
+	defer s.Close()
+	ob := &Observation{RegistrationID: "r", token: []byte{1}}
+	s.obs.add(ob)
+	for i := 0; i < 1000; i++ {
+		s.handleNotification(admissionTestPeer{id}, &Message{Token: ob.token})
+	}
+	if count := strings.Count(output.String(), "admission: dropped notification"); count != 1 {
+		t.Fatalf("got %d log lines for 1000 rejected notifications; want 1", count)
+	}
+}
 
 func TestAdmissionNotificationGate(t *testing.T) {
 	for _, tc := range []struct {
