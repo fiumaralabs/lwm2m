@@ -131,7 +131,21 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatalf("policy calls = %d, want 0", calls.Load())
 	}
+	if _, ok := s.Remove("new"); !ok {
+		t.Fatal("remove re-registration")
+	}
 	other := server.Identity{Mode: server.ModePSK, PSKIdentity: "other-key"}
+	if _, err := s.AddCheckedContext(server.RegisterContext{Endpoint: "device", Identity: other}, &server.Registration{ID: "intruder", Endpoint: "device", Identity: other}); err == nil {
+		t.Fatal("different credential admitted after removal")
+	}
+	calls.Store(0)
+	_, err = s.AddCheckedContext(server.RegisterContext{Endpoint: "device", Identity: id}, &server.Registration{ID: "again", Endpoint: "device", Identity: id})
+	if err != nil {
+		t.Fatalf("restored Register after removal: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("policy calls after removal = %d, want 0", calls.Load())
+	}
 	if _, err := s.AddCheckedContext(server.RegisterContext{Endpoint: "device", Identity: other}, &server.Registration{ID: "intruder", Endpoint: "device", Identity: other}); err == nil {
 		t.Fatal("unadmitted identity replaced restored registration")
 	}

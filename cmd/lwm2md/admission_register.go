@@ -130,7 +130,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, ok := s.restoredFallback[identityID]; ok {
-		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); found && existing.Identity.Equal(c.Identity) {
+		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
 			var old *server.Registration
 			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error
