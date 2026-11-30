@@ -86,7 +86,10 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			WriteProblem(w, 500, "internal_error", "Cannot revoke credential")
 			return true
 		}
-		contexts.Delete(tenant, ep)
+		if !contexts.Delete(tenant, ep) {
+			WriteProblem(w, 500, "internal_error", "Cannot revoke credential")
+			return true
+		}
 		data, _ := json.Marshal(struct {
 			Endpoint string `json:"endpoint"`
 		}{ep})
