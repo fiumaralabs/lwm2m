@@ -2,6 +2,7 @@ package obs_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
@@ -62,6 +63,20 @@ func TestOperationQueueDepth(t *testing.T) {
 				t.Fatal(err)
 			}
 			check(2)
+			// A claimed operation is sent, so it no longer awaits dispatch.
+			if err := st.Update(ctx, "private-tenant", ids[1], operations.Queued, operations.Change{Status: operations.Sent, At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			check(1)
 		})
+	}
+}
+
+func TestOperationQueueDepthScrapeError(t *testing.T) {
+	h := obs.New(nil, nil, true)
+	h.SetQueueDepth(func(context.Context) (int, error) { return 0, errors.New("private store detail") })
+	w := probe(h, http.MethodGet, "/metrics")
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "private") || strings.Contains(w.Body.String(), "lwm2m_operation_queue_depth 0") {
+		t.Fatalf("scrape error: %d %q", w.Code, w.Body.String())
 	}
 }
