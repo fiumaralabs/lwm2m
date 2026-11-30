@@ -61,6 +61,10 @@ func equivalentSalt(secret, a, b []byte) bool {
 func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putLocked(tenant, endpoint, p)
+}
+
+func (s *OSCORECredentials) putLocked(tenant, endpoint string, p oscore.Params) (bool, error) {
 	key := oscoreKey{tenant, endpoint}
 	if bytes.Equal(p.SenderID, p.RecipientID) {
 		return false, store.ErrEqualOSCOREIDs
