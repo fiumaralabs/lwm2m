@@ -123,6 +123,10 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.Exec("ALTER TABLE oscore_credentials RENAME TO oscore_credentials_hidden"); err != nil {
 		t.Fatal(err)
 	}
