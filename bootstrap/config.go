@@ -229,6 +229,17 @@ func (c *BootstrapConfig) Validate() error {
 			return invalid("/1/%d: Short Server ID must be 1..65534 (BS-17)", id)
 		}
 	}
+	// Partial configurations may refer to accounts already on the client.
+	// Check references only when this config provisions a server account.
+	accounts := make(map[uint16]bool)
+	for _, s := range c.Servers {
+		accounts[s.ShortID] = true
+	}
+	for _, s := range c.Security {
+		if !s.BootstrapServer && s.ServerID != nil {
+			accounts[*s.ServerID] = true
+		}
+	}
 	for id, a := range c.ACLs {
 		if a.ObjectInstanceID == 65535 && a.Owner != 65535 {
 			return invalid("/2/%d: object-level Create rights need owner 65535 (BS-25)", id)
@@ -236,9 +247,18 @@ func (c *BootstrapConfig) Validate() error {
 		if a.Owner == 0 {
 			return invalid("/2/%d: owner 0 is not a Short Server ID", id)
 		}
-		for ssid := range a.ACLs {
+		if len(accounts) > 0 && a.Owner != 65535 && !accounts[a.Owner] {
+			return invalid("/2/%d: owner %d has no provisioned server account (BS-26)", id, a.Owner)
+		}
+		for ssid, rights := range a.ACLs {
 			if ssid == 65535 {
 				return invalid("/2/%d: ACL for ssid 65535", id)
+			}
+			if a.ObjectInstanceID == 65535 && rights&16 == 0 {
+				return invalid("/2/%d: ACL for ssid %d needs Create bit (BS-25)", id, ssid)
+			}
+			if len(accounts) > 0 && ssid != 0 && !accounts[ssid] {
+				return invalid("/2/%d: ACL for ssid %d has no provisioned server account (BS-26)", id, ssid)
 			}
 		}
 	}

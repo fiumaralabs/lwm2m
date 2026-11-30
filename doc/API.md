@@ -669,7 +669,7 @@ PUT /v1/devices/{ep}/bootstrap
 | `options.discover`, `options.read` | Bootstrap-Discover / and Bootstrap-Read of /1, /1/i, /2, /2/i after the writes (BS-05, BS-06) |
 | `options.refusePack` | Answer Bootstrap-Pack-Request with 4.05 so the device falls back to Bootstrap-Request (BS-12) |
 
-The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, ACL owners refer to a provisioned server (BS-26), keys are long enough (BS-10).
+The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, Create-rights ACL entries include the Create bit (BS-25), and keys are long enough (BS-10). When the config provisions at least one server account, ACL owners other than 65535 and non-default ACL server IDs must refer to an account provisioned in the same config (BS-26). With no server accounts in the config, references may point to accounts already on the device and are not checked.
 
 | Method | Path | Description |
 |---|---|---|
