@@ -15,6 +15,7 @@ type daemonInfo struct {
 	endpoints   map[string]map[string]string
 	certificate string
 	est         bool
+	oscore      bool
 }
 
 func advertisedInfo(coapBind, coapsBind, coapURI, coapsURI, certificatePath string) (daemonInfo, error) {

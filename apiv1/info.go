@@ -10,7 +10,7 @@ func (o Options) info(w http.ResponseWriter, r *http.Request) {
 	for key, enabled := range o.Capabilities {
 		caps[key] = enabled
 	}
-	caps["oscore"] = o.OSCORECredentials != nil
+	caps["oscore"] = caps["oscore"] && o.OSCORECredentials != nil
 	// EST and bootstrap also require their transport to be wired by the caller.
 	caps["est"] = caps["est"] && o.ESTConfigs != nil
 	caps["bootstrap"] = caps["bootstrap"] && o.BootstrapConfigs != nil && o.BootstrapCredentials != nil
