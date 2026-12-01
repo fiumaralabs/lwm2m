@@ -52,7 +52,7 @@ func TestCredentialsErrorsAndGeneration(t *testing.T) {
 	if err != nil || len(key) != 32 {
 		t.Fatal("bad generated key")
 	}
-	w = deviceRequest(h, "PUT", "/v1/devices/b/credentials", `{"psk":{"identity":"`+resp.PSK.Identity+`","key":"base64:AAECAwQFBgcICQoLDA0ODw=="}}`)
+	w = deviceRequest(h, "PUT", "/v1/devices/b/credentials", `{"psk":{"identity":"`+resp.PSK.Identity+`","key":"base64:peESsDx3idQuUMmBppP/Bg=="}}`)
 	if w.Code != 409 || !strings.Contains(w.Body.String(), "duplicate_psk_identity") {
 		t.Fatal(w.Code, w.Body.String())
 	}
@@ -100,7 +100,7 @@ func TestCredentialsPSKLifecycle(t *testing.T) {
 	if w := deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"pump"}`); w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	secret := "000102030405060708090a0b0c0d0e0f"
+	secret := "a5e112b03c7789d42e50c981a693ff06"
 	w := deviceRequest(h, "PUT", "/v1/devices/pump/credentials", `{"psk":{"identity":"pump-id","key":"hex:`+secret+`"}}`)
 	if w.Code != 200 && w.Code != 201 {
 		t.Fatal(w.Code, w.Body.String())

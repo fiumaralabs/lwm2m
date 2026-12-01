@@ -15,7 +15,7 @@ func TestBootstrapLifecycle(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	path := "/v1/devices/a/bootstrap"
-	for _, body := range []string{`{"servers":[{"shortServerId":1,"security":{"psk":{"identity":"device","key":"hex:000102030405060708090a0b0c0d0e0f"}}}]}`, `{"servers":[{"shortServerId":2,"security":{"x509":{"certificate":"cert","privateKey":"secret"}}}]}`} {
+	for _, body := range []string{`{"servers":[{"shortServerId":1,"security":{"psk":{"identity":"device","key":"hex:a5e112b03c7789d42e50c981a693ff06"}}}]}`, `{"servers":[{"shortServerId":2,"security":{"x509":{"certificate":"cert","privateKey":"secret"}}}]}`} {
 		if w := deviceRequest(h, "PUT", path, body); w.Code != 200 && w.Code != 204 {
 			t.Fatalf("PUT: %d %s", w.Code, w.Body.String())
 		}

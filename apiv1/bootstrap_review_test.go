@@ -18,7 +18,7 @@ func TestBootstrapGETRedactsSupportedSecuritySecrets(t *testing.T) {
 	if w := deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"a"}`); w.Code != 201 {
 		t.Fatal(w.Code)
 	}
-	body := `{"servers":[{"shortServerId":1,"security":{"psk":{"identity":"visible-id","key":"hex:000102030405060708090a0b0c0d0e0f"},"x509":{"certificate":"visible-cert","privateKey":"private-secret"},"oscore":{"masterSecret":"oscore-secret","masterSalt":"visible-salt","senderId":"visible-sender"}}}],"writes":[{"path":"/21/0/2","value":"raw-oscore-secret"},{"path":"/23/0/0","value":"visible-value"}]}`
+	body := `{"servers":[{"shortServerId":1,"security":{"psk":{"identity":"visible-id","key":"hex:a5e112b03c7789d42e50c981a693ff06"},"x509":{"certificate":"visible-cert","privateKey":"private-secret"},"oscore":{"masterSecret":"oscore-secret","masterSalt":"visible-salt","senderId":"visible-sender"}}}],"writes":[{"path":"/21/0/2","value":"raw-oscore-secret"},{"path":"/23/0/0","value":"visible-value"}]}`
 	if w := deviceRequest(h, "PUT", "/v1/devices/a/bootstrap", body); w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
 	}

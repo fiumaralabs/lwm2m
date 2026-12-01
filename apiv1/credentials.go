@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/security"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
@@ -90,6 +91,12 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 		identity, encoded, key, generated, ok := decodePSKCredential(w, r)
 		if !ok {
 			return
+		}
+		if !generated {
+			if err := security.WeakPSK(key); err != nil {
+				WriteProblem(w, 400, "invalid_credential", err.Error())
+				return
+			}
 		}
 		_, existed := o.Server.Security().ByEndpoint(ep)
 		err = o.Server.Security().Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: identity, PSKKey: key})
@@ -190,8 +197,12 @@ func decodePSKCredential(w http.ResponseWriter, r *http.Request) (string, string
 		default:
 			err = errors.New("invalid key encoding")
 		}
-		if err != nil || len(key) < 16 || strings.TrimSpace(identity) == "" {
+		if err != nil || strings.TrimSpace(identity) == "" {
 			WriteProblem(w, 400, "invalid_credential", "Invalid PSK identity or key")
+			return "", "", nil, false, false
+		}
+		if len(key) < 16 {
+			WriteProblem(w, 400, "invalid_credential", security.WeakPSK(key).Error())
 			return "", "", nil, false, false
 		}
 	}

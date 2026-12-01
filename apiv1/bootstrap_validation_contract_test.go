@@ -23,7 +23,7 @@ func TestBootstrapValidation(t *testing.T) {
 		{"duplicate-server-instance", `{"servers":[{"shortServerId":1,"serverInstance":0},{"shortServerId":2,"serverInstance":0}]}`, "serverInstance", 422},
 		{"acl-owner", `{"servers":[{"shortServerId":1}],"acls":[{"owner":2}]}`, "owner", 422},
 		{"psk-prefix", `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"000102030405060708090a0b0c0d0e0f"}}}]}`, "key", 422},
-		{"psk-short", `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"hex:00"}}}]}`, "key", 422},
+		{"psk-short", `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"hex:00"}}}]}`, "BS-10", 400},
 		{"psk-invalid", `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"base64:!"}}}]}`, "key", 422},
 		{"rpk", `{"servers":[{"shortServerId":1,"security":{"rpk":{}}}]}`, "rpk_unsupported", 501},
 	} {

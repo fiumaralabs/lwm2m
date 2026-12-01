@@ -46,7 +46,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - `wss://`: verified TLS client certificates supply the X.509 identity; connections without a verified client certificate use NoSec plus address.
 - TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys. Options: wait for Go, or add a pluggable TLS stack.
 - `server.Identity` has no OSCORE mode or broker-authenticated (MQTT) mode. OSCORE peers are carried as NoSec plus a synthetic address (`transport/coap/oscore.go:56`), and MQTT endpoints that have credentials are refused by SEC-07. Add identity modes for OSCORE and for lower-layer or broker authentication, and add OSCORE fields to `SecurityInfo` (`leshanapi/json.go:538`).
-- The BS-10 "low-entropy PSK" check only checks a minimum length of 16 bytes. Add an entropy estimate, or refuse known weak or password-like keys.
+- BS-10 checks on standalone device credentials and bootstrap configuration reject obvious weak PSK patterns. Other provisioning paths still only check length; extend the heuristic to them. Pattern checks cannot establish entropy.
 - MQTT COSE has random IVs and no replay window (`transport/mqtt/cose.go:62`), because T §8 defines neither. Add replay protection and record the ambiguity.
 - SMS Secured-mode counters are in memory (`transport/sms/securedpacket.go:175`). Persist them.
 

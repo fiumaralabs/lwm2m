@@ -98,7 +98,7 @@ func TestBootstrapGeneratedPSKIsolationAndRedaction(t *testing.T) {
 			t.Fatal(w.Code)
 		}
 	}
-	body := `{"servers":[{"server":"self","shortServerId":1,"security":{"psk":{"generate":true}}},{"shortServerId":2,"security":{"psk":{"identity":"external","key":"hex:000102030405060708090a0b0c0d0e0f"}}}]}`
+	body := `{"servers":[{"server":"self","shortServerId":1,"security":{"psk":{"generate":true}}},{"shortServerId":2,"security":{"psk":{"identity":"external","key":"hex:a5e112b03c7789d42e50c981a693ff06"}}}]}`
 	if w := request("PUT", "/v1/devices/a/bootstrap", body, "lwm_foreign_secret"); w.Code != 404 {
 		t.Fatalf("foreign self: %d", w.Code)
 	}
@@ -106,7 +106,7 @@ func TestBootstrapGeneratedPSKIsolationAndRedaction(t *testing.T) {
 		t.Fatal("foreign tenant changed server credentials")
 	}
 	w := request("PUT", "/v1/devices/a/bootstrap", body, "lwm_test_secret")
-	if w.Code != 200 || strings.Contains(w.Body.String(), "000102030405060708090a0b0c0d0e0f") {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "a5e112b03c7789d42e50c981a693ff06") {
 		t.Fatal("supplied secret leaked")
 	}
 	foreign := request("GET", "/v1/devices/a/bootstrap", "", "lwm_foreign_secret")
