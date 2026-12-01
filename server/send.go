@@ -46,6 +46,13 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			return replyCode(codes.NotFound) // SEND-02: object (instance) not registered
 		}
 	}
+	fresh, err := s.recordUplink(reg, peer, m, "send")
+	if err != nil {
+		return replyCode(codes.ServiceUnavailable)
+	}
+	if !fresh {
+		return replyCode(codes.Changed)
+	}
 	return reply{msg: status(codes.Changed), after: func() {
 		s.queues.wake(reg)
 		s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
