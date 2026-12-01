@@ -16,6 +16,38 @@ import (
 // SecurityMode is /0/x/2 Security Mode (Core E.1).
 type SecurityMode uint8
 
+// SMSSecurityMode is the integer value of Security resource 6.
+type SMSSecurityMode uint8
+
+var smsModeNames = map[string]SMSSecurityMode{"RESERVED": 0, "SPS_DEVICE": 1, "SPS_SMARTCARD": 2, "NO_SEC": 3, "PROPRIETARY": 255}
+
+func (m SMSSecurityMode) MarshalJSON() ([]byte, error) {
+	for name, value := range smsModeNames {
+		if m == value {
+			return json.Marshal(name)
+		}
+	}
+	return json.Marshal(uint8(m))
+}
+
+func (m *SMSSecurityMode) UnmarshalJSON(b []byte) error {
+	var name string
+	if json.Unmarshal(b, &name) == nil {
+		value, ok := smsModeNames[name]
+		if !ok {
+			return fmt.Errorf("bootstrap: unknown SMS security mode %q", name)
+		}
+		*m = value
+		return nil
+	}
+	var value uint8
+	if err := json.Unmarshal(b, &value); err != nil {
+		return err
+	}
+	*m = SMSSecurityMode(value)
+	return nil
+}
+
 const (
 	ModePSK   SecurityMode = 0
 	ModeRPK   SecurityMode = 1
@@ -86,21 +118,27 @@ func (b *Bytes) UnmarshalJSON(d []byte) error {
 // SecurityConfig is one /0 instance (Core E.1). Field names follow Leshan's
 // BootstrapConfig.ServerSecurity so the bootstrap REST body maps 1:1.
 type SecurityConfig struct {
-	URI             string       `json:"uri"`                       // res 0
-	BootstrapServer bool         `json:"bootstrapServer"`           // res 1
-	SecurityMode    SecurityMode `json:"securityMode"`              // res 2
-	PublicKeyOrID   Bytes        `json:"publicKeyOrId,omitempty"`   // res 3
-	ServerPublicKey Bytes        `json:"serverPublicKey,omitempty"` // res 4
-	SecretKey       Bytes        `json:"secretKey,omitempty"`       // res 5
-	ServerID        *uint16      `json:"serverId,omitempty"`        // res 10
+	URI                     string           `json:"uri"`                           // res 0
+	BootstrapServer         bool             `json:"bootstrapServer"`               // res 1
+	SecurityMode            SecurityMode     `json:"securityMode"`                  // res 2
+	PublicKeyOrID           Bytes            `json:"publicKeyOrId,omitempty"`       // res 3
+	ServerPublicKey         Bytes            `json:"serverPublicKey,omitempty"`     // res 4
+	SecretKey               Bytes            `json:"secretKey,omitempty"`           // res 5
+	SMSSecurityMode         *SMSSecurityMode `json:"smsSecurityMode,omitempty"`     // res 6
+	SMSBindingKeyParameters Bytes            `json:"smsBindingKeyParam,omitempty"`  // res 7
+	SMSBindingSecretKeys    Bytes            `json:"smsBindingKeySecret,omitempty"` // res 8
+	SMSServerNumber         *string          `json:"serverSmsNumber,omitempty"`     // res 9
+	ServerID                *uint16          `json:"serverId,omitempty"`            // res 10
 	// ClientOldOffTime is res 11, BootstrapServerAccountTimeout res 12
 	// (BS-19: 0 = keep the account forever).
-	ClientOldOffTime              *uint32 `json:"clientOldOffTime,omitempty"`
-	BootstrapServerAccountTimeout *uint32 `json:"bootstrapServerAccountTimeout,omitempty"`
-	SNI                           string  `json:"sni,omitempty"` // res 14
+	ClientOldOffTime              *uint32  `json:"clientOldOffTime,omitempty"`
+	BootstrapServerAccountTimeout *uint32  `json:"bootstrapServerAccountTimeout,omitempty"`
+	MatchingType                  *uint32  `json:"matchingType,omitempty"`     // res 13
+	SNI                           string   `json:"sni,omitempty"`              // res 14
+	CertificateUsage              *uint32  `json:"certificateUsage,omitempty"` // res 15
+	DTLSTLSCiphersuite            []uint32 `json:"cipherSuite,omitempty"`      // res 16
 	// OSCORE is the /21 instance res 17 links to (Leshan "oscoreSecurityMode").
 	OSCORE *uint16 `json:"oscoreSecurityMode,omitempty"`
-	// ponytail: SMS resources 6-9, 13, 15, 16 are not modelled; use Writes.
 }
 
 // ServerConfig is one /1 instance (Core E.2), Leshan's ServerConfig.
@@ -390,6 +428,18 @@ func (s SecurityConfig) nodes(p lwm2m.Path) []lwm2m.Node {
 	if m != ModeNoSec && m != ModeEST {
 		ns = append(ns, r(5, lwm2m.Opaque(s.SecretKey)))
 	}
+	if s.SMSSecurityMode != nil {
+		ns = append(ns, r(6, lwm2m.Integer(int64(*s.SMSSecurityMode))))
+	}
+	if s.SMSBindingKeyParameters != nil {
+		ns = append(ns, r(7, lwm2m.Opaque(s.SMSBindingKeyParameters)))
+	}
+	if s.SMSBindingSecretKeys != nil {
+		ns = append(ns, r(8, lwm2m.Opaque(s.SMSBindingSecretKeys)))
+	}
+	if s.SMSServerNumber != nil {
+		ns = append(ns, r(9, lwm2m.String(*s.SMSServerNumber)))
+	}
 	if s.ServerID != nil {
 		ns = append(ns, r(10, lwm2m.Integer(int64(*s.ServerID))))
 	}
@@ -399,8 +449,17 @@ func (s SecurityConfig) nodes(p lwm2m.Path) []lwm2m.Node {
 	if s.BootstrapServerAccountTimeout != nil {
 		ns = append(ns, r(12, lwm2m.Integer(u32(s.BootstrapServerAccountTimeout))))
 	}
+	if s.MatchingType != nil {
+		ns = append(ns, r(13, lwm2m.Integer(int64(*s.MatchingType))))
+	}
 	if s.SNI != "" {
 		ns = append(ns, r(14, lwm2m.String(s.SNI)))
+	}
+	if s.CertificateUsage != nil {
+		ns = append(ns, r(15, lwm2m.Integer(int64(*s.CertificateUsage))))
+	}
+	for id, suite := range s.DTLSTLSCiphersuite {
+		ns = append(ns, lwm2m.ValueNode(p.Append(16).Append(uint16(id)), lwm2m.Integer(int64(suite))))
 	}
 	if s.OSCORE != nil {
 		ns = append(ns, r(17, lwm2m.Objlnk(21, *s.OSCORE)))
