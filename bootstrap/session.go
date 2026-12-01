@@ -90,7 +90,8 @@ func (ss *session) run() {
 	defer ss.s.wg.Done()
 	defer ss.finish()
 	var bsIDs []uint16
-	if ss.cfg.Discover || ss.cfg.AutoIDForSecurityObject {
+	checkACLs := len(ss.cfg.ACLs) > 0 && len(ss.cfg.Servers) == 0
+	if ss.cfg.Discover || ss.cfg.AutoIDForSecurityObject || checkACLs {
 		lf := lwm2m.FormatLinkFormat
 		r, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
 		if err != nil {
@@ -106,6 +107,12 @@ func (ss *session) run() {
 			if e.Path.IsInstance() && e.Path.Object() == 0 && !hasAttr(e, "ssid") {
 				bsIDs = append(bsIDs, e.Path.Instance())
 			}
+		}
+	}
+	if checkACLs {
+		if err := ss.checkDiscoveredACLs(); err != nil {
+			ss.res.Err = err
+			return
 		}
 	}
 	deletes, writes := ss.cfg.plan(bsIDs, false)
