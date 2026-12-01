@@ -1,9 +1,14 @@
 package mqtt
 
 import (
+	"bytes"
+	"container/list"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"log"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/fiumaralabs/lwm2m"
@@ -59,8 +64,7 @@ type outer struct {
 // key 2 holds once the message is encrypted; repeating it in clear would
 // defeat the confidentiality §8.6 asks for, so it is an empty map.
 // The external AAD is empty: §8.6 defines none.
-// ponytail: random IVs and no replay window; T §8 defines neither (no
-// sequence number or replay rule for COSE). Add a counter if OMA does.
+// Random IVs have no sequence number defined by T §8.
 func seal(k *COSEKey, m *Message) ([]byte, error) {
 	pt, err := Marshal(m)
 	if err != nil {
@@ -91,18 +95,27 @@ var errUnprotected = errors.New("mqtt: message is not COSE-protected")
 // unwrap decodes b. With k nil a COSE-protected message is refused;
 // with k set an unprotected one is decoded but reported with
 // errUnprotected so the caller can answer it (T §8.8: COSE is a MUST).
-func unwrap(b []byte, k *COSEKey) (*Message, error) {
+func unwrap(b []byte, k *COSEKey, accept ...func([]byte) error) (*Message, error) {
 	var o outer
 	if err := cbor.Unmarshal(b, &o); err == nil && len(o.Inner) > 0 && o.Inner[0]>>5 == 5 { // key 2 is a map
 		if len(o.Wrapper) > 0 && o.Wrapper[0] != 0xf6 { // msg-wrapper is not nil
 			if k == nil {
 				return nil, errors.New("mqtt: COSE-protected message, no /23 key for this endpoint")
 			}
-			pt, err := openWrapper(k, o.Wrapper)
+			pt, iv, err := openWrapper(k, o.Wrapper)
 			if err != nil {
 				return nil, err
 			}
-			return decode(pt)
+			m, err := decode(pt)
+			if err != nil {
+				return nil, err
+			}
+			if len(accept) > 0 {
+				if err := accept[0](iv); err != nil {
+					return nil, err
+				}
+			}
+			return m, nil
 		}
 		b = o.Inner
 	}
@@ -116,14 +129,14 @@ func unwrap(b []byte, k *COSEKey) (*Message, error) {
 // openWrapper decrypts the first COSE_Encrypt0 of a Msg_Wrapper that
 // opens under k. COSE_Encrypt (with recipients) needs key distribution
 // /23 cannot express, so it is not tried.
-func openWrapper(k *COSEKey, w cbor.RawMessage) ([]byte, error) {
+func openWrapper(k *COSEKey, w cbor.RawMessage) ([]byte, []byte, error) {
 	var inner []byte
 	if err := cbor.Unmarshal(w, &inner); err != nil {
-		return nil, fmt.Errorf("mqtt: msg-wrapper is not a bstr: %w", err)
+		return nil, nil, fmt.Errorf("mqtt: msg-wrapper is not a bstr: %w", err)
 	}
 	var list []cbor.RawMessage
 	if err := cbor.Unmarshal(inner, &list); err != nil {
-		return nil, fmt.Errorf("mqtt: msg-wrapper is not a COSE array: %w", err)
+		return nil, nil, fmt.Errorf("mqtt: msg-wrapper is not a COSE array: %w", err)
 	}
 	err := errors.New("mqtt: empty msg-wrapper")
 	for _, c := range list {
@@ -135,7 +148,114 @@ func openWrapper(k *COSEKey, w cbor.RawMessage) ([]byte, error) {
 			err = fmt.Errorf("mqtt: kid %q, want %q", kid, k.KID)
 			continue
 		}
-		return pt, nil
+		iv, e := coseIV(c)
+		if e != nil {
+			return nil, nil, e
+		}
+		return pt, iv, nil
 	}
-	return nil, err
+	return nil, nil, err
+}
+
+// coseIV reads the same protected or unprotected IV accepted by cose.Open.
+func coseIV(msg []byte) ([]byte, error) {
+	msg = bytes.TrimPrefix(msg, []byte{0xd0})
+	var fields []cbor.RawMessage
+	if err := cbor.Unmarshal(msg, &fields); err != nil || len(fields) != 3 {
+		return nil, errors.New("mqtt: invalid COSE headers")
+	}
+	var protected []byte
+	var p, u map[int64]cbor.RawMessage
+	if err := cbor.Unmarshal(fields[0], &protected); err != nil {
+		return nil, err
+	}
+	if len(protected) > 0 {
+		if err := cbor.Unmarshal(protected, &p); err != nil {
+			return nil, err
+		}
+	}
+	if err := cbor.Unmarshal(fields[1], &u); err != nil {
+		return nil, err
+	}
+	raw := p[cose.HdrIV]
+	if raw == nil {
+		raw = u[cose.HdrIV]
+	}
+	var iv []byte
+	if err := cbor.Unmarshal(raw, &iv); err != nil {
+		return nil, err
+	}
+	return iv, nil
+}
+
+var errReplay = errors.New("mqtt: repeated COSE IV")
+
+type replayPeer struct {
+	id   replayID
+	ivs  map[string]struct{}
+	ring []string
+	next int
+}
+type replayID struct {
+	endpoint string
+	key      [32]byte
+	alg      int64
+	kid      string
+}
+type replayCache struct {
+	mu     sync.Mutex
+	peers  map[replayID]*list.Element
+	lru    list.List
+	logged sync.Once
+}
+
+// unwrapInbound records only authenticated, decoded messages. The mutex makes
+// replay detection atomic across concurrent broker callbacks.
+func (b *Binding) unwrapInbound(ep string, data []byte, k *COSEKey) (*Message, error) {
+	size := 1024
+	if b.cfg.COSEReplayWindow != nil {
+		size = *b.cfg.COSEReplayWindow
+	}
+	if size <= 0 || k == nil {
+		return unwrap(data, k)
+	}
+	if size > 4096 {
+		size = 4096
+	}
+	id := replayID{endpoint: ep, key: sha256.Sum256(k.Key), alg: k.Alg, kid: k.KID}
+	return unwrap(data, k, func(iv []byte) error {
+		c := &b.replay
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.peers == nil {
+			c.peers = make(map[replayID]*list.Element)
+		}
+		e := c.peers[id]
+		if e == nil {
+			if c.lru.Len() == 256 {
+				oldest := c.lru.Back()
+				delete(c.peers, oldest.Value.(*replayPeer).id)
+				c.lru.Remove(oldest)
+			}
+			e = c.lru.PushFront(&replayPeer{id: id, ivs: make(map[string]struct{})})
+			c.peers[id] = e
+		} else {
+			c.lru.MoveToFront(e)
+		}
+		p := e.Value.(*replayPeer)
+		s := string(iv)
+		if _, ok := p.ivs[s]; ok {
+			c.logged.Do(func() { log.Print("mqtt: repeated COSE IV rejected (further replays suppressed)") })
+			return errReplay
+		}
+		if len(p.ring) < size {
+			p.ring = append(p.ring, s)
+		} else {
+			delete(p.ivs, p.ring[p.next])
+			p.ring[p.next] = s
+			p.next = (p.next + 1) % size
+		}
+		p.ivs[s] = struct{}{}
+		return nil
+	})
 }

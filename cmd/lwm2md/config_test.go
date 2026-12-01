@@ -11,6 +11,18 @@ import (
 	"time"
 )
 
+func TestInvalidBlockSizeAtStartup(t *testing.T) {
+	for _, size := range []string{"0", "100", "2048"} {
+		t.Run(size, func(t *testing.T) {
+			cmd := exec.Command("go", "run", ".", "-block-size="+size)
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "block-size must be a power of two between 16 and 1024") {
+				t.Fatalf("expected block size validation error, got %v: %s", err, out)
+			}
+		})
+	}
+}
+
 func TestConfigUnknownKeyAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"not-a-flag": 1}`), 0600); err != nil {
@@ -31,6 +43,8 @@ func TestConfigPrecedence(t *testing.T) {
 		err            string
 	}{
 		{name: "defaults", want: map[string]string{"coap": ":5683", "metrics": "true", "cid": "6"}},
+		{name: "block size file", contents: `{"block-size":256}`, want: map[string]string{"block-size": "256"}},
+		{name: "block size flag overrides file", contents: `{"block-size":256}`, args: []string{"-block-size=512"}, want: map[string]string{"block-size": "512"}},
 		{name: "job interval file", contents: `{"job-tick-interval":"25ms"}`, want: map[string]string{"job-tick-interval": "25ms"}},
 		{name: "job interval flag overrides file", contents: `{"job-tick-interval":"25ms"}`, args: []string{"-job-tick-interval=50ms"}, want: map[string]string{"job-tick-interval": "50ms"}},
 		{name: "server key path", contents: `{"server-certificate":"cert.pem","server-key":"key.pem"}`, want: map[string]string{"server-certificate": "cert.pem", "server-key": "key.pem"}},
@@ -55,6 +69,7 @@ func TestConfigPrecedence(t *testing.T) {
 			fs.Bool("v", false, "")
 			fs.Duration("job-tick-interval", time.Second, "")
 			fs.Int("cid", 6, "")
+			fs.Int("block-size", 512, "")
 			if err := fs.Parse(tt.args); err != nil {
 				t.Fatal(err)
 			}

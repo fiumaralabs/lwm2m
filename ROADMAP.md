@@ -43,19 +43,16 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 ## 3. Feature gaps and known limits (P1)
 
 **Security and transports**
-- `wss://`: verified TLS client certificates supply the X.509 identity; connections without a verified client certificate use NoSec plus address.
+- OSCORE-only security information cannot be provisioned through the Leshan API: `server.SecurityInfo` does not carry OSCORE credentials, and `leshanapi` rejects security JSON without TLS information (`leshanapi/json.go`).
 - TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys. Options: wait for Go, or add a pluggable TLS stack.
-- `server.Identity` has no OSCORE mode or broker-authenticated (MQTT) mode. OSCORE peers are carried as NoSec plus a synthetic address (`transport/coap/oscore.go:56`), and MQTT endpoints that have credentials are refused by SEC-07. Add identity modes for OSCORE and for lower-layer or broker authentication, and add OSCORE fields to `SecurityInfo` (`leshanapi/json.go:538`).
-- The BS-10 "low-entropy PSK" check only checks a minimum length of 16 bytes. Add an entropy estimate, or refuse known weak or password-like keys.
+- PSK pattern checks reject obvious weak credentials but cannot establish entropy.
 - MQTT COSE has random IVs and no replay window (`transport/mqtt/cose.go:62`), because T §8 defines neither. Add replay protection and record the ambiguity.
-- SMS Secured-mode counters are in memory (`transport/sms/securedpacket.go:175`). Persist them.
+- SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts.
 
 **Device management and data model**
-- Gateway end devices: Discover, Write, Execute, Create, Delete and composite operations go only through `gateway.Client`. Read and Observe already take `Prefix` on the server API; add it to the rest.
 - Create without an instance ID (the client assigns it, DM-09): add it to the server API. `leshanapi` currently picks the lowest free ID, which races a concurrent create (`leshanapi/leshanapi.go:513`).
 - A raw `Write` to `/1/x/1` does not update the stored lifetime (only `SetLifetime` does). Decide whether Write should mirror it.
 - Block size: one server-wide `BlockSZX` (512 bytes). Make it configurable per endpoint, and honour a client's 4.13 asking for smaller blocks (go-coap ignores it today).
-- Block1 reassembly and WebSocket messages are capped at 1 MiB (`transport/coap/block1.go:22`, `internal/coapws/coapws.go:24`). Make the caps configurable.
 - `model`: only `a..b` ranges and quoted enumerations are enforced. The registry's free-text ranges ("0-999", "8 bit", prose) are not (`model/schema.go:80`).
 - `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds for the Create-without-instance case (`codec/omajson/omajson.go:236`).
 - OBS-04: the client restarting its notification timer cannot be seen from the server. It stays partly proven by design.
@@ -78,21 +75,16 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 ## 4. Production readiness (P1)
 
-- **Persistence.** Add durable storage for the remaining in-memory state, including DTLS sessions and OSCORE context provisioning. OSCORE sender sequence reservations can use SQLite when explicitly configured; provisioning that store in `lwm2md` remains follow-up work.
+- **Persistence.** Add durable storage for remaining in-memory state, including DTLS sessions. OSCORE credentials and sender sequence reservations can use SQLite in `lwm2md`; in-memory configurations remain non-durable.
 - **Scale-out.** Routing by Connection ID across nodes, sharing DTLS session state, and node restarts without forcing every device to re-handshake (the original M10 milestone). Also leader-free expiry, and fan-out of observations and events.
-- **Native northbound API.** Our own API, not a copy of Leshan's; the design is in [doc/API.md](doc/API.md):
-  - async, queued commands with results;
-  - a durable event stream for registration, notification and Send events (webhooks or a message bus);
-  - multi-tenancy and authentication/authorisation (the Leshan API has no auth today).
-
-  `leshanapi` stays only for the Zephyr interop suite. What the server needs first is in doc/API.md Appendix B.
-- **Operations.** Metrics (Prometheus: registrations, handshakes, retransmissions, queue depth), structured logs, tracing, health and readiness endpoints, a config file for `lwm2md` (flags only today), a container image, and release tooling (tagged releases, changelog, semver; we are pre-v0.1).
+- **Native northbound API.** Continue implementing and validating the contract in [doc/API.md](doc/API.md), including queued commands, events, webhooks, tenancy and authorisation. The native API exists; `leshanapi` remains available for compatibility.
+- **Operations.** Extend metrics to cover remaining operational needs (such as retransmissions), and improve structured logs, tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1).
 - **Hardening.**
   - Fuzz every codec and parser (TLV, SenML, LwM2M CBOR, link-format, attributes, CoAP framing, SMS packets).
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
-- **Resource bounds.** Index observations and SMS numbers instead of linear scans (`transport/coap/oscore.go`, `transport/sms/sms.go:383`). Bound the event buffers (`leshanapi/events.go:39`). The schema cache evicts ended registrations.
+- **Resource bounds.** Index observations and SMS numbers instead of linear scans (`transport/coap/oscore.go`, `transport/sms/sms.go:383`). Bound the event buffers (`leshanapi/events.go:39`).
 
 ## 5. Spec work (P2)
 

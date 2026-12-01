@@ -1,10 +1,15 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/pprof"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +17,17 @@ import (
 )
 
 func TestRegistrationAddTxBatchBounded(t *testing.T) {
+	// Isolate the profile from other tests using registrations concurrently.
+	if os.Getenv("LWM2M_BATCH_TEST_CHILD") != "1" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRegistrationAddTxBatchBounded$", "-test.count=1")
+		cmd.Env = append(os.Environ(), "LWM2M_BATCH_TEST_CHILD=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("isolated batch test: %v\n%s", err, output)
+		}
+		return
+	}
 	d, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -25,15 +41,31 @@ func TestRegistrationAddTxBatchBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	before := runtime.NumGoroutine()
+	// Unrelated goroutines must not affect the batch-specific count.
+	noise := make(chan struct{})
+	defer close(noise)
+	for i := 0; i < 100; i++ {
+		go func() { <-noise }()
+	}
 	for i := 0; i < 1000; i++ {
 		_, err = s.AddTx(context.Background(), tx, &server.Registration{ID: fmt.Sprintf("tx-%d", i), Endpoint: "device"})
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	if delta := runtime.NumGoroutine() - before; delta > 20 {
-		t.Fatalf("batch created %d goroutines", delta)
+	var profile bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&profile, 2); err != nil {
+		t.Fatal(err)
+	}
+	workers := 0
+	for _, stack := range strings.Split(profile.String(), "\n\n") {
+		if strings.Contains(stack, "created by github.com/fiumaralabs/lwm2m/store/sqlite.(*Registrations).AddTx ") ||
+			strings.Contains(stack, "created by github.com/fiumaralabs/lwm2m/store/sqlite.(*Registrations).scheduleReconcile ") {
+			workers++
+		}
+	}
+	if workers > 20 {
+		t.Fatalf("batch created %d registration goroutines", workers)
 	}
 	if err := tx.Rollback(); err != nil {
 		t.Fatal(err)

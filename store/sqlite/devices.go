@@ -105,6 +105,9 @@ var firmwareContentMigration string
 //go:embed 037_job_claim_leases.sql
 var jobClaimLeasesMigration string
 
+//go:embed 039_dtls_sessions.sql
+var dtlsSessionsMigration string
+
 type Devices struct {
 	db               *sql.DB
 	registrations    *Registrations
@@ -334,6 +337,9 @@ func (s *Devices) migrate() error {
 		return err
 	}
 	if _, err = tx.Exec(jobClaimLeasesMigration); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(dtlsSessionsMigration); err != nil {
 		return err
 	}
 	return tx.Commit()

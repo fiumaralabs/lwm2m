@@ -20,7 +20,7 @@ func TestInlineCredentialsRequireCredentialScope(t *testing.T) {
 	}}
 	h := New(Options{Keys: keys, Devices: devices, Server: s})
 	call := func(token, endpoint string) *httptest.ResponseRecorder {
-		body := `{"endpoint":"` + endpoint + `","credentials":{"psk":{"identity":"` + endpoint + `","key":"hex:000102030405060708090a0b0c0d0e0f"}}}`
+		body := `{"endpoint":"` + endpoint + `","credentials":{"psk":{"identity":"` + endpoint + `","key":"hex:a5e112b03c7789d42e50c981a693ff06"}}}`
 		r := httptest.NewRequest("POST", "/v1/devices", strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer "+token)
 		w := httptest.NewRecorder()
@@ -65,7 +65,7 @@ func TestCredentialWriteScopeStandalone(t *testing.T) {
 	if w := call("POST", "/v1/devices", "lwm_limited_secret", `{"endpoint":"plain"}`); w.Code != 201 {
 		t.Fatalf("plain create: %d %s", w.Code, w.Body)
 	}
-	body := `{"psk":{"identity":"plain","key":"hex:000102030405060708090a0b0c0d0e0f"}}`
+	body := `{"psk":{"identity":"plain","key":"hex:a5e112b03c7789d42e50c981a693ff06"}}`
 	if w := call("PUT", "/v1/devices/plain/credentials", "lwm_limited_secret", body); w.Code != 403 {
 		t.Fatalf("limited PUT: %d %s", w.Code, w.Body)
 	}

@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"net"
 	"strings"
 	"sync"
@@ -45,6 +46,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
 	coapnet "github.com/plgd-dev/go-coap/v3/net"
+	"github.com/plgd-dev/go-coap/v3/net/blockwise"
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/options/config"
 	"github.com/plgd-dev/go-coap/v3/udp"
@@ -58,8 +60,8 @@ const (
 	// with CID is a 1087-byte datagram, which constrained clients drop
 	// before CoAP sees it (Zephyr interop test_blockwise_*: 1 KiB of RX
 	// buffers); a client asking for smaller blocks still gets them.
-	BlockSZX      = 0x5
-	blockSize     = 16 << BlockSZX        // 512
+	BlockSZX = 0x5
+
 	optRequestTag = message.OptionID(292) // RFC 9175
 )
 
@@ -73,9 +75,10 @@ var errEmptyResponse = errors.New("coap: client answered with an empty message")
 
 // coapPeer is the Peer of one CoAP session (binding U, or T for TCP).
 type coapPeer struct {
-	cc      mux.Conn
-	binding string
-	guard   *pskSession
+	cc        mux.Conn
+	binding   string
+	guard     *pskSession
+	blockSize int
 }
 
 type pskEpoch struct {
@@ -114,7 +117,7 @@ func (p *coapPeer) Exchange(ctx context.Context, req *server.Message) (*server.M
 		return nil, err
 	}
 	m.SetType(message.Confirmable) // GEN-03; Anjay Lite drops NON requests (C12)
-	if len(req.Payload) > blockSize {
+	if len(req.Payload) > p.blockSize {
 		// Request-Tag (RFC 9175 §3) on every block of a block-wise request
 		// stops block interchange between transfers (GEN-07). go-coap copies
 		// the request's options onto each block.
@@ -278,6 +281,10 @@ func (b *Binding) MountDTLS(path string, h mux.Handler) error {
 // requestTimeout bounds block-wise transfers: the core's RequestTimeout.
 func (b *Binding) requestTimeout() time.Duration { return b.srv.Config().RequestTimeout }
 
+func (b *Binding) blockSZX() blockwise.SZX {
+	return blockwise.SZX(bits.TrailingZeros(uint(b.srv.Config().BlockSize)) - 4)
+}
+
 // ListenUDP serves CoAP over plain UDP (NoSec, T §5.3) on addr and returns
 // the bound address.
 func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
@@ -287,7 +294,7 @@ func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
 	}
 	srv := udp.NewServer(
 		options.WithMux(b.router),
-		options.WithBlockwise(true, BlockSZX, b.requestTimeout()),
+		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		b.monitor(),
 	)
@@ -392,7 +399,7 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 	}
 	srv := coapdtls.NewServer(
 		options.WithMux(b.dtlsRouter),
-		options.WithBlockwise(true, BlockSZX, b.requestTimeout()),
+		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		b.monitor(),
 	)
@@ -500,7 +507,7 @@ func (b *Binding) peer(cc mux.Conn, binding string) *coapPeer {
 	if p, ok := b.peers.Load(cc); ok {
 		return p.(*coapPeer)
 	}
-	candidate := &coapPeer{cc: cc, binding: binding}
+	candidate := &coapPeer{cc: cc, binding: binding, blockSize: b.srv.Config().BlockSize}
 	if dc, ok := cc.NetConn().(*dtlscoap.Conn); ok && len(candidate.Identity().PSKIdentity) > 0 {
 		b.pskMu.Lock()
 		candidate.guard = b.sessions[dc.ConnectionKey()]

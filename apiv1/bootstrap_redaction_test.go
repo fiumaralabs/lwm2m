@@ -12,7 +12,7 @@ func TestBootstrapRawSecurityWriteSecretsAreRedacted(t *testing.T) {
 	keys.entries["test"] = c
 	h := New(Options{Keys: keys})
 	deviceRequest(h, "POST", "/v1/devices", `{"endpoint":"a"}`)
-	body := `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"hex:000102030405060708090a0b0c0d0e0f"}}}],"writes":[{"path":"/0/0","values":[{"path":"/0/0/5","value":"raw-secret"}]},{"path":"/23/0","values":[{"path":"/23/0/0","value":"public-value"}]}]}`
+	body := `{"servers":[{"shortServerId":1,"security":{"psk":{"key":"hex:a5e112b03c7789d42e50c981a693ff06"}}}],"writes":[{"path":"/0/0","values":[{"path":"/0/0/5","value":"raw-secret"}]},{"path":"/23/0","values":[{"path":"/23/0/0","value":"public-value"}]}]}`
 	if w := deviceRequest(h, "PUT", "/v1/devices/a/bootstrap", body); w.Code != 204 {
 		t.Fatal(w.Code, w.Body.String())
 	}

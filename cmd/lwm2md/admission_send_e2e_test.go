@@ -198,6 +198,18 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
+			// The dispatcher and daemon use separate connections to this database.
+			db.SetMaxOpenConns(1)
+			if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+				t.Fatal(err)
+			}
+			var busyTimeout int
+			if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+				t.Fatal(err)
+			}
+			if busyTimeout != 5000 {
+				t.Fatalf("fixture SQLite busy timeout = %d ms, want 5000 ms", busyTimeout)
+			}
 			if _, err := db.Exec(`DELETE FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?`, "default", id); err != nil {
 				t.Fatal(err)
 			}

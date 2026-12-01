@@ -36,17 +36,9 @@ func TestRouteContractCoverage(t *testing.T) {
 		}
 		covered[route.Method+" "+route.Path] = true
 	}
-	// OSCORE credential semantics are in flight in #415; generic route probes
-	// do not establish that contract, even though the paths are shared.
-	allow := map[string]bool{
-		"GET /v1/devices/{ep}/credentials":    true,
-		"PUT /v1/devices/{ep}/credentials":    true,
-		"DELETE /v1/devices/{ep}/credentials": true,
-	}
-	for key := range allow {
-		delete(covered, key)
-	}
-	if missing := uncoveredContractRoutes(openAPIGateRoutes, covered, allow); len(missing) > 0 {
+	// OSCORE credential lifecycle coverage now exists in
+	// TestOSCORECredentialLifecycle, including GET, PUT and DELETE.
+	if missing := uncoveredContractRoutes(openAPIGateRoutes, covered, nil); len(missing) > 0 {
 		t.Errorf("routes missing contract probes:\n%s", strings.Join(missing, "\n"))
 	}
 	testOpenAPIInventoryRoutes(t)

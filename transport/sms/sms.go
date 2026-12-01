@@ -135,6 +135,9 @@ type Binding struct {
 	parts map[string]*concatSet // MSISDN/ref -> concatenated parts
 	now   func() time.Time
 	order uint64
+
+	hintMu sync.Mutex
+	hints  map[string]string // normalized MSISDN -> endpoint; verified on use
 }
 
 func New(cfg Config) *Binding {
@@ -422,15 +425,47 @@ func (b *Binding) Trigger(ctx context.Context, msisdn string, instance uint16, b
 }
 
 // oscoreContext returns the OSCORE context of the endpoint registered with
-// SMS number msisdn.
-// ponytail: linear scan of the registrations per trigger; index by SMS number if fleets are large.
+// SMS number msisdn. A hint is never trusted without re-reading the store.
 func (b *Binding) oscoreContext(msisdn string) (*oscore.Context, bool) {
 	if b.cfg.OSCORE == nil {
 		return nil, false
 	}
-	for _, reg := range b.cfg.Server.Store().All() {
+	store := b.cfg.Server.Store()
+	b.hintMu.Lock()
+	ep := b.hints[msisdn]
+	b.hintMu.Unlock()
+	if ep != "" {
+		if reg, ok := store.ByEndpoint(ep); ok && reg != nil && !reg.Expired(time.Now()) {
+			if n, err := NormalizeMSISDN(reg.SMS); err == nil && n == msisdn {
+				if c, ok := b.cfg.OSCORE.Context(ep); ok {
+					return c, true
+				}
+			}
+		}
+	}
+	for _, reg := range store.All() {
+		if reg == nil || reg.Expired(time.Now()) {
+			continue
+		}
 		if n, err := NormalizeMSISDN(reg.SMS); err == nil && n == msisdn {
+			current, ok := store.ByEndpoint(reg.Endpoint)
+			if !ok || current == nil || current.ID != reg.ID || current.Expired(time.Now()) {
+				continue
+			}
+			if n, err := NormalizeMSISDN(current.SMS); err != nil || n != msisdn {
+				continue
+			}
 			if c, ok := b.cfg.OSCORE.Context(reg.Endpoint); ok {
+				b.hintMu.Lock()
+				// Bound memory even when registrations repeatedly change numbers.
+				if len(b.hints) >= 4096 {
+					b.hints = nil
+				}
+				if b.hints == nil {
+					b.hints = make(map[string]string)
+				}
+				b.hints[msisdn] = reg.Endpoint
+				b.hintMu.Unlock()
 				return c, true
 			}
 		}

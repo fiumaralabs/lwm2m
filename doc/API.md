@@ -51,13 +51,13 @@ A device answering a request with an error code is **not** an HTTP error. The op
 
 | HTTP | When |
 |---|---|
-| 400 | Malformed request, unknown field, invalid LwM2M path, a value that does not match the object model |
+| 400 | Malformed request, unknown field, invalid LwM2M path, a value that does not match the object model, or an obviously weak PSK (BS-10) |
 | 401 | Missing or invalid credentials |
 | 403 | Authenticated, but the scope or role does not allow it |
 | 404 | Unknown resource, or one that belongs to another tenant (never 403, so tenants cannot probe) |
 | 409 | Conflicts with current state: a second firmware update on one device, deleting firmware that an update uses, or reusing a device create operation ID with a different request (`code: "operation-id-reused"`, §5.5) |
 | 412 | `If-Match` mismatch |
-| 422 | Valid JSON that the server refuses: invalid bootstrap config, weak PSK (BS-10) |
+| 422 | Valid JSON that the server refuses: invalid bootstrap config |
 | 429 | Rate limited, with `Retry-After` |
 | 501 | An unsupported feature, e.g. RPK credentials (`code: "rpk_unsupported"`) |
 
@@ -577,14 +577,14 @@ The credential the device uses towards this LwM2M Server (T §5.2).
 
 ```
 PUT /v1/devices/{ep}/credentials
-{"psk": {"identity": "pump-7", "key": "hex:000102030405060708090a0b0c0d0e0f"}}
+{"psk": {"identity": "pump-7", "key": "hex:a5e112b03c7789d42e50c981a693ff06"}}
 ```
 
 Exactly one of:
 
 | Field | Body | Notes |
 |---|---|---|
-| `psk` | `identity`, `key`; or `{"generate": true}` | Keys are `hex:` or `base64:` prefixed, at least 16 bytes (BS-10). `generate` creates a random identity and 32-byte key and returns them **once** in the response. |
+| `psk` | `identity`, `key`; or `{"generate": true}` | Keys are `hex:` or `base64:` prefixed, at least 16 bytes, and must not be obvious low-entropy patterns (BS-10). Generate keys using a cryptographic random generator; passing these checks does not prove entropy. `generate` creates a random identity and 32-byte key and returns them **once** in the response. |
 | `x509` | `{}` | The device's certificate must chain to one of the tenant's trust anchors (§9.3) and carry the endpoint name as CN |
 | `rpk` | `publicKey` (base64 SubjectPublicKeyInfo) | 501 `rpk_unsupported` until pion/dtls supports RFC 7250 |
 
@@ -669,7 +669,7 @@ PUT /v1/devices/{ep}/bootstrap
 | `options.discover`, `options.read` | Bootstrap-Discover / and Bootstrap-Read of /1, /1/i, /2, /2/i after the writes (BS-05, BS-06) |
 | `options.refusePack` | Answer Bootstrap-Pack-Request with 4.05 so the device falls back to Bootstrap-Request (BS-12) |
 
-The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, Create-rights ACL entries include the Create bit (BS-25), and keys are long enough (BS-10). When the config provisions at least one server account, ACL owners other than 65535 and non-default ACL server IDs must refer to an account provisioned in the same config (BS-26). With no server accounts in the config, references may point to accounts already on the device and are not checked.
+The config is validated on `PUT` (422 with field errors): short server IDs and instance IDs are unique, Create-rights ACL entries include the Create bit (BS-25), and keys are long enough (BS-10). Obvious low-entropy PSK patterns return 400 (BS-10); passing this heuristic does not prove entropy. When the config provisions at least one server account, ACL owners other than 65535 and non-default ACL server IDs must refer to an account provisioned in the same config (BS-26). With no server accounts in the config, references may point to accounts already on the device and are not checked.
 
 | Method | Path | Description |
 |---|---|---|

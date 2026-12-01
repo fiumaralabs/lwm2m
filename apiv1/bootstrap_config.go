@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fiumaralabs/lwm2m/security"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -162,7 +163,7 @@ func redactBootstrapValue(v any, sensitive bool) {
 			}
 		}
 		for k, child := range x {
-			if strings.EqualFold(k, "key") || strings.EqualFold(k, "privateKey") || strings.EqualFold(k, "masterSecret") || (sensitive && k == "value") {
+			if strings.EqualFold(k, "key") || strings.EqualFold(k, "privateKey") || strings.EqualFold(k, "masterSecret") || strings.EqualFold(k, "smsBindingKeyParam") || strings.EqualFold(k, "smsBindingKeySecret") || (sensitive && k == "value") {
 				delete(x, k)
 			} else {
 				redactBootstrapValue(child, sensitive)
@@ -222,6 +223,28 @@ func (o Options) serveBootstrap(w http.ResponseWriter, r *http.Request) {
 		if code != "" {
 			WriteProblem(w, 501, code, "Bootstrap security mode is not supported")
 			return
+		}
+		for _, s := range input.Servers {
+			if s.Security.PSK == nil || s.Security.PSK.Generate {
+				continue
+			}
+			encoded := s.Security.PSK.Key
+			var key []byte
+			var decodeErr error
+			switch {
+			case strings.HasPrefix(encoded, "hex:"):
+				key, decodeErr = hex.DecodeString(encoded[4:])
+			case strings.HasPrefix(encoded, "base64:"):
+				key, decodeErr = base64.StdEncoding.DecodeString(encoded[7:])
+			default:
+				continue
+			}
+			if decodeErr == nil {
+				if err := security.WeakPSK(key); err != nil {
+					WriteProblem(w, 400, "validation_error", err.Error())
+					return
+				}
+			}
 		}
 		if len(fields) > 0 {
 			w.Header().Set("Content-Type", "application/problem+json")
