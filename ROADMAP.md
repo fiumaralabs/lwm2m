@@ -43,6 +43,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 ## 3. Feature gaps and known limits (P1)
 
 **Security and transports**
+- OSCORE-only security information cannot be provisioned through the Leshan API: `server.SecurityInfo` does not carry OSCORE credentials, and `leshanapi` rejects security JSON without TLS information (`leshanapi/json.go`).
 - TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys. Options: wait for Go, or add a pluggable TLS stack.
 - PSK pattern checks reject obvious weak credentials but cannot establish entropy.
 - MQTT COSE has random IVs and no replay window (`transport/mqtt/cose.go:62`), because T §8 defines neither. Add replay protection and record the ambiguity.
