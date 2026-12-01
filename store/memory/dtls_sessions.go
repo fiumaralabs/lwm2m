@@ -2,17 +2,42 @@ package memory
 
 import (
 	"bytes"
-	"github.com/fiumaralabs/lwm2m/store"
 	"sync"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store"
 )
 
 type DTLSSessions struct {
-	mu      sync.Mutex
+	mu      *sync.RWMutex
 	entries map[string]store.DTLSSession
 }
 
-func NewDTLSSessions() *DTLSSessions { return &DTLSSessions{entries: map[string]store.DTLSSession{}} }
+func NewDTLSSessions() *DTLSSessions {
+	return &DTLSSessions{mu: &sync.RWMutex{}, entries: map[string]store.DTLSSession{}}
+}
+
+// DTLSSessionStore shares the device and credential transaction lock.
+func (s *Devices) DTLSSessionStore() store.DTLSSessionStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dtls == nil {
+		s.dtls = &DTLSSessions{mu: &s.mu, entries: map[string]store.DTLSSession{}}
+	}
+	return s.dtls
+}
+
+func (s *Devices) revokeDTLSLocked(v server.SecurityInfo) {
+	if s.dtls == nil {
+		return
+	}
+	for id, e := range s.dtls.entries {
+		if v.PSKIdentity != "" && e.Identity == "psk:"+v.PSKIdentity || v.X509 && e.Identity == "x509:"+v.Endpoint {
+			delete(s.dtls.entries, id)
+		}
+	}
+}
 func cloneSession(s store.DTLSSession) store.DTLSSession {
 	s.ID = bytes.Clone(s.ID)
 	s.Secret = bytes.Clone(s.Secret)
