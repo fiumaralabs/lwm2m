@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -122,6 +123,24 @@ func (r *Resource) CheckValue(v lwm2m.Value) error {
 	}
 	if m == nil {
 		return nil
+	}
+	// Keep integer bounds exact, including bounds outside the value's type.
+	loInt, loOK := new(big.Int).SetString(m[1], 10)
+	hiInt, hiOK := new(big.Int).SetString(m[2], 10)
+	if loOK && hiOK {
+		var value *big.Int
+		switch v.Type {
+		case lwm2m.TypeInteger, lwm2m.TypeTime:
+			value = big.NewInt(v.Int)
+		case lwm2m.TypeUnsigned:
+			value = new(big.Int).SetUint64(v.Uint)
+		}
+		if value != nil {
+			if value.Cmp(loInt) < 0 || value.Cmp(hiInt) > 0 {
+				return fmt.Errorf("%w: resource %d: %s not in %s", ErrRange, r.ID, v, r.Range)
+			}
+			return nil
+		}
 	}
 	lo, _ := strconv.ParseFloat(m[1], 64)
 	hi, _ := strconv.ParseFloat(m[2], 64)

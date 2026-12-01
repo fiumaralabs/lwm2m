@@ -51,6 +51,10 @@ func TestCheckValueRangeForms(t *testing.T) {
 		{"signed large below", model.Resource{Type: lwm2m.TypeInteger, Range: "-9007199254740992-9007199254740992"}, lwm2m.Integer(-9007199254740993), model.ErrRange},
 		{"signed large above", model.Resource{Type: lwm2m.TypeInteger, Range: "-9007199254740992-9007199254740992"}, lwm2m.Integer(9007199254740993), model.ErrRange},
 		{"unsigned max above", model.Resource{Type: lwm2m.TypeUnsigned, Range: "0-18446744073709551614"}, lwm2m.Unsigned(math.MaxUint64), model.ErrRange},
+		{"unsigned max inclusive", model.Resource{Type: lwm2m.TypeUnsigned, Range: "0-18446744073709551615"}, lwm2m.Unsigned(math.MaxUint64), nil},
+		{"signed min inclusive", model.Resource{Type: lwm2m.TypeInteger, Range: "-9223372036854775808-9223372036854775807"}, lwm2m.Integer(math.MinInt64), nil},
+		{"bounds beyond uint64", model.Resource{Type: lwm2m.TypeUnsigned, Range: "18446744073709551616-18446744073709551617"}, lwm2m.Unsigned(math.MaxUint64), model.ErrRange},
+		{"negative unsigned bounds", model.Resource{Type: lwm2m.TypeUnsigned, Range: "-2--1"}, lwm2m.Unsigned(0), model.ErrRange},
 		{"dot range exact", model.Resource{Type: lwm2m.TypeInteger, Range: "0..9007199254740992"}, lwm2m.Integer(9007199254740993), model.ErrRange},
 		{"ambiguous prose", model.Resource{Type: lwm2m.TypeInteger, Range: "8 bits or more"}, lwm2m.Integer(1000), nil},
 	}
