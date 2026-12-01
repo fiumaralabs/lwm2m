@@ -198,6 +198,13 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
+			var busyTimeout int
+			if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
+				t.Fatal(err)
+			}
+			if busyTimeout != 5000 {
+				t.Fatalf("fixture SQLite busy timeout = %d ms, want 5000 ms", busyTimeout)
+			}
 			if _, err := db.Exec(`DELETE FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?`, "default", id); err != nil {
 				t.Fatal(err)
 			}
