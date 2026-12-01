@@ -15,10 +15,11 @@ import (
 )
 
 var (
-	ErrCancelled      = errors.New("bootstrap: session replaced by a newer one")
-	ErrSessionTimeout = errors.New("bootstrap: session exceeded its time bound")
-	ErrFinishRejected = errors.New("bootstrap: client rejected Bootstrap-Finish")
-	ErrPackRefused    = errors.New("bootstrap: Bootstrap-Pack refused")
+	ErrCancelled        = errors.New("bootstrap: session replaced by a newer one")
+	ErrSessionTimeout   = errors.New("bootstrap: session exceeded its time bound")
+	ErrFinishRejected   = errors.New("bootstrap: client rejected Bootstrap-Finish")
+	ErrPackRefused      = errors.New("bootstrap: Bootstrap-Pack refused")
+	ErrACLUnknownServer = errors.New("bootstrap: ACL references an unknown server account (BS-26)")
 )
 
 // Step is one downlink request of a session and the client's answer.

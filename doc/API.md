@@ -705,7 +705,7 @@ The config is validated on `PUT` (422 with field errors): short server IDs and i
 }
 ```
 
-`kind` is `request` (Bootstrap-Request) or `pack` (Bootstrap-Pack-Request). `status` is `succeeded` or `failed`, with `error` (e.g. `finish_rejected` with the 4.06 the device sent). Server-initiated bootstrap is the `trigger-bootstrap` operation (§6.3).
+`kind` is `request` (Bootstrap-Request) or `pack` (Bootstrap-Pack-Request). `status` is `succeeded` or `failed`, with `error` (e.g. `finish_rejected` with the 4.06 the device sent). The `acl_unknown_server` error code indicates that a typed ACL owner or ACL entry references an unknown discovered server account (BS-26). Server-initiated bootstrap is the `trigger-bootstrap` operation (§6.3).
 
 ## 11. Firmware
 

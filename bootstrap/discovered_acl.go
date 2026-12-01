@@ -72,11 +72,11 @@ func (ss *session) checkDiscoveredACLs() error {
 	}
 	for id, acl := range ss.cfg.ACLs {
 		if acl.Owner != 65535 && !accounts[acl.Owner] {
-			return fmt.Errorf("bootstrap: /2/%d: owner %d has no discovered server account (BS-26)", id, acl.Owner)
+			return fmt.Errorf("%w: /2/%d owner %d", ErrACLUnknownServer, id, acl.Owner)
 		}
 		for ssid := range acl.ACLs {
 			if ssid != 0 && !accounts[ssid] {
-				return fmt.Errorf("bootstrap: /2/%d: ACL for ssid %d has no discovered server account (BS-26)", id, ssid)
+				return fmt.Errorf("%w: /2/%d ACL ssid %d", ErrACLUnknownServer, id, ssid)
 			}
 		}
 	}

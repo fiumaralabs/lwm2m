@@ -44,6 +44,8 @@ func NewBootstrapSessionRecorder(store BootstrapSessionStore, tenant string) fun
 				code = "pack_refused"
 			case errors.Is(r.Err, bootstrap.ErrSessionTimeout):
 				code = "session_timeout"
+			case errors.Is(r.Err, bootstrap.ErrACLUnknownServer):
+				code = "acl_unknown_server"
 			case errors.Is(r.Err, bootstrap.ErrCancelled):
 				code = "cancelled"
 			}
