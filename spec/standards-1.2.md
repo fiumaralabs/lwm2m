@@ -600,6 +600,7 @@ Six vectors are must-fail (`"error"`): four TLV errata, a link payload missing a
 | A-28 | C §6.3.2 (1.2.2) | 1.2.2 dropped "optional resources in the Discover response … MUST NOT be interpreted as an error by the Server". | Keep tolerating them (GEN-02 still covers this). |
 | A-29 | C App. E / T §6.8 | Server SMS support was SHOULD (1.1) and the SCR made it O. 1.2.2 says nothing about it. | Optional. |
 | A-30 | C §7.3.1 Tbl 7.3.1-1 vs 1.1.1 SCR ATTR-004-S-M | <PROPERTIES> support was M for servers via SCR and is now SHOULD. `ver` is "YES (Server)" in the same table. | Parse all of them. `ver` is effectively mandatory (VER-01). |
+| A-31 | T §8.6, §8.8 | MQTT COSE specifies no sequence number or replay rule. | Retain a bounded per-endpoint window of authenticated IVs as a server-side heuristic, not a protocol guarantee. Eviction or restart permits old replays. |
 
 Carried over from `standards.md` and confirmed in 1.2.2: Bootstrap-Read /1 vs /2 (A-1, now only the HTTP table disagrees).
 

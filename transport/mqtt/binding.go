@@ -56,6 +56,12 @@ type Config struct {
 	// (T §8.8): its messages are sealed and opened with the key, and an
 	// unprotected request is refused.
 	COSE func(ep string) *COSEKey
+
+	// COSEReplayWindow is the number of inbound IVs retained per endpoint.
+	// Nil uses 1024, zero disables replay detection, and the maximum is 4096.
+	// At most 256 endpoint/key windows are kept; least recently used windows
+	// are evicted. The cache is in memory and is lost on restart.
+	COSEReplayWindow *int
 }
 
 // qos is used for every publish and subscription. T §8 sets none;
@@ -73,6 +79,7 @@ type Binding struct {
 	mu      sync.Mutex
 	pending map[uint64]chan *Message
 	peers   map[string]*peer
+	replay  replayCache
 }
 
 // New connects to the broker and starts serving the Registration, Device
@@ -209,7 +216,7 @@ func (b *Binding) onMessage(_ paho.Client, pm paho.Message) {
 	if !ok || ep == "" || (b.cfg.TrustBrokerACL && strings.Contains(ep, "/")) {
 		return
 	}
-	m, err := unwrap(pm.Payload(), b.key(ep))
+	m, err := b.unwrapInbound(ep, pm.Payload(), b.key(ep))
 	if errors.Is(err, errUnprotected) {
 		b.refuse(ep, m)
 		return
