@@ -174,6 +174,12 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if len(db.Jobs().ListTasks("default", job.ID, "dispatching")) == 0 {
 		t.Fatal("signaled claim was not persisted")
 	}
+	// The raw lease reader has no busy timeout. Stop and reap the daemon
+	// before opening it, so it cannot collide with the daemon's writes.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
 	leaseDB, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
@@ -185,10 +191,6 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if err := leaseDB.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Process.Kill(); err != nil {
-		t.Fatal(err)
-	}
-	_ = cmd.Wait()
 	claims := len(db.Jobs().ListTasks("default", job.ID, "dispatching"))
 	if claims == 0 {
 		t.Fatal("process was not killed mid-dispatch")
