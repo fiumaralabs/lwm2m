@@ -24,7 +24,7 @@ func TestUplinkReceiptSQLiteLockHonorsContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer other.Close()
-	if _, err = other.Exec("BEGIN IMMEDIATE"); err != nil {
+	if _, err = other.Exec("BEGIN EXCLUSIVE"); err != nil {
 		t.Fatal(err)
 	}
 	defer other.Exec("ROLLBACK")
@@ -34,8 +34,8 @@ func TestUplinkReceiptSQLiteLockHonorsContext(t *testing.T) {
 	go func() { _, err := s.RecordUplink(ctx, "tenant", "id", "exchange", "send", time.Now()); done <- err }()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Error("receipt succeeded while SQLite writer held lock")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("receipt error = %v, want context deadline exceeded", err)
 		}
 	case <-time.After(750 * time.Millisecond):
 		t.Error("SQLite lock outlived context")
