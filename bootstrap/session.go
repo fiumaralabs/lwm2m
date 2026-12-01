@@ -15,11 +15,15 @@ import (
 )
 
 var (
-	ErrCancelled      = errors.New("bootstrap: session replaced by a newer one")
-	ErrSessionTimeout = errors.New("bootstrap: session exceeded its time bound")
-	ErrFinishRejected = errors.New("bootstrap: client rejected Bootstrap-Finish")
-	ErrPackRefused    = errors.New("bootstrap: Bootstrap-Pack refused")
+	ErrCancelled        = errors.New("bootstrap: session replaced by a newer one")
+	ErrSessionTimeout   = errors.New("bootstrap: session exceeded its time bound")
+	ErrFinishRejected   = errors.New("bootstrap: client rejected Bootstrap-Finish")
+	ErrPackRefused      = errors.New("bootstrap: Bootstrap-Pack refused")
+	ErrACLUnknownServer = errors.New("bootstrap: ACL references an unknown server account (BS-26)")
 )
+
+// WarningACLValidationSkipped indicates that unsupported Discover prevented BS-26 checks.
+const WarningACLValidationSkipped = "acl_validation_skipped"
 
 // Step is one downlink request of a session and the client's answer.
 type Step struct {
@@ -41,6 +45,7 @@ type Result struct {
 	Steps     []Step
 	Discover  []link.Entry            // Bootstrap-Discover result
 	Reads     map[string][]lwm2m.Node // Bootstrap-Read results by path
+	Warnings  []string                // machine-readable session warnings
 	Err       error                   // nil: Finish answered 2.04 (or Pack sent)
 }
 
@@ -90,7 +95,8 @@ func (ss *session) run() {
 	defer ss.s.wg.Done()
 	defer ss.finish()
 	var bsIDs []uint16
-	if ss.cfg.Discover || ss.cfg.AutoIDForSecurityObject {
+	checkACLs := len(ss.cfg.ACLs) > 0 && len(ss.cfg.Servers) == 0
+	if ss.cfg.Discover || ss.cfg.AutoIDForSecurityObject || checkACLs {
 		lf := lwm2m.FormatLinkFormat
 		r, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
 		if err != nil {
@@ -101,11 +107,24 @@ func (ss *session) run() {
 				ss.res.Discover, _ = link.ParseDiscover(links, "")
 			}
 		}
+		// 4.04/4.05 may indicate a 1.0 or otherwise unsupported client, not
+		// proof of its version. Preserve bootstrap compatibility but report the
+		// skipped configuration check; other failures remain fail-closed.
+		if checkACLs && (r.Code == codes.NotFound || r.Code == codes.MethodNotAllowed) {
+			ss.res.Warnings = append(ss.res.Warnings, WarningACLValidationSkipped)
+			checkACLs = false
+		}
 		// The BS account is the /0 instance without ssid (Leshan's rule).
 		for _, e := range ss.res.Discover {
 			if e.Path.IsInstance() && e.Path.Object() == 0 && !hasAttr(e, "ssid") {
 				bsIDs = append(bsIDs, e.Path.Instance())
 			}
+		}
+	}
+	if checkACLs {
+		if err := ss.checkDiscoveredACLs(); err != nil {
+			ss.res.Err = err
+			return
 		}
 	}
 	deletes, writes := ss.cfg.plan(bsIDs, false)
