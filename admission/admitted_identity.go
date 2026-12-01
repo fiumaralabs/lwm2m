@@ -119,7 +119,9 @@ func (s *SQLiteBindingStore) CommitExisting(ctx context.Context, exchangeID, ten
 	if effect == nil {
 		return errors.New("admission: nil effect")
 	}
-	s.mu.Lock()
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
