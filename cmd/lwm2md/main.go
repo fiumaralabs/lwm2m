@@ -349,6 +349,7 @@ func main() {
 	bsCoaps := flag.String("bs-coaps", ":5784", "Bootstrap-Server CoAP/DTLS address; empty disables")
 	bsHTTP := flag.String("bs-http", ":8081", "Leshan-compatible bootstrap REST address; empty disables")
 	cidLen := flag.Int("cid", 6, "DTLS Connection ID length (Leshan demo default 6); 0 disables")
+	blockSize := flag.Int("block-size", 512, "CoAP block-wise transfer size in bytes (power of two, 16 to 1024)")
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
 	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address, with -fw-dir")
 	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs), with -fw-dir")
@@ -359,6 +360,9 @@ func main() {
 		if err := applyConfig(flag.CommandLine, *configPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if *blockSize < 16 || *blockSize > 1024 || *blockSize&(*blockSize-1) != 0 {
+		log.Fatal("block-size must be a power of two between 16 and 1024")
 	}
 	if *jobRecoveryInterval <= 0 {
 		log.Fatal("job-claim-recovery-interval must be positive")
@@ -455,7 +459,7 @@ func main() {
 		}
 	}
 	estConfigs := daemonESTConfigs(devices)
-	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
+	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security, BlockSize: *blockSize}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
 		select {
 		case wakeRunner <- struct{}{}:
 		default:

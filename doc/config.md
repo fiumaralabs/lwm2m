@@ -23,6 +23,7 @@ For example:
   "bs-coaps": ":5784",
   "bs-http": ":8081",
   "cid": 6,
+  "block-size": 512,
   "fw-dir": "",
   "fw-coap": ":5693",
   "fw-coaps": ":5694",
@@ -30,9 +31,11 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and an integer for `cid`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid` and `block-size`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 The `api-keys` setting is a path to a separate key file, not the keys themselves. Protect that file appropriately.
+
+`block-size` sets the device-management CoAP block-wise transfer size in bytes for UDP, DTLS and TCP. It defaults to 512 and must be a power of two from 16 to 1024. It is also available as `-block-size`. The separate bootstrap and firmware file servers retain their own block-wise settings.
 
 ## MQTT broker trust
 

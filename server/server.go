@@ -40,6 +40,9 @@ type Config struct {
 	// RequestTimeout bounds one downlink exchange including retransmissions:
 	// EXCHANGE_LIFETIME is 247 s, MAX_TRANSMIT_WAIT 93 s (RFC 7252 §4.8.2).
 	RequestTimeout time.Duration
+	// BlockSize sets the CoAP block-wise transfer size in bytes. It must be a
+	// power of two between 16 and 1024. Zero selects 512.
+	BlockSize int
 	// ShortServerID is this server's SSID on its clients (/1/x/0), used to
 	// find its Server object instance. 0 means "the only instance".
 	ShortServerID uint16
@@ -103,6 +106,9 @@ func New(cfg Config) *Server {
 	}
 	if cfg.RequestTimeout == 0 {
 		cfg.RequestTimeout = 93 * time.Second
+	}
+	if cfg.BlockSize == 0 {
+		cfg.BlockSize = 512
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
