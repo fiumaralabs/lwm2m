@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/fiumaralabs/lwm2m/security"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -228,6 +229,22 @@ func (o Options) serveBootstrap(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(422)
 			_ = json.NewEncoder(w).Encode(Problem{Type: "about:blank", Title: http.StatusText(422), Status: 422, Detail: "Invalid bootstrap config", Code: "validation_error", Errors: fields})
 			return
+		}
+		for _, s := range input.Servers {
+			if s.Security.PSK == nil || s.Security.PSK.Generate {
+				continue
+			}
+			encoded := s.Security.PSK.Key
+			var key []byte
+			if strings.HasPrefix(encoded, "hex:") {
+				key, _ = hex.DecodeString(encoded[4:])
+			} else {
+				key, _ = base64.StdEncoding.DecodeString(encoded[7:])
+			}
+			if err := security.WeakPSK(key); err != nil {
+				WriteProblem(w, 400, "validation_error", err.Error())
+				return
+			}
 		}
 		generated, ok := o.generateBootstrapPSKs(w, tenant, ep, b, input)
 		if !ok {
