@@ -111,6 +111,15 @@ func TestMixedCredentialLifecycle(t *testing.T) {
 			if w := call(http.MethodGet, "/v1/devices/pump/credentials", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"identity":"pump-id"`) || !strings.Contains(w.Body.String(), `"senderId":"hex:01"`) || !strings.Contains(w.Body.String(), `"recipientId":"hex:02"`) || strings.Contains(w.Body.String(), `"key"`) || strings.Contains(w.Body.String(), `masterSecret`) {
 				t.Fatalf("get: %d %s", w.Code, w.Body)
 			}
+			if w := call(http.MethodDelete, "/v1/devices/pump", ""); w.Code != http.StatusNoContent {
+				t.Fatalf("delete: %d %s", w.Code, w.Body)
+			}
+			if _, ok := security.ByEndpoint("pump"); ok {
+				t.Error("PSK remains after device deletion")
+			}
+			if _, ok := contexts.Get("default", "pump"); ok {
+				t.Error("OSCORE remains after device deletion")
+			}
 		})
 	}
 }
