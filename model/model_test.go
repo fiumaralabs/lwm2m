@@ -359,7 +359,7 @@ func TestCheckValue(t *testing.T) {
 		{1, lwm2m.String("é€"), model.ErrRange}, // 5 octets
 		{1, lwm2m.String("\xff"), model.ErrType},
 		{2, lwm2m.Float(1.5), nil}, {2, lwm2m.Float(-1.6), model.ErrRange}, {2, lwm2m.Integer(1), model.ErrType},
-		{3, lwm2m.Unsigned(5000), nil}, // "0-999" is not the a..b form
+		{3, lwm2m.Unsigned(5000), model.ErrRange},
 		{4, lwm2m.Integer(0), model.ErrType},
 		{4, lwm2m.Value{}, model.ErrType}, // executables carry no value
 		{5, lwm2m.Objlnk(3, 0), nil}, {5, lwm2m.String("3:0"), model.ErrType},
@@ -371,10 +371,10 @@ func TestCheckValue(t *testing.T) {
 			t.Errorf("res %d %v: got %v, want %v", c.r, c.val, err, c.err)
 		}
 	}
-	// Device /3/0/9 Battery Level "0-100" in the registry: not enforced.
+	// Device /3/0/9 Battery Level "0-100" in the registry.
 	d, _ := model.Default().Get(3, v(1, 0))
-	if err := d.Resources[9].CheckValue(lwm2m.Integer(250)); err != nil {
-		t.Error(err)
+	if err := d.Resources[9].CheckValue(lwm2m.Integer(250)); !errors.Is(err, model.ErrRange) {
+		t.Errorf("battery range: got %v, want ErrRange", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -73,13 +74,14 @@ var (
 )
 
 var rangeRE = regexp.MustCompile(`^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)(?i:\s*bytes?)?$`)
+var hyphenRangeRE = regexp.MustCompile(`^(-?\d+)-(-?\d+)(?i:\s*bytes?)?$`)
+var bitRangeRE = regexp.MustCompile(`^(\d+) bit$`)
 
 // CheckValue type-checks v against the resource (Core App. C, DT-02) and
-// enforces its RangeEnumeration when it is the "a..b" form, inclusive; for
+// enforces inclusive numeric ranges and integer bit widths; for
 // String and Opaque the range is a length in octets (Core App. D.1).
-// ponytail: other range forms ("0-999", "8 bit", enumerated lists, prose) are
-// free text in the registry and not enforced; add parsers when a client
-// trips on one.
+// ponytail: numeric enumerations, multi-part ranges and prose remain free text;
+// add parsers when their meaning can be determined unambiguously.
 func (r *Resource) CheckValue(v lwm2m.Value) error {
 	if r.Type == lwm2m.TypeNone || v.Type != r.Type {
 		return fmt.Errorf("%w: resource %d is %s, value is %s", ErrType, r.ID, r.Type, v.Type)
@@ -93,9 +95,52 @@ func (r *Resource) CheckValue(v lwm2m.Value) error {
 		}
 		return nil
 	}
+	if m := bitRangeRE.FindStringSubmatch(r.Range); m != nil {
+		bits, err := strconv.Atoi(m[1])
+		if err != nil || bits < 1 || bits > 64 {
+			return nil
+		}
+		out := false
+		switch v.Type {
+		case lwm2m.TypeInteger:
+			if bits < 64 {
+				limit := int64(1) << (bits - 1)
+				out = v.Int < -limit || v.Int >= limit
+			}
+		case lwm2m.TypeUnsigned:
+			if bits < 64 {
+				out = v.Uint >= uint64(1)<<bits
+			}
+		}
+		if out {
+			return fmt.Errorf("%w: resource %d: %s not in %s", ErrRange, r.ID, v, r.Range)
+		}
+		return nil
+	}
 	m := rangeRE.FindStringSubmatch(r.Range)
 	if m == nil {
+		m = hyphenRangeRE.FindStringSubmatch(r.Range)
+	}
+	if m == nil {
 		return nil
+	}
+	// Keep integer bounds exact, including bounds outside the value's type.
+	loInt, loOK := new(big.Int).SetString(m[1], 10)
+	hiInt, hiOK := new(big.Int).SetString(m[2], 10)
+	if loOK && hiOK {
+		var value *big.Int
+		switch v.Type {
+		case lwm2m.TypeInteger, lwm2m.TypeTime:
+			value = big.NewInt(v.Int)
+		case lwm2m.TypeUnsigned:
+			value = new(big.Int).SetUint64(v.Uint)
+		}
+		if value != nil {
+			if value.Cmp(loInt) < 0 || value.Cmp(hiInt) > 0 {
+				return fmt.Errorf("%w: resource %d: %s not in %s", ErrRange, r.ID, v, r.Range)
+			}
+			return nil
+		}
 	}
 	lo, _ := strconv.ParseFloat(m[1], 64)
 	hi, _ := strconv.ParseFloat(m[2], 64)
