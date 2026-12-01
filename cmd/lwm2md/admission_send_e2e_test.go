@@ -78,6 +78,27 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.Changed {
 				t.Fatalf("send: %+v %v", res, err)
 			}
+			// Check real daemon wiring, not just the recorder interface.
+			db, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			db.SetMaxOpenConns(1)
+			if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+				t.Fatal(err)
+			}
+			countReceipts := func(operation string) int {
+				t.Helper()
+				var n int
+				if err := db.QueryRow(`SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id='default' AND operation=?`, operation).Scan(&n); err != nil {
+					t.Fatal(err)
+				}
+				return n
+			}
+			if n := countReceipts("send"); n != 1 {
+				t.Fatalf("accepted Send receipts = %d, want 1", n)
+			}
 			for {
 				events, _, err := devices.Events().List("default", store.EventFilter{Type: "lwm2m.send", Device: "sender", Limit: 10})
 				if err != nil {
@@ -193,16 +214,7 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			db, err := sql.Open("sqlite", path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
 			// The dispatcher and daemon use separate connections to this database.
-			db.SetMaxOpenConns(1)
-			if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
-				t.Fatal(err)
-			}
 			var busyTimeout int
 			if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
 				t.Fatal(err)
@@ -214,6 +226,7 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			hook.admitted.Delete(id)
+			sendCount := countReceipts("send")
 			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.Forbidden {
 				t.Fatalf("unadmitted Send: %+v %v", res, err)
 			}
@@ -232,6 +245,9 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			}
 			if len(events) != 0 || len(values) != 0 || len(received) != 0 {
 				t.Fatalf("rejected notify side effects: events=%+v values=%+v deliveries=%d", events, values, len(received))
+			}
+			if countReceipts("send") != sendCount || countReceipts("notify") != 0 {
+				t.Fatal("unadmitted traffic produced a receipt")
 			}
 			if err := hook.bindings.GrandfatherIdentities(ctx, "default", []string{id}); err != nil {
 				t.Fatal(err)
@@ -253,8 +269,27 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			if n := countReceipts("notify"); n != 1 {
+				t.Fatalf("accepted Notify receipts = %d, want 1", n)
+			}
 			if len(events) != 1 || len(values) != 1 || string(values[0].Value) != `"admitted"` {
 				t.Fatalf("admitted notify effects: events=%+v values=%+v", events, values)
+			}
+			// Simulate a persistent receipt database failure after admission. Neither
+			// logical message may be dropped or block the wire acknowledgement.
+			if err := hook.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.Changed {
+				t.Fatalf("fail-open Send: %+v %v", res, err)
+			}
+			if _, err := c.NotifyRaw(ctx, req.Token, lwm2m.FormatText, []byte("fail-open")); err != nil {
+				t.Fatalf("fail-open Notify: %v", err)
+			}
+			select {
+			case <-received:
+			case <-ctx.Done():
+				t.Fatal("fail-open notification not delivered")
 			}
 		})
 	}

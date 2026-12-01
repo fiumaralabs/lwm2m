@@ -4,8 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"github.com/fiumaralabs/lwm2m/server"
+	"log"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/internal/obs"
+	"github.com/fiumaralabs/lwm2m/server"
 )
 
 func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time) (bool, error) {
@@ -30,8 +33,18 @@ func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer ser
 	var fresh bool
 	commit := func() error {
 		var e error
-		fresh, e = s.hook.bindings.RecordUplink(ctx, "default", id, exchange, operation, at)
-		return e
+		for attempt := 0; attempt < 3; attempt++ {
+			fresh, e = s.hook.bindings.RecordUplink(ctx, "default", id, exchange, operation, at)
+			if e == nil || ctx.Err() != nil {
+				break
+			}
+		}
+		if e != nil {
+			obs.Process.ReceiptPersistFailure()
+			log.Printf("admission: uplink receipt persistence failed; accepting message without receipt: %v", e)
+			fresh = true
+		}
+		return nil
 	}
 	if guarded, ok := peer.(server.GuardedPeer); ok {
 		err = guarded.Guard(commit)

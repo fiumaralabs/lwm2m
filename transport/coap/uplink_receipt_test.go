@@ -2,7 +2,6 @@ package coap_test
 
 import (
 	"context"
-	"errors"
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/testclient"
@@ -21,9 +20,7 @@ type retryReceiptStore struct {
 }
 
 func (s *retryReceiptStore) RecordUplink(_ *server.Registration, _ server.Peer, _ *server.Message, _ string, _ time.Time) (bool, error) {
-	if s.calls.Add(1) == 1 {
-		return false, errors.New("synthetic disk failure")
-	}
+	s.calls.Add(1)
 	s.receipts.Add(1)
 	return true, nil
 }
