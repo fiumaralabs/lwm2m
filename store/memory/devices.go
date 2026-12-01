@@ -4,6 +4,7 @@ package memory
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"maps"
 	"sort"
 	"strings"
@@ -108,6 +109,16 @@ func (s *Devices) Delete(tenant, ep string) error {
 	defer s.mu.Unlock()
 	if _, ok := s.records[tenant][ep]; !ok {
 		return store.ErrDeviceNotFound
+	}
+	if _, exists := s.securityLocked().ByEndpoint(ep); exists {
+		for owner, records := range s.records {
+			if _, duplicate := records[ep]; owner != tenant && duplicate {
+				return errors.New("memory: ambiguous security credential owner")
+			}
+		}
+	}
+	if _, _, err := s.securityLocked().Remove(ep); err != nil {
+		return err
 	}
 	delete(s.records[tenant], ep)
 	s.oscore.Delete(tenant, ep)

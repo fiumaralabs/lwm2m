@@ -28,6 +28,10 @@ type oscoreCredentials struct{ db *sql.DB }
 // OSCORECredentials returns a persistent credential store for explicit use.
 // It is not exposed as a Devices method: API and transport wiring are deferred.
 func OSCORECredentials(s *Devices) store.OSCORECredentials { return &oscoreCredentials{db: s.db} }
+func (s *Devices) OwnsOSCORECredentials(c store.OSCORECredentials) bool {
+	v, ok := c.(*oscoreCredentials)
+	return ok && v.db == s.db
+}
 
 var errOSCOREWrite = errors.New("sqlite: OSCORE credential write failed")
 
@@ -63,6 +67,24 @@ func sameOSCORESalt(secret, a, b []byte) bool {
 	return false
 }
 func (s *oscoreCredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	defer tx.Rollback()
+	existed, err := putOSCORETx(tx, tenant, endpoint, p)
+	if err != nil {
+		return false, err
+	}
+	if tx.Commit() != nil {
+		return false, errOSCOREWrite
+	}
+	return existed, nil
+}
+
+// putOSCORETx applies the same validation for standalone and combined writes.
+// The caller commits or rolls back the transaction.
+func putOSCORETx(tx *sql.Tx, tenant, endpoint string, p oscore.Params) (bool, error) {
 	if bytes.Equal(p.SenderID, p.RecipientID) {
 		return false, store.ErrEqualOSCOREIDs
 	}
@@ -74,11 +96,6 @@ func (s *oscoreCredentials) Put(tenant, endpoint string, p oscore.Params) (bool,
 	if err != nil {
 		return false, errOSCOREWrite
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return false, errOSCOREWrite
-	}
-	defer tx.Rollback()
 	// Acquire the database write lock before checking uniqueness. This serializes
 	// writers across independent SQLite connections as well as goroutines.
 	if _, err = tx.Exec("UPDATE oscore_credentials SET updated_at=updated_at WHERE 0"); err != nil {
@@ -116,7 +133,7 @@ func (s *oscoreCredentials) Put(tenant, endpoint string, p oscore.Params) (bool,
 		return false, errOSCOREWrite
 	}
 	_, err = tx.Exec(`INSERT INTO oscore_credentials(tenant,endpoint,params,updated_at) VALUES(?,?,?,?) ON CONFLICT(tenant,endpoint) DO UPDATE SET params=excluded.params,updated_at=excluded.updated_at`, tenant, endpoint, data, time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil || tx.Commit() != nil {
+	if err != nil {
 		return false, errOSCOREWrite
 	}
 	return existed, nil

@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -429,6 +430,16 @@ func (s *Devices) Delete(tenant, endpoint string) error {
 	}
 	if n == 0 {
 		return store.ErrDeviceNotFound
+	}
+	var ambiguous bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE endpoint=?) AND EXISTS(SELECT 1 FROM security WHERE endpoint=?)", endpoint, endpoint).Scan(&ambiguous); err != nil {
+		return errors.New("sqlite: cannot determine security credential owner")
+	}
+	if ambiguous {
+		return errors.New("sqlite: ambiguous security credential owner")
+	}
+	if _, err = tx.Exec("DELETE FROM security WHERE endpoint=?", endpoint); err != nil {
+		return errors.New("sqlite: security credential removal failed")
 	}
 	if _, err = tx.Exec("DELETE FROM bootstrap_credentials WHERE tenant=? AND endpoint=?", tenant, endpoint); err != nil {
 		return err

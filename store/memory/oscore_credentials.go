@@ -16,7 +16,34 @@ import (
 type oscoreKey struct{ tenant, endpoint string }
 
 // OSCORECredentials returns the store owned by the device store.
-func (s *Devices) OSCORECredentials() store.OSCORECredentials { return &s.oscore }
+func (s *Devices) OSCORECredentials() store.OSCORECredentials { return deviceOSCORE{s} }
+func (s *Devices) OwnsOSCORECredentials(c store.OSCORECredentials) bool {
+	v, ok := c.(deviceOSCORE)
+	return ok && v.devices == s
+}
+
+type deviceOSCORE struct{ devices *Devices }
+
+func (s deviceOSCORE) Get(tenant, endpoint string) (store.OSCORECredential, bool) {
+	s.devices.mu.RLock()
+	defer s.devices.mu.RUnlock()
+	return s.devices.oscore.Get(tenant, endpoint)
+}
+func (s deviceOSCORE) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
+	s.devices.mu.Lock()
+	defer s.devices.mu.Unlock()
+	return s.devices.oscore.Put(tenant, endpoint, p)
+}
+func (s deviceOSCORE) Delete(tenant, endpoint string) bool {
+	s.devices.mu.Lock()
+	defer s.devices.mu.Unlock()
+	return s.devices.oscore.Delete(tenant, endpoint)
+}
+func (s deviceOSCORE) All() []store.OSCORECredentialRecord {
+	s.devices.mu.RLock()
+	defer s.devices.mu.RUnlock()
+	return s.devices.oscore.All()
+}
 
 // OSCORECredentials is a zero-value-ready in-memory OSCORE credential store.
 type OSCORECredentials struct {
@@ -61,6 +88,10 @@ func equivalentSalt(secret, a, b []byte) bool {
 func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putLocked(tenant, endpoint, p)
+}
+
+func (s *OSCORECredentials) putLocked(tenant, endpoint string, p oscore.Params) (bool, error) {
 	key := oscoreKey{tenant, endpoint}
 	if bytes.Equal(p.SenderID, p.RecipientID) {
 		return false, store.ErrEqualOSCOREIDs
