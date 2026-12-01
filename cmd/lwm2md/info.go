@@ -12,10 +12,11 @@ import (
 )
 
 type daemonInfo struct {
-	endpoints   map[string]map[string]string
-	certificate string
-	est         bool
-	oscore      bool
+	endpoints        map[string]map[string]string
+	certificate      string
+	est              bool
+	oscore           bool
+	invalidateOSCORE func(string)
 }
 
 func advertisedInfo(coapBind, coapsBind, coapURI, coapsURI, certificatePath string) (daemonInfo, error) {

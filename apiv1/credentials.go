@@ -43,6 +43,12 @@ func (o Options) credentials(w http.ResponseWriter, r *http.Request) {
 	RequireScope(scope)(http.HandlerFunc(o.serveCredentials)).ServeHTTP(w, r)
 }
 
+func (o Options) invalidateOSCORE(tenant, ep string) {
+	if tenant == o.ServerTenant && o.InvalidateOSCORE != nil {
+		o.InvalidateOSCORE(ep)
+	}
+}
+
 func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 	raw := strings.TrimSuffix(strings.TrimPrefix(r.URL.EscapedPath(), "/v1/devices/"), "/credentials")
 	ep, err := url.PathUnescape(raw)
@@ -91,6 +97,7 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 				WriteProblem(w, 404, "not_found", "Credential not found")
 				return
 			}
+			o.invalidateOSCORE(tenant, ep)
 			o.Server.RemoveRegistration(ep)
 			data, _ := json.Marshal(struct {
 				Endpoint string `json:"endpoint"`

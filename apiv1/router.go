@@ -44,8 +44,10 @@ type Options struct {
 	Devices    store.Devices        `json:"-"`
 	// OSCORECredentials explicitly supplies a credential store shared with transport.
 	OSCORECredentials store.OSCORECredentials `json:"-"`
-	DeviceCreates     store.DeviceCreateStore `json:"-"`
-	Server            *server.Server          `json:"-"`
+	// InvalidateOSCORE removes a live context after a successful credential mutation.
+	InvalidateOSCORE func(string)            `json:"-"`
+	DeviceCreates    store.DeviceCreateStore `json:"-"`
+	Server           *server.Server          `json:"-"`
 	// ServerTenant identifies the sole tenant served by Server (default: default).
 	ServerTenant  string   `json:"-"`
 	Keys          Keys     `json:"-"`

@@ -158,7 +158,7 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 	if !ok || !status.Signaled() || status.Signal() != syscall.SIGKILL {
 		t.Fatalf("daemon not killed: %v", cmd.ProcessState)
 	}
-	start()
+	cmd = start()
 	after := request("GET", route, "", http.StatusOK)
 	if string(after) != string(before) {
 		t.Fatalf("credentials changed after restart: %s vs %s", before, after)
@@ -181,6 +181,23 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 	}
 	request("DELETE", route, "", http.StatusNoContent)
 	request("GET", route, "", http.StatusNotFound)
+	ctxRevoked, cancelRevoked := context.WithTimeout(context.Background(), 5*time.Second)
+	revoked, revokedErr := c.Update(ctxRevoked, nil)
+	cancelRevoked()
+	if revokedErr != nil || revoked.Code != codes.Unauthorized || revoked.Protected {
+		t.Fatalf("old context after delete: %v %v", revoked, revokedErr)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	start()
+	ctxRestart, cancelRestart := context.WithTimeout(context.Background(), 5*time.Second)
+	restarted, restartErr := c.Register(ctxRestart)
+	cancelRestart()
+	if restartErr != nil || restarted.Code != codes.Unauthorized || restarted.Protected {
+		t.Fatalf("old context after delete and restart: %v %v", restarted, restartErr)
+	}
 	request("DELETE", device, "", http.StatusNoContent)
 	request("POST", "/v1/devices", `{"endpoint":"pump"}`, http.StatusCreated)
 	request("GET", route, "", http.StatusNotFound)
