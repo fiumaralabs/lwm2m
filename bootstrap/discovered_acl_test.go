@@ -22,6 +22,8 @@ func TestDiscoveredACLAccounts(t *testing.T) {
 		{"unknown owner", "1.1", 8, 7, true},
 		{"unknown ACL", "1.1", 7, 8, true},
 		{"legacy", "1.0", 8, 8, false},
+		{"not found", "1.0", 8, 8, false},
+		{"other failure", "error", 8, 8, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewMemoryConfigStore()
@@ -32,6 +34,15 @@ func TestDiscoveredACLAccounts(t *testing.T) {
 			s, results := fakeBS(t, Config{Configs: store})
 			peer := &fakePeer{id: nosec(), fn: func(_ context.Context, _ int, m *server.Message) (*server.Message, error) {
 				if m.Code == codes.GET && m.Path == "/" {
+					if tc.name == "not found" {
+						return &server.Message{Code: codes.NotFound}, nil
+					}
+					if tc.name == "other failure" {
+						return &server.Message{Code: codes.InternalServerError}, nil
+					}
+					if tc.version == "1.0" {
+						return &server.Message{Code: codes.MethodNotAllowed}, nil
+					}
 					f := lwm2m.FormatLinkFormat
 					links := `,</1/0>;ssid=7`
 					if tc.name == "read fallback" {
@@ -58,11 +69,20 @@ func TestDiscoveredACLAccounts(t *testing.T) {
 			if !tc.wantErr && r.Err != nil {
 				t.Fatalf("unexpected error: %v", r.Err)
 			}
+			if tc.version == "1.0" {
+				if len(r.Warnings) != 1 || r.Warnings[0] != WarningACLValidationSkipped {
+					t.Fatalf("missing warning: %v", r.Warnings)
+				}
+			} else if len(r.Warnings) != 0 {
+				t.Fatalf("unexpected warnings: %v", r.Warnings)
+			}
 			if len(r.Steps) == 0 || r.Steps[0].Code != codes.GET {
 				t.Fatal("missing bootstrap discover")
 			}
-			read := false
+			read, wrote, finished := false, false, false
 			for _, step := range r.Steps {
+				wrote = wrote || (step.Code == codes.PUT && step.Path.Object() == 2)
+				finished = finished || step.Code == codes.POST
 				if step.Code == codes.GET && step.Path == lwm2m.NewPath(1, 0) {
 					read = true
 				}
@@ -75,6 +95,9 @@ func TestDiscoveredACLAccounts(t *testing.T) {
 			}
 			if tc.name == "read fallback" && !read {
 				t.Fatal("missing Bootstrap-Read")
+			}
+			if !tc.wantErr && (!wrote || !finished) {
+				t.Fatalf("missing ACL write or finish: %+v", r.Steps)
 			}
 		})
 	}

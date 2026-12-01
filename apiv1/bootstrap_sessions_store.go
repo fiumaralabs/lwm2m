@@ -23,6 +23,7 @@ type BootstrapSession struct {
 	Reads     json.RawMessage        `json:"reads"`
 	Status    string                 `json:"status"`
 	Error     json.RawMessage        `json:"error"`
+	Warnings  []string               `json:"warnings,omitempty"`
 }
 
 type BootstrapSessionStep struct {
@@ -63,6 +64,7 @@ func cloneBootstrapSession(v BootstrapSession) BootstrapSession {
 	v.Discover = append(json.RawMessage(nil), v.Discover...)
 	v.Reads = append(json.RawMessage(nil), v.Reads...)
 	v.Error = append(json.RawMessage(nil), v.Error...)
+	v.Warnings = append([]string(nil), v.Warnings...)
 	if v.Steps != nil {
 		v.Steps = append([]BootstrapSessionStep{}, v.Steps...)
 	}

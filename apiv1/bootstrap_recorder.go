@@ -23,6 +23,11 @@ func NewBootstrapSessionRecorder(store BootstrapSessionStore, tenant string) fun
 		}
 		s := BootstrapSession{ID: "bs_" + hex.EncodeToString(id[:]), StartedAt: r.StartedAt, EndedAt: r.EndedAt,
 			Kind: "request", Status: "succeeded", Format: bootstrapFormat(r.Format), Steps: make([]BootstrapSessionStep, 0, len(r.Steps))}
+		for _, warning := range r.Warnings {
+			if warning == bootstrap.WarningACLValidationSkipped {
+				s.Warnings = append(s.Warnings, warning)
+			}
+		}
 		if r.Pack {
 			s.Kind = "pack"
 		}
