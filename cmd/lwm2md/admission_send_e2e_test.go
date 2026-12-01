@@ -198,6 +198,11 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer db.Close()
+			// The dispatcher and daemon use separate connections to this database.
+			db.SetMaxOpenConns(1)
+			if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
+				t.Fatal(err)
+			}
 			var busyTimeout int
 			if err := db.QueryRow("PRAGMA busy_timeout").Scan(&busyTimeout); err != nil {
 				t.Fatal(err)
