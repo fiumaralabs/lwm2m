@@ -95,6 +95,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			WriteProblem(w, 500, "internal_error", "Cannot revoke credential")
 			return true
 		}
+		o.invalidateOSCORE(tenant, ep)
 		data, _ := json.Marshal(struct {
 			Endpoint string `json:"endpoint"`
 		}{ep})
@@ -155,6 +156,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			case err != nil:
 				WriteProblem(w, 500, "internal_error", "Cannot store credential")
 			default:
+				o.invalidateOSCORE(tenant, ep)
 				if existed {
 					o.Server.RemoveRegistration(ep)
 				}
@@ -194,6 +196,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			WriteProblem(w, 500, "internal_error", "Cannot store credential")
 			return true
 		}
+		o.invalidateOSCORE(tenant, ep)
 		if exists {
 			o.Server.RemoveRegistration(ep)
 		}

@@ -611,6 +611,7 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 500, "internal_error", "Cannot delete device")
 		return
 	}
+	o.invalidateOSCORE(tenant, ep)
 	if o.Server != nil && tenant == o.ServerTenant {
 		o.Server.RemoveRegistration(ep)
 	}
