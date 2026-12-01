@@ -1171,14 +1171,15 @@ message-accounting receipts. Without the hook the recorder is absent.
 A datagram MID (including zero) is deduplicated for 247 seconds from its first
 acceptance, across restart, within its tenant, identity and transport peer.
 Reuse after that boundary creates a new receipt; bindings without MIDs do not
-use this deduplication. Receipt persistence precedes success replies and event
-exposure. Send persistence failures return 5.03. CoAP Notify handlers retry
-persistence with rate-limited logging and withhold the empty ACK until durable
-acceptance; session cancellation stops the wait without sending an ACK. A
-storage outage therefore backpressures notification handlers rather than
-silently dropping accepted evidence, disconnecting or re-deciding the identity.
-Receipts evidence protocol acceptance, not completion of downstream asynchronous
-state/history/event projection; those effects are not in the receipt transaction.
+use this deduplication. The daemon attempts receipt persistence before success
+replies and event exposure. If persistence fails after at most three attempts
+within five seconds, it logs the failure, increments the process-local
+`lwm2m_admission_receipt_persist_failures_total` counter, and processes the
+message without a receipt. Consequently receipts may undercount accepted uplinks
+during storage failures and cannot prove complete acceptance history. This does
+not disconnect or re-decide an admitted identity. Receipts evidence protocol
+acceptance, not completion of downstream asynchronous state/history/event
+projection; those effects are not in the receipt transaction.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
@@ -1266,6 +1267,9 @@ implemented, cannot bypass authentication, invalid decisions or durable
 receipt requirements.
 
 ### Durable acceptance evidence
+
+The fail-open Send/Notify receipts implemented above do not satisfy the
+following stronger proposed completeness contract during storage failures.
 
 The proposed contract would give each authenticated accepted Register,
 Update, Send or Notify a durable exchange ID and receipt, including subsequent exchanges of

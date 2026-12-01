@@ -239,30 +239,8 @@ func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active 
 // handleNotification processes a notification for a known observation;
 // others are ignored here (the CoAP binding answers them with Reset).
 func (s *Server) handleNotification(peer Peer, m *Message) {
-	session, retry := peer.(interface{ Context() context.Context })
-	var lastLog time.Time
-	for {
-		err := s.AcceptNotification(peer, m)
-		if err == nil {
-			return
-		}
-		if lastLog.IsZero() || time.Since(lastLog) >= time.Minute {
-			log.Printf("admission: notification persistence failed; withholding acknowledgement: %v", err)
-			lastLog = time.Now()
-		}
-		if !retry {
-			return
-		}
-		// Stay inside the binding's handler: go-coap must not generate/cache an
-		// empty ACK until acceptance is durable. Context cancellation suppresses
-		// its write, and the admitted identity is neither disconnected nor re-decided.
-		timer := time.NewTimer(100 * time.Millisecond)
-		select {
-		case <-session.Context().Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
+	if err := s.AcceptNotification(peer, m); err != nil {
+		log.Printf("admission: notification processing failed: %v", err)
 	}
 }
 
