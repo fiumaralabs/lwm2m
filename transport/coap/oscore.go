@@ -467,6 +467,10 @@ func (p *oscorePeer) Exchange(ctx context.Context, req *server.Message) (*server
 		return nil, err
 	}
 	inner, err := oscore.RoundTrip(p.e.Context(), plain, func(prot message.Message, x *oscore.Exchange) (message.Message, error) {
+		current, ok := p.o.Get(p.e.Name)
+		if !ok || current != p.e {
+			return message.Message{}, fmt.Errorf("OSCORE context revoked")
+		}
 		if x.Observe() {
 			p.o.bindObservation(prot.Token, p.e, x)
 		}
