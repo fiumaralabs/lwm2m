@@ -71,9 +71,9 @@ func (b *Binding) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 func (b *Binding) serveTCP(l tcpServer.Listener, wsMax ...uint32) {
 	opts := []tcpServer.Option{
 		options.WithMux(mux.HandlerFunc(b.serveTCPMessage)),
-		options.WithBlockwise(true, BlockSZX, b.requestTimeout()),
+		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithOnNewConn(func(cc *tcpClient.Conn) {
-			cc.SetContextValue(tcpPeerKey{}, &coapPeer{cc: cc, binding: "T"})
+			cc.SetContextValue(tcpPeerKey{}, &coapPeer{cc: cc, binding: "T", blockSize: b.srv.Config().BlockSize})
 		}),
 	}
 	if len(wsMax) > 0 {
