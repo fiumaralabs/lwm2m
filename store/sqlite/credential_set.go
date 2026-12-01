@@ -12,6 +12,50 @@ import (
 	sqlite3lib "modernc.org/sqlite/lib"
 )
 
+// DeleteCredentialSet revokes both credentials in a single transaction.
+func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE devices SET endpoint=endpoint WHERE tenant=? AND endpoint=?", tenant, endpoint)
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	if n == 0 {
+		return false, store.ErrDeviceNotFound
+	}
+	var ambiguous bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE endpoint=? AND tenant<>?)", endpoint, tenant).Scan(&ambiguous); err != nil {
+		return false, errOSCOREWrite
+	}
+	if ambiguous {
+		return false, errors.New("sqlite: ambiguous security credential owner")
+	}
+	r1, err := tx.Exec("DELETE FROM security WHERE endpoint=?", endpoint)
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	r2, err := tx.Exec("DELETE FROM oscore_credentials WHERE tenant=? AND endpoint=?", tenant, endpoint)
+	if err != nil {
+		return false, errOSCOREWrite
+	}
+	n1, e1 := r1.RowsAffected()
+	n2, e2 := r2.RowsAffected()
+	if e1 != nil || e2 != nil {
+		return false, errOSCOREWrite
+	}
+	if err = tx.Commit(); err != nil {
+		return false, errOSCOREWrite
+	}
+	return n1+n2 > 0, nil
+}
+
 // PutCredentialSet writes both credentials in one transaction. A missing device
 // or either uniqueness conflict leaves the previous set unchanged.
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, params oscore.Params) (bool, error) {
@@ -32,6 +76,13 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 		return false, store.ErrDeviceNotFound
 	} else if err != nil {
 		return false, errOSCOREWrite
+	}
+	var ambiguous bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE endpoint=? AND tenant<>?)", endpoint, tenant).Scan(&ambiguous); err != nil {
+		return false, errOSCOREWrite
+	}
+	if ambiguous {
+		return false, errors.New("sqlite: ambiguous security credential owner")
 	}
 	var previous int
 	err = tx.QueryRow("SELECT 1 FROM security WHERE endpoint=?", endpoint).Scan(&previous)

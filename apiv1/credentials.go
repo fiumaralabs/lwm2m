@@ -72,6 +72,35 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 	if contexts == nil && supported {
 		contexts = provider.OSCORECredentials()
 	}
+	if r.Method == http.MethodDelete && contexts != nil {
+		revoker, ok := o.Devices.(interface {
+			DeleteCredentialSet(string, string) (bool, error)
+		})
+		owner, shared := o.Devices.(interface {
+			OwnsSecurity(server.SecurityStore) bool
+			OwnsOSCORECredentials(store.OSCORECredentials) bool
+		})
+		if ok && shared && owner.OwnsSecurity(o.Server.Security()) && owner.OwnsOSCORECredentials(contexts) {
+			found, err := revoker.DeleteCredentialSet(tenant, ep)
+			if err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot revoke credential")
+				return
+			}
+			if !found {
+				WriteProblem(w, 404, "not_found", "Credential not found")
+				return
+			}
+			o.Server.RemoveRegistration(ep)
+			data, _ := json.Marshal(struct {
+				Endpoint string `json:"endpoint"`
+			}{ep})
+			if _, err := o.Events.Append(tenant, "lwm2m.credentials.revoked", ep, data); err != nil {
+				slog.Error("Cannot append credential event", "error", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
 	if contexts != nil && o.serveOSCORECredentials(w, r, tenant, ep, contexts) {
 		return
 	}

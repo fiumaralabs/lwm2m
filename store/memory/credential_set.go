@@ -8,6 +8,26 @@ import (
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
+// DeleteCredentialSet revokes both credentials under the device store lock.
+func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.records[tenant][endpoint]; !ok {
+		return false, store.ErrDeviceNotFound
+	}
+	for owner, records := range s.records {
+		if _, duplicate := records[endpoint]; owner != tenant && duplicate {
+			return false, errors.New("memory: ambiguous security credential owner")
+		}
+	}
+	_, hadSecurity, err := s.securityLocked().Remove(endpoint)
+	if err != nil {
+		return false, err
+	}
+	hadOSCORE := s.oscore.Delete(tenant, endpoint)
+	return hadSecurity || hadOSCORE, nil
+}
+
 // PutCredentialSet writes both credentials under the device store lock.
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, params oscore.Params) (bool, error) {
 	s.mu.Lock()
@@ -17,6 +37,11 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 	}
 	if security.Endpoint != endpoint {
 		return false, errors.New("memory: invalid security credential")
+	}
+	for owner, records := range s.records {
+		if _, duplicate := records[endpoint]; owner != tenant && duplicate {
+			return false, errors.New("memory: ambiguous security credential owner")
+		}
 	}
 	key := oscoreKey{tenant, endpoint}
 	old, hadOSCORE := s.oscore.records[key]
