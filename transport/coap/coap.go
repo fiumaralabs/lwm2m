@@ -106,6 +106,7 @@ func (p *coapPeer) Guard(commit func() error) error {
 	return commit()
 }
 
+func (p *coapPeer) Context() context.Context  { return p.cc.Context() }
 func (p *coapPeer) Identity() server.Identity { return IdentityOf(p.cc.NetConn(), p.cc.RemoteAddr()) }
 func (p *coapPeer) RemoteAddr() net.Addr      { return p.cc.RemoteAddr() }
 func (p *coapPeer) Binding() string           { return p.binding }

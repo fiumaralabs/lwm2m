@@ -142,6 +142,13 @@ func NewSQLiteBindingStoreDB(db *sql.DB, retention ...time.Duration) (*SQLiteBin
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_pending_exchanges (exchange_id TEXT PRIMARY KEY, request_body BLOB NOT NULL, request_digest TEXT NOT NULL)`); err != nil {
 		return nil, err
 	}
+	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_uplink_receipts (
+ id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, identity_id TEXT NOT NULL,
+ exchange_key TEXT NOT NULL, operation TEXT NOT NULL, accepted_at INTEGER NOT NULL,
+ kind TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS admission_uplink_exchange ON admission_uplink_receipts(tenant_id,identity_id,exchange_key,accepted_at)`); err != nil {
+		return nil, err
+	}
 	return &SQLiteBindingStore{db: db, retention: d}, nil
 }
 

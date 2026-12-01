@@ -1159,6 +1159,27 @@ exchange after reopening the store preserves its request body, as tested in
 not establish automatic recovery of every Register retransmission after a
 server restart.
 
+The enabled hook also writes tenant-scoped `admission_uplink_receipts` for
+validated Send and successful, decodable Notify values on known observations
+from admitted authenticated identities. Rows contain an ID, tenant and identity
+keys, operation, acceptance timestamp, `existing_admission` kind and a hashed
+peer/MID exchange key; no payload, decision or reservation is stored. The daemon
+currently uses tenant `default`. Update, ordinary responses, initial Observe
+responses, stale/invalid notifications and restored NoSec exceptions are not
+message-accounting receipts. Without the hook the recorder is absent.
+
+A datagram MID (including zero) is deduplicated for 247 seconds from its first
+acceptance, across restart, within its tenant, identity and transport peer.
+Reuse after that boundary creates a new receipt; bindings without MIDs do not
+use this deduplication. Receipt persistence precedes success replies and event
+exposure. Send persistence failures return 5.03. CoAP Notify handlers retry
+persistence with rate-limited logging and withhold the empty ACK until durable
+acceptance; session cancellation stops the wait without sending an ACK. A
+storage outage therefore backpressures notification handlers rather than
+silently dropping accepted evidence, disconnecting or re-deciding the identity.
+Receipts evidence protocol acceptance, not completion of downstream asynchronous
+state/history/event projection; those effects are not in the receipt transaction.
+
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
 [`paths.json`](../admission/testdata/paths.json) describe the intended

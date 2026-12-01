@@ -238,13 +238,43 @@ func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active 
 // handleNotification processes a notification for a known observation;
 // others are ignored here (the CoAP binding answers them with Reset).
 func (s *Server) handleNotification(peer Peer, m *Message) {
+	session, retry := peer.(interface{ Context() context.Context })
+	var lastLog time.Time
+	for {
+		err := s.AcceptNotification(peer, m)
+		if err == nil {
+			return
+		}
+		if lastLog.IsZero() || time.Since(lastLog) >= time.Minute {
+			log.Printf("admission: notification persistence failed; withholding acknowledgement: %v", err)
+			lastLog = time.Now()
+		}
+		if !retry {
+			return
+		}
+		// Stay inside the binding's handler: go-coap must not generate/cache an
+		// empty ACK until acceptance is durable. Context cancellation suppresses
+		// its write, and the admitted identity is neither disconnected nor re-decided.
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-session.Context().Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+// AcceptNotification must complete before a binding acknowledges a Notify.
+// A persistence error leaves the sequence unchanged so a retransmission can retry.
+func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	ob, ok := s.obs.get(m.Token)
 	if !ok {
-		return
+		return nil
 	}
 	reg, ok := s.store.ByID(ob.RegistrationID)
 	if !ok {
-		return
+		return nil
 	}
 	if !s.admittedIngress(reg, peer.Identity()) {
 		now := time.Now()
@@ -257,32 +287,37 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 		if shouldLog {
 			log.Print("admission: dropped notification (rate limited)")
 		}
-		return
-	}
-	// Observe reordering (RFC 7641 §3.4): drop a notification older than the
-	// last one unless 128 s have passed.
-	if m.Observe != nil {
-		now := s.cfg.Now()
-		s.obs.mu.Lock()
-		stale := ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now)
-		if !stale {
-			ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
-		}
-		s.obs.mu.Unlock()
-		if stale {
-			return
-		}
+		return nil
 	}
 	base := lwm2m.Root
 	if !ob.Composite {
 		base = ob.Paths[0]
 	}
 	resp := s.decodeResponse(reg, m, ob.Prefix, base)
+	// Only successful, decodable Observe values are logical Notify traffic.
+	s.obs.mu.Lock()
+	now := s.cfg.Now()
+	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now) {
+		s.obs.mu.Unlock()
+		return nil
+	}
+	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
+		fresh, err := s.recordUplink(reg, peer, m, "notify")
+		if err != nil || !fresh {
+			s.obs.mu.Unlock()
+			return err
+		}
+	}
+	if m.Observe != nil {
+		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+	}
+	s.obs.mu.Unlock()
 	s.queues.wake(reg) // a notification means the client is awake (QM-03)
 	s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
 	if !resp.Success() {
 		s.obs.remove(ob.token) // an error notification ends the observation (RFC 7641 §3.2)
 	}
+	return nil
 }
 
 // KnownObservation reports whether a token belongs to an active
