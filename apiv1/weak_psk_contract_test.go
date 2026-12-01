@@ -31,6 +31,10 @@ func TestWeakPSKProvisioning(t *testing.T) {
 			if w.Code != 400 || !strings.Contains(w.Body.String(), "BS-10") {
 				t.Errorf("weak: %d %s", w.Code, w.Body.String())
 			}
+			w = deviceRequest(h, "PUT", path, body("a5e112b03c7789d42e50c981a693ff"))
+			if w.Code != 400 || !strings.Contains(w.Body.String(), "BS-10") {
+				t.Errorf("short: %d %s", w.Code, w.Body.String())
+			}
 			w = deviceRequest(h, "PUT", path, body("a5e112b03c7789d42e50c981a693ff06"))
 			if w.Code != 200 && w.Code != 201 && w.Code != 204 {
 				t.Errorf("strong: %d %s", w.Code, w.Body.String())
