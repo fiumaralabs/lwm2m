@@ -30,6 +30,7 @@ type Observation struct {
 	lastSeq uint32
 	lastAt  time.Time
 	haveSeq bool
+	seqMu   sync.Mutex
 }
 
 // observations indexes active observations by token.
@@ -295,23 +296,23 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	}
 	resp := s.decodeResponse(reg, m, ob.Prefix, base)
 	// Only successful, decodable Observe values are logical Notify traffic.
-	s.obs.mu.Lock()
+	ob.seqMu.Lock()
 	now := s.cfg.Now()
 	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now) {
-		s.obs.mu.Unlock()
+		ob.seqMu.Unlock()
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
 		fresh, err := s.recordUplink(reg, peer, m, "notify")
 		if err != nil || !fresh {
-			s.obs.mu.Unlock()
+			ob.seqMu.Unlock()
 			return err
 		}
 	}
 	if m.Observe != nil {
 		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
 	}
-	s.obs.mu.Unlock()
+	ob.seqMu.Unlock()
 	s.queues.wake(reg) // a notification means the client is awake (QM-03)
 	s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
 	if !resp.Success() {
