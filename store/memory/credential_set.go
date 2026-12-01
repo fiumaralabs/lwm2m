@@ -20,9 +20,12 @@ func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
 			return false, errors.New("memory: ambiguous security credential owner")
 		}
 	}
-	_, hadSecurity, err := s.securityLocked().Remove(endpoint)
+	old, hadSecurity, err := s.securityLocked().Remove(endpoint)
 	if err != nil {
 		return false, err
+	}
+	if hadSecurity {
+		s.revokeDTLSLocked(old)
 	}
 	hadOSCORE := s.oscore.Delete(tenant, endpoint)
 	return hadSecurity || hadOSCORE, nil
@@ -45,7 +48,7 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 	}
 	key := oscoreKey{tenant, endpoint}
 	old, hadOSCORE := s.oscore.records[key]
-	_, hadSecurity := s.securityLocked().ByEndpoint(endpoint)
+	oldSecurity, hadSecurity := s.securityLocked().ByEndpoint(endpoint)
 	if _, err := s.oscore.putLocked(tenant, endpoint, params); err != nil {
 		return false, err
 	}
@@ -56,6 +59,9 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 			delete(s.oscore.records, key)
 		}
 		return false, err
+	}
+	if hadSecurity {
+		s.revokeDTLSLocked(oldSecurity)
 	}
 	return hadSecurity || hadOSCORE, nil
 }

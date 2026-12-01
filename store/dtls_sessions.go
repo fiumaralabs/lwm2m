@@ -6,6 +6,8 @@ import (
 )
 
 // DTLSSession holds sensitive session key material bound to an identity.
+// Identity is namespaced as "psk:" + the PSK identity or "x509:" + the
+// certificate CN. This prevents cross-mode revocation collisions.
 // Storage is not encrypted: protect the database and backups.
 type DTLSSession struct {
 	ID, Secret []byte

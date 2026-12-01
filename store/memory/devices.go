@@ -21,6 +21,7 @@ type Devices struct {
 	records            map[string]map[string]store.Device
 	creates            map[string]map[string]store.DeviceCreateOutcome
 	security           *server.MemorySecurityStore
+	dtls               *DTLSSessions
 	oscore             OSCORECredentials
 	deviceSecurityHook func(string) error
 	bootstrapConfigs   map[string]map[string]json.RawMessage
@@ -117,8 +118,12 @@ func (s *Devices) Delete(tenant, ep string) error {
 			}
 		}
 	}
-	if _, _, err := s.securityLocked().Remove(ep); err != nil {
+	old, hadSecurity, err := s.securityLocked().Remove(ep)
+	if err != nil {
 		return err
+	}
+	if hadSecurity {
+		s.revokeDTLSLocked(old)
 	}
 	delete(s.records[tenant], ep)
 	s.oscore.Delete(tenant, ep)

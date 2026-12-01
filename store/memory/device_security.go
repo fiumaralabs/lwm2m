@@ -37,7 +37,14 @@ func copySecurity(v server.SecurityInfo) server.SecurityInfo {
 func (m memorySecurity) Put(v server.SecurityInfo) error {
 	m.devices.mu.Lock()
 	defer m.devices.mu.Unlock()
-	return m.devices.securityLocked().Put(copySecurity(v))
+	old, exists := m.devices.securityLocked().ByEndpoint(v.Endpoint)
+	if err := m.devices.securityLocked().Put(copySecurity(v)); err != nil {
+		return err
+	}
+	if exists {
+		m.devices.revokeDTLSLocked(old)
+	}
+	return nil
 }
 func (m memorySecurity) ByEndpoint(ep string) (server.SecurityInfo, bool) {
 	m.devices.mu.Lock()
@@ -55,6 +62,9 @@ func (m memorySecurity) Remove(ep string) (server.SecurityInfo, bool, error) {
 	m.devices.mu.Lock()
 	defer m.devices.mu.Unlock()
 	v, ok, err := m.devices.securityLocked().Remove(ep)
+	if err == nil && ok {
+		m.devices.revokeDTLSLocked(v)
+	}
 	return copySecurity(v), ok, err
 }
 func (m memorySecurity) All() []server.SecurityInfo {
