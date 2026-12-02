@@ -48,6 +48,7 @@ func TestRouter(t *testing.T) {
 			delete(got.Capabilities, "oscore")
 			delete(got.Capabilities, "est")
 			delete(got.Capabilities, "firmware")
+			delete(got.Capabilities, "uplink_receipts")
 			if !reflect.DeepEqual(got, opts) {
 				t.Fatalf("info=%+v", got)
 			}

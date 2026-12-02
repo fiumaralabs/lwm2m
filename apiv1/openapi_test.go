@@ -74,6 +74,7 @@ var openAPIRoutes = []struct {
 }{
 	{"GET", "/v1/openapi.json", "/v1/openapi.json", 200},
 	{"GET", "/v1/info", "/v1/info", 200},
+	{"GET", "/v1/uplink-receipts", "/v1/uplink-receipts", 404},
 	{"GET", "/v1/events", "/v1/events", 200},
 	{"GET", "/v1/devices", "/v1/devices", 200},
 	{"POST", "/v1/devices", "/v1/devices", 400},
