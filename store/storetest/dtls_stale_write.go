@@ -11,7 +11,7 @@ import (
 // DTLSStaleWrite reproduces a handshake completing after credential revocation.
 func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.SecurityStore, sessions store.DTLSSessionStore) {
 	t.Helper()
-	for _, action := range []string{"replace", "delete"} {
+	for _, action := range []string{"replace", "replace-same", "revoke", "delete", "delete-recreate"} {
 		t.Run(action, func(t *testing.T) {
 			endpoint := "stale-" + action
 			if _, err := devices.Create("tenant", store.Device{Endpoint: endpoint}); err != nil {
@@ -22,13 +22,30 @@ func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.Securit
 				t.Fatal(err)
 			}
 			session := store.DTLSSession{ID: []byte(endpoint), Secret: []byte("session"), Identity: "psk:" + endpoint, Expires: time.Now().Add(time.Hour)}
-			if action == "replace" {
-				credential.PSKKey = []byte("new")
+			switch action {
+			case "replace", "replace-same":
+				if action == "replace" {
+					credential.PSKKey = []byte("new")
+				}
 				if err := security.Put(credential); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := devices.Delete("tenant", endpoint); err != nil {
-				t.Fatal(err)
+			case "revoke":
+				if _, ok, err := security.Remove(endpoint); err != nil || !ok {
+					t.Fatalf("remove: ok=%v err=%v", ok, err)
+				}
+			case "delete", "delete-recreate":
+				if err := devices.Delete("tenant", endpoint); err != nil {
+					t.Fatal(err)
+				}
+				if action == "delete-recreate" {
+					if _, err := devices.Create("tenant", store.Device{Endpoint: endpoint}); err != nil {
+						t.Fatal(err)
+					}
+					if err := security.Put(credential); err != nil {
+						t.Fatal(err)
+					}
+				}
 			}
 			// Simulate the old handshake's delayed Set after revocation.
 			_ = sessions.Set(session)
