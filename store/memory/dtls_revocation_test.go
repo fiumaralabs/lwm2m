@@ -10,3 +10,8 @@ func TestDTLSRevocation(t *testing.T) {
 	d := &memory.Devices{}
 	storetest.DTLSRevocation(t, d, d.Security(), d.DTLSSessionStore())
 }
+
+func TestDTLSStaleWrite(t *testing.T) {
+	d := &memory.Devices{}
+	storetest.DTLSStaleWrite(t, d, d.Security(), d.DTLSSessionStore())
+}
