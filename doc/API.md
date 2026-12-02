@@ -596,7 +596,7 @@ And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`
 | `GET` | `/v1/devices/{ep}/credentials` | The credential without secrets: `{"psk": {"identity": "pump-7"}, "oscore": {"senderId": "...", "recipientId": "..."}, "updatedAt": "..."}` |
 | `DELETE` | `/v1/devices/{ep}/credentials` | Revoke: the credential, registration and session go together, except for the OSCORE limitation below. Event `credentials.revoked`. |
 
-**OSCORE limitation:** Credential replacement or deletion removes cached contexts for new exchanges, but does not revoke already in-flight exchanges or active observation notifications. Do not rely on this operation to terminate those exchanges. The daemon currently supports store-backed OSCORE lookup only with SQLite. Full revocation and memory-store coverage are tracked in [#496](https://github.com/fiumaralabs/lwm2m/issues/496).
+**OSCORE limitation:** Credential replacement or deletion removes cached contexts for new exchanges. Responses from old contexts are rejected if revocation completes before the transport accepts them; a response accepted earlier may still reach its caller afterward. Active observation notifications are not revoked. The daemon currently supports store-backed OSCORE lookup only with SQLite. Full revocation and memory-store coverage are tracked in [#496](https://github.com/fiumaralabs/lwm2m/issues/496).
 
 A PSK identity is unique within the deployment: a duplicate is 409 `duplicate_psk_identity`.
 

@@ -73,6 +73,8 @@ func TestOSCOREInFlightResponseRevoked(t *testing.T) {
 				t.Fatal(err)
 			}
 			addr, armed, held, release := udpGate(t, h.addr)
+			var releaseOnce sync.Once
+			defer releaseOnce.Do(func() { close(release) })
 			h.addr = addr
 			c := h.oscoreDevice(testclient.Config{Endpoint: "pump"}, cp)
 			r, err := c.Register(h.ctx)
@@ -102,7 +104,7 @@ func TestOSCOREInFlightResponseRevoked(t *testing.T) {
 			} else if err := o.Put("pump", clientParams("new").Reverse()); err != nil {
 				t.Fatal(err)
 			}
-			close(release)
+			releaseOnce.Do(func() { close(release) })
 			select {
 			case got := <-results:
 				if got.err == nil {
