@@ -47,6 +47,23 @@ func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.Securit
 					}
 				}
 			}
+			// A delayed old handshake must not overwrite a newer valid session.
+			if action == "replace" || action == "replace-same" || action == "delete-recreate" {
+				t.Run("preserve-current", func(t *testing.T) {
+					old := session
+					old.ID = []byte(endpoint + "-current")
+					current := old
+					current.Secret = []byte("new session")
+					if err := sessions.Set(current); err != nil {
+						t.Fatal(err)
+					}
+					_ = sessions.Set(old)
+					got, ok, err := sessions.Get(old.ID, time.Now())
+					if err != nil || !ok || string(got.Secret) != "new session" {
+						t.Fatalf("stale write overwrote current session: present=%v err=%v", ok, err)
+					}
+				})
+			}
 			// Simulate the old handshake's delayed Set after revocation.
 			_ = sessions.Set(session)
 			if _, ok, err := sessions.Get(session.ID, time.Now()); err != nil || ok {
