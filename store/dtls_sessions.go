@@ -25,6 +25,13 @@ type DTLSSessionStore interface {
 	DeleteIdentity(identity string) error
 }
 
+// BoundDTLSSessionStore binds a write to the snapshot captured with the handshake credential.
+// A false result means the credential, identity, device, or generation no longer matches.
+// Legacy Set is unbound and must not be used by a durable PSK listener.
+type BoundDTLSSessionStore interface {
+	SetBound(tenant, endpoint string, generation [16]byte, session DTLSSession) (bool, error)
+}
+
 func ValidateDTLSSession(s DTLSSession) error {
 	if len(s.ID) == 0 || len(s.Secret) == 0 || s.Identity == "" || s.Expires.IsZero() {
 		return ErrInvalidDTLSSession
