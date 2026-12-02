@@ -15,21 +15,85 @@ func (s *DTLSSessions) Set(e store.DTLSSession) error {
 	if err := store.ValidateDTLSSession(e); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`INSERT INTO dtls_sessions(id, secret, identity, expires_ns) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret, identity=excluded.identity, expires_ns=excluded.expires_ns`, e.ID, e.Secret, e.Identity, e.Expires.UnixNano())
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`DELETE FROM dtls_session_bindings WHERE id=?`, e.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec(`INSERT INTO dtls_sessions(id,secret,identity,expires_ns) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret,identity=excluded.identity,expires_ns=excluded.expires_ns`, e.ID, e.Secret, e.Identity, e.Expires.UnixNano()); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// validCredential matches the same single-tenant credential snapshot used by the handshake.
+const validCredential = `EXISTS (SELECT 1 FROM credential_generations g JOIN security sec ON sec.endpoint=g.endpoint
+ WHERE g.tenant=? AND g.endpoint=? AND g.generation=?
+ AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.endpoint=g.endpoint AND d.tenant<>g.tenant)
+ AND ((sec.psk_identity<>'' AND ?='psk:'||sec.psk_identity) OR (sec.x509 AND ?='x509:'||sec.endpoint)))`
+
+func (s *DTLSSessions) SetBound(tenant, endpoint string, generation [16]byte, e store.DTLSSession) (bool, error) {
+	if err := store.ValidateDTLSSession(e); err != nil {
+		return false, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	r, err := tx.Exec(`INSERT INTO dtls_sessions(id,secret,identity,expires_ns) SELECT ?,?,?,? WHERE `+validCredential+` ON CONFLICT(id) DO UPDATE SET secret=excluded.secret,identity=excluded.identity,expires_ns=excluded.expires_ns`, e.ID, e.Secret, e.Identity, e.Expires.UnixNano(), tenant, endpoint, generation[:], e.Identity, e.Identity)
+	if err != nil {
+		return false, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	if _, err = tx.Exec(`INSERT INTO dtls_session_bindings(id,tenant,endpoint,generation) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET tenant=excluded.tenant,endpoint=excluded.endpoint,generation=excluded.generation`, e.ID, tenant, endpoint, generation[:]); err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 func (s *DTLSSessions) Get(id []byte, now time.Time) (store.DTLSSession, bool, error) {
-	// Pruning first ensures expired records are never returned, including at the boundary.
-	if _, err := s.db.Exec(`DELETE FROM dtls_sessions WHERE id=? AND expires_ns<=?`, id, now.UnixNano()); err != nil {
+	return s.get(id, now, false)
+}
+func (s *DTLSSessions) GetBound(id []byte, now time.Time) (store.DTLSSession, bool, error) {
+	return s.get(id, now, true)
+}
+func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return store.DTLSSession{}, false, err
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec(`DELETE FROM dtls_sessions WHERE id=? AND (expires_ns<=? OR EXISTS (
+ SELECT 1 FROM dtls_session_bindings b WHERE b.id=dtls_sessions.id AND NOT EXISTS (
+ SELECT 1 FROM credential_generations g JOIN security sec ON sec.endpoint=g.endpoint
+ WHERE g.tenant=b.tenant AND g.endpoint=b.endpoint AND g.generation=b.generation
+ AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.endpoint=g.endpoint AND d.tenant<>g.tenant)
+ AND ((sec.psk_identity<>'' AND dtls_sessions.identity='psk:'||sec.psk_identity) OR (sec.x509 AND dtls_sessions.identity='x509:'||sec.endpoint)))))`, id, now.UnixNano())
+	if err != nil {
 		return store.DTLSSession{}, false, err
 	}
 	var e store.DTLSSession
 	var ns int64
-	err := s.db.QueryRow(`SELECT id, secret, identity, expires_ns FROM dtls_sessions WHERE id=? AND expires_ns>?`, id, now.UnixNano()).Scan(&e.ID, &e.Secret, &e.Identity, &ns)
+	err = tx.QueryRow(`SELECT id,secret,identity,expires_ns FROM dtls_sessions WHERE id=? AND (?=0 OR EXISTS (SELECT 1 FROM dtls_session_bindings b WHERE b.id=dtls_sessions.id))`, id, requireBound).Scan(&e.ID, &e.Secret, &e.Identity, &ns)
 	if errors.Is(err, sql.ErrNoRows) {
+		if err = tx.Commit(); err != nil {
+			return store.DTLSSession{}, false, err
+		}
 		return store.DTLSSession{}, false, nil
 	}
 	if err != nil {
+		return store.DTLSSession{}, false, err
+	}
+	if err = tx.Commit(); err != nil {
 		return store.DTLSSession{}, false, err
 	}
 	e.Expires = time.Unix(0, ns)
