@@ -146,10 +146,6 @@ func (c *Conn) HandshakeContext(ctx context.Context) error {
 		return net.ErrClosed
 	default:
 	}
-	if st, ok := c.Conn.ConnectionState(); ok && c.onHandshake != nil {
-		c.handshakeOnce.Do(func() { c.onHandshake(c.pc, string(st.IdentityHint)) })
-	}
-	c.pc.d.handshakeComplete(c.pc)
 	if st, ok := c.Conn.ConnectionState(); ok && c.sessions != nil && len(st.SessionID) > 0 {
 		if len(st.IdentityHint) > 0 {
 			c.sessions.setIdentity(st.SessionID, st.IdentityHint)
@@ -159,6 +155,10 @@ func (c *Conn) HandshakeContext(ctx context.Context) error {
 			c.mu.Unlock()
 		}
 	}
+	if st, ok := c.ConnectionState(); ok && c.onHandshake != nil {
+		c.handshakeOnce.Do(func() { c.onHandshake(c.pc, string(st.IdentityHint)) })
+	}
+	c.pc.d.handshakeComplete(c.pc)
 	return nil
 }
 
