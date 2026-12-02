@@ -1168,20 +1168,29 @@ currently uses tenant `default`. Update, ordinary responses, initial Observe
 responses, stale/invalid notifications and restored NoSec exceptions are not
 message-accounting receipts. Without the hook the recorder is absent.
 
-A datagram MID (including zero) is deduplicated for 247 seconds from its first
-acceptance, across restart, within its tenant, identity and transport peer.
-Reuse after that boundary creates a new receipt; bindings without MIDs do not
-use this deduplication. The daemon attempts receipt persistence before success
-replies and event exposure. After at most three attempts with a five-second
-SQLite context, a failure is logged and increments the process-local
-`lwm2m_admission_receipt_persist_failures_total` counter. Send is rejected with
-Service Unavailable; Notify currently fails open and is processed without a
-receipt. The SQLite context also applies while waiting for the receipt-store
-mutex, but does not guarantee a five-second bound on the entire handler.
-Receipts can therefore undercount accepted notifications during storage failures.
-This does not disconnect or re-decide an admitted identity. Receipts evidence
-protocol acceptance, not completion of downstream asynchronous state/history/event
-projection; those effects are not in the receipt transaction.
+A datagram MID (including zero) with a persisted receipt is deduplicated for
+247 seconds from its first acceptance, across restart, within its tenant,
+identity and transport peer. Reuse after that boundary creates a new receipt;
+bindings without MIDs do not use this deduplication. The daemon's effect
+recorder checks for a receipt,
+runs the Send or Notify effect, then attempts to record the receipt. A receipt
+lookup or write failure is logged and increments the process-local
+`lwm2m_admission_receipt_persist_failures_total` counter; the effect still runs
+and the message can be accepted without a receipt. Receipts can therefore
+undercount accepted messages. A retry after an effect but before its receipt is
+committed can repeat the effect, including after a crash. Existing receipts do
+not recover effects lost before this ordering was introduced.
+
+The separate `RecordUplink` path retries receipt writes at most three times with
+a five-second SQLite context. On failure it rejects Send with Service Unavailable
+and allows Notify without a receipt. SQLite `RecordUplink` checks the context
+while waiting for its mutex and after acquiring it. Neither this context nor the
+effect recorder's context bounds the entire handler, including its earlier lock
+wait. Notify's CoAP acknowledgement may precede receipt persistence.
+
+These failures do not disconnect or re-decide an admitted identity. Effects and
+receipts are not committed atomically, and a receipt does not establish completion
+of downstream asynchronous state/history/event projection.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
