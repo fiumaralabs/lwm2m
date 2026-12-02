@@ -1159,6 +1159,41 @@ exchange after reopening the store preserves its request body, as tested in
 not establish automatic recovery of every Register retransmission after a
 server restart.
 
+The enabled hook also writes tenant-scoped `admission_uplink_receipts` for
+validated Send and successful, decodable Notify values on known observations
+from admitted authenticated identities. Rows contain an ID, tenant and identity
+keys, operation, acceptance timestamp, receipt kind and a hashed
+peer/MID exchange key; no payload, decision or reservation is stored. The daemon
+currently uses tenant `default`. Update, ordinary responses, initial Observe
+responses, stale/invalid notifications and restored NoSec exceptions are not
+message-accounting receipts. Without the hook the recorder is absent.
+
+A datagram MID (including zero) with a persisted receipt is deduplicated for
+247 seconds from its first acceptance, across restart, within its tenant,
+identity and transport peer. Reuse after that boundary creates a new receipt;
+bindings without MIDs do not use this deduplication. The daemon's effect
+recorder checks for a receipt,
+runs the Send or Notify effect, then attempts to record the receipt. A receipt
+lookup or write failure is logged and increments the process-local
+`lwm2m_admission_receipt_persist_failures_total` counter; the effect still runs
+and the message can be accepted without a receipt. Receipts can therefore
+undercount accepted messages. A retry after an effect but before its receipt is
+committed can repeat the effect, including after a crash. Older
+`existing_admission` receipts do not prove an effect ran: a retransmission
+replays the effect and records an `effect_completed` receipt. This can repeat
+effects that had already run under the older ordering.
+
+The separate `RecordUplink` path retries receipt writes at most three times with
+a five-second SQLite context. On failure it rejects Send with Service Unavailable
+and allows Notify without a receipt. SQLite `RecordUplink` checks the context
+while waiting for its mutex and after acquiring it. Neither this context nor the
+effect recorder's context bounds the entire handler, including its earlier lock
+wait. Notify's CoAP acknowledgement may precede receipt persistence.
+
+These failures do not disconnect or re-decide an admitted identity. Effects and
+receipts are not committed atomically, and a receipt does not establish completion
+of downstream asynchronous state/history/event projection.
+
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
 [`paths.json`](../admission/testdata/paths.json) describe the intended
@@ -1245,6 +1280,9 @@ implemented, cannot bypass authentication, invalid decisions or durable
 receipt requirements.
 
 ### Durable acceptance evidence
+
+The fail-open Send/Notify receipts implemented above do not satisfy the
+following stronger proposed completeness contract during storage failures.
 
 The proposed contract would give each authenticated accepted Register,
 Update, Send or Notify a durable exchange ID and receipt, including subsequent exchanges of

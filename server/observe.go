@@ -30,6 +30,7 @@ type Observation struct {
 	lastSeq uint32
 	lastAt  time.Time
 	haveSeq bool
+	seqMu   sync.Mutex
 }
 
 // observations indexes active observations by token.
@@ -238,13 +239,21 @@ func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active 
 // handleNotification processes a notification for a known observation;
 // others are ignored here (the CoAP binding answers them with Reset).
 func (s *Server) handleNotification(peer Peer, m *Message) {
+	if err := s.AcceptNotification(peer, m); err != nil {
+		log.Printf("admission: notification processing failed: %v", err)
+	}
+}
+
+// AcceptNotification must complete before a binding acknowledges a Notify.
+// A persistence error leaves the sequence unchanged so a retransmission can retry.
+func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	ob, ok := s.obs.get(m.Token)
 	if !ok {
-		return
+		return nil
 	}
 	reg, ok := s.store.ByID(ob.RegistrationID)
 	if !ok {
-		return
+		return nil
 	}
 	if !s.admittedIngress(reg, peer.Identity()) {
 		now := time.Now()
@@ -257,32 +266,51 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 		if shouldLog {
 			log.Print("admission: dropped notification (rate limited)")
 		}
-		return
-	}
-	// Observe reordering (RFC 7641 §3.4): drop a notification older than the
-	// last one unless 128 s have passed.
-	if m.Observe != nil {
-		now := s.cfg.Now()
-		s.obs.mu.Lock()
-		stale := ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now)
-		if !stale {
-			ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
-		}
-		s.obs.mu.Unlock()
-		if stale {
-			return
-		}
+		return nil
 	}
 	base := lwm2m.Root
 	if !ob.Composite {
 		base = ob.Paths[0]
 	}
 	resp := s.decodeResponse(reg, m, ob.Prefix, base)
+	// Only successful, decodable Observe values are logical Notify traffic.
+	ob.seqMu.Lock()
+	now := s.cfg.Now()
+	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now) {
+		ob.seqMu.Unlock()
+		return nil
+	}
+	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
+		if recorder, ok := s.store.(UplinkEffectRecorder); ok {
+			unlocked := false
+			_, err := recorder.ProcessUplink(reg, peer, m, "notify", now, func() {
+				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+				ob.seqMu.Unlock()
+				unlocked = true
+				s.queues.wake(reg)
+				s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
+			})
+			if !unlocked {
+				ob.seqMu.Unlock()
+			}
+			return err
+		}
+		fresh, err := s.recordUplink(reg, peer, m, "notify")
+		if err != nil || !fresh {
+			ob.seqMu.Unlock()
+			return err
+		}
+	}
+	if m.Observe != nil {
+		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+	}
+	ob.seqMu.Unlock()
 	s.queues.wake(reg) // a notification means the client is awake (QM-03)
 	s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
 	if !resp.Success() {
 		s.obs.remove(ob.token) // an error notification ends the observation (RFC 7641 §3.2)
 	}
+	return nil
 }
 
 // KnownObservation reports whether a token belongs to an active

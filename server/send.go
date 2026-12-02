@@ -46,6 +46,23 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			return replyCode(codes.NotFound) // SEND-02: object (instance) not registered
 		}
 	}
+	if _, ok := s.store.(UplinkEffectRecorder); ok {
+		err := s.processUplink(reg, peer, m, "send", func() {
+			s.queues.wake(reg)
+			s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
+		})
+		if err != nil {
+			return replyCode(codes.ServiceUnavailable)
+		}
+		return replyCode(codes.Changed)
+	}
+	fresh, err := s.recordUplink(reg, peer, m, "send")
+	if err != nil {
+		return replyCode(codes.ServiceUnavailable)
+	}
+	if !fresh {
+		return replyCode(codes.Changed)
+	}
 	return reply{msg: status(codes.Changed), after: func() {
 		s.queues.wake(reg)
 		s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})

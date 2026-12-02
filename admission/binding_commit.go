@@ -95,7 +95,9 @@ func (s *SQLiteBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 	if effect == nil {
 		return errors.New("admission: nil effect")
 	}
-	s.mu.Lock()
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	var tx *sql.Tx
 	var result sql.Result
@@ -182,7 +184,9 @@ func (s *SQLiteBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 // boundary. A minimal per-exchange tombstone is kept forever, so storage
 // grows by one small row per exchange. Legacy rows without expiry are retained.
 func (s *SQLiteBindingStore) Prune(ctx context.Context, now time.Time) error {
-	s.mu.Lock()
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return err
+	}
 	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

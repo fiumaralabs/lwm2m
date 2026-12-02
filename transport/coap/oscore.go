@@ -456,6 +456,12 @@ func (p *oscorePeer) Identity() server.Identity {
 	return id
 }
 
+func (p *oscorePeer) Context() context.Context {
+	if session, ok := p.base.(interface{ Context() context.Context }); ok {
+		return session.Context()
+	}
+	return context.Background()
+}
 func (p *oscorePeer) RemoteAddr() net.Addr { return p.base.RemoteAddr() }
 func (p *oscorePeer) Binding() string      { return p.base.Binding() }
 
@@ -511,6 +517,7 @@ func CoAPMessage(m *server.Message) (message.Message, error) {
 // MessageFromCoAP is the inverse of CoAPMessage.
 func MessageFromCoAP(m message.Message) (*server.Message, error) {
 	pm := pool.NewMessage(context.Background())
+	pm.SetMessageID(m.MessageID)
 	pm.SetToken(m.Token)
 	return poolFromMessage(pm, m)
 }
