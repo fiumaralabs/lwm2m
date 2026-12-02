@@ -32,12 +32,20 @@ func (s deviceOSCORE) Get(tenant, endpoint string) (store.OSCORECredential, bool
 func (s deviceOSCORE) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
 	s.devices.mu.Lock()
 	defer s.devices.mu.Unlock()
-	return s.devices.oscore.Put(tenant, endpoint, p)
+	existed, err := s.devices.oscore.Put(tenant, endpoint, p)
+	if err == nil {
+		s.devices.bumpCredentialLocked(tenant, endpoint)
+	}
+	return existed, err
 }
 func (s deviceOSCORE) Delete(tenant, endpoint string) bool {
 	s.devices.mu.Lock()
 	defer s.devices.mu.Unlock()
-	return s.devices.oscore.Delete(tenant, endpoint)
+	ok := s.devices.oscore.Delete(tenant, endpoint)
+	if ok {
+		s.devices.bumpCredentialLocked(tenant, endpoint)
+	}
+	return ok
 }
 func (s deviceOSCORE) All() []store.OSCORECredentialRecord {
 	s.devices.mu.RLock()

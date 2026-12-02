@@ -28,6 +28,9 @@ func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
 		s.revokeDTLSLocked(old)
 	}
 	hadOSCORE := s.oscore.Delete(tenant, endpoint)
+	if hadSecurity || hadOSCORE {
+		s.bumpCredentialLocked(tenant, endpoint)
+	}
 	return hadSecurity || hadOSCORE, nil
 }
 
@@ -63,5 +66,6 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 	if hadSecurity {
 		s.revokeDTLSLocked(oldSecurity)
 	}
+	s.bumpCredentialLocked(tenant, endpoint)
 	return hadSecurity || hadOSCORE, nil
 }
