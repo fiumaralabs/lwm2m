@@ -67,6 +67,19 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		if count != 0 {
 			return false, nil
 		}
+		if kind == "effect_completed" {
+			result, err := tx.ExecContext(ctx, `UPDATE admission_uplink_receipts SET kind='effect_completed' WHERE id=(SELECT id FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1)`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano())
+			if err != nil {
+				return false, err
+			}
+			updated, err := result.RowsAffected()
+			if err != nil {
+				return false, err
+			}
+			if updated != 0 {
+				return true, tx.Commit()
+			}
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind) VALUES (?,?,?,?,?,?)`, tenant, identity, exchange, operation, at.UnixNano(), kind)
 	if err != nil {

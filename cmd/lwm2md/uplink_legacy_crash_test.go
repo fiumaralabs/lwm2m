@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -51,12 +52,28 @@ func TestLegacySendReceiptBeforeEffectRestart(t *testing.T) {
 	}
 	stop()
 	_, s, stop := start()
-	defer stop()
 	for i := 0; i < 2; i++ {
 		resp, after := s.HandleUplink(peer, msg)
 		after()
 		if resp.Code != codes.Changed || events != 1 {
 			t.Fatalf("retransmission %d response=%v events=%d, want one SendReceived", i, resp.Code, events)
 		}
+	}
+	stop()
+	_, s, stop = start()
+	defer stop()
+	resp, after := s.HandleUplink(peer, msg)
+	after()
+	if resp.Code != codes.Changed || events != 1 {
+		t.Fatalf("restart retransmission response=%v events=%d", resp.Code, events)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var count int
+	if err := db.QueryRow(`SELECT count(*) FROM admission_uplink_receipts WHERE operation='send'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("receipt count=%d, want 1; err=%v", count, err)
 	}
 }
