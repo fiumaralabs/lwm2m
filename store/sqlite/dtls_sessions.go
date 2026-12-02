@@ -61,6 +61,12 @@ func (s *DTLSSessions) SetBound(tenant, endpoint string, generation [16]byte, e 
 	return true, nil
 }
 func (s *DTLSSessions) Get(id []byte, now time.Time) (store.DTLSSession, bool, error) {
+	return s.get(id, now, false)
+}
+func (s *DTLSSessions) GetBound(id []byte, now time.Time) (store.DTLSSession, bool, error) {
+	return s.get(id, now, true)
+}
+func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return store.DTLSSession{}, false, err
@@ -77,7 +83,7 @@ func (s *DTLSSessions) Get(id []byte, now time.Time) (store.DTLSSession, bool, e
 	}
 	var e store.DTLSSession
 	var ns int64
-	err = tx.QueryRow(`SELECT id,secret,identity,expires_ns FROM dtls_sessions WHERE id=?`, id).Scan(&e.ID, &e.Secret, &e.Identity, &ns)
+	err = tx.QueryRow(`SELECT id,secret,identity,expires_ns FROM dtls_sessions WHERE id=? AND (?=0 OR EXISTS (SELECT 1 FROM dtls_session_bindings b WHERE b.id=dtls_sessions.id))`, id, requireBound).Scan(&e.ID, &e.Secret, &e.Identity, &ns)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err = tx.Commit(); err != nil {
 			return store.DTLSSession{}, false, err

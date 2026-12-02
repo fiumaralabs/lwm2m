@@ -13,6 +13,15 @@ func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.Securit
 	snapshot := devices.(store.CredentialSnapshots)
 	bound := sessions.(store.BoundDTLSSessionStore)
 	t.Helper()
+	t.Run("unbound-session-is-not-validated", func(t *testing.T) {
+		e := store.DTLSSession{ID: []byte("legacy"), Secret: []byte("secret"), Identity: "psk:legacy", Expires: time.Now().Add(time.Hour)}
+		if err := sessions.Set(e); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := bound.GetBound(e.ID, time.Now()); err != nil || ok {
+			t.Fatalf("unbound session accepted: present=%v err=%v", ok, err)
+		}
+	})
 	for _, action := range []string{"replace", "replace-same", "revoke", "delete", "delete-recreate"} {
 		t.Run(action, func(t *testing.T) {
 			endpoint := "stale-" + action
@@ -31,7 +40,7 @@ func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.Securit
 			if wrote, err := bound.SetBound("tenant", endpoint, generation, session); err != nil || !wrote {
 				t.Fatalf("current write: wrote=%v err=%v", wrote, err)
 			}
-			if _, present, err := sessions.Get(session.ID, time.Now()); err != nil || !present {
+			if _, present, err := bound.GetBound(session.ID, time.Now()); err != nil || !present {
 				t.Fatalf("current read: present=%v err=%v", present, err)
 			}
 			switch action {
@@ -63,11 +72,48 @@ func DTLSStaleWrite(t *testing.T, devices store.Devices, security server.Securit
 			if wrote, err := bound.SetBound("tenant", endpoint, generation, session); err != nil || wrote {
 				t.Fatalf("stale write: wrote=%v err=%v", wrote, err)
 			}
-			if _, ok, err := sessions.Get(session.ID, time.Now()); err != nil || ok {
+			if _, ok, err := bound.GetBound(session.ID, time.Now()); err != nil || ok {
 				t.Fatalf("stale session was not rejected: present=%v err=%v", ok, err)
 			}
 		})
 	}
+	t.Run("validated-read-prunes-ambiguous-generation", func(t *testing.T) {
+		ep := "ambiguous"
+		if _, err := devices.Create("tenant", store.Device{Endpoint: ep}); err != nil {
+			t.Fatal(err)
+		}
+		if err := security.Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: ep, PSKKey: []byte("key")}); err != nil {
+			t.Fatal(err)
+		}
+		_, gen, ok, err := snapshot.CredentialSnapshot("tenant", ep)
+		if err != nil || !ok {
+			t.Fatalf("snapshot: %v %v", ok, err)
+		}
+		e := store.DTLSSession{ID: []byte(ep), Secret: []byte("secret"), Identity: "psk:" + ep, Expires: time.Now().Add(time.Hour)}
+		e.Identity = "psk:not-the-device"
+		if wrote, err := bound.SetBound("tenant", ep, gen, e); err != nil || wrote {
+			t.Fatalf("wrong identity write: %v %v", wrote, err)
+		}
+		e.Identity = "psk:" + ep
+		if wrote, err := bound.SetBound("tenant", ep, gen, e); err != nil || !wrote {
+			t.Fatalf("write: %v %v", wrote, err)
+		}
+		if _, ok, err := bound.GetBound(e.ID, e.Expires); err != nil || ok {
+			t.Fatalf("expired read: %v %v", ok, err)
+		}
+		if wrote, err := bound.SetBound("tenant", ep, gen, e); err != nil || !wrote {
+			t.Fatalf("rewrite: %v %v", wrote, err)
+		}
+		if _, err := devices.Create("other", store.Device{Endpoint: ep}); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok, err := bound.GetBound(e.ID, time.Now()); err != nil || ok {
+			t.Fatalf("ambiguous read: %v %v", ok, err)
+		}
+		if _, ok, err := sessions.Get(e.ID, time.Now()); err != nil || ok {
+			t.Fatalf("pruned session returned: %v %v", ok, err)
+		}
+	})
 	t.Run("old-cannot-overwrite-new", func(t *testing.T) {
 		ep := "overwrite"
 		if _, err := devices.Create("tenant", store.Device{Endpoint: ep}); err != nil {
