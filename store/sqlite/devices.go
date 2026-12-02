@@ -343,6 +343,9 @@ func (s *Devices) migrate() error {
 	if _, err = tx.Exec(dtlsSessionsMigration); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(credentialGenerationMigration); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 func (s *Devices) Close() error { return s.db.Close() }

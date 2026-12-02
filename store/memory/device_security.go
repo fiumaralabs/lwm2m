@@ -44,6 +44,7 @@ func (m memorySecurity) Put(v server.SecurityInfo) error {
 	if exists {
 		m.devices.revokeDTLSLocked(old)
 	}
+	m.devices.bumpEndpointLocked(v.Endpoint)
 	return nil
 }
 func (m memorySecurity) ByEndpoint(ep string) (server.SecurityInfo, bool) {
@@ -64,6 +65,7 @@ func (m memorySecurity) Remove(ep string) (server.SecurityInfo, bool, error) {
 	v, ok, err := m.devices.securityLocked().Remove(ep)
 	if err == nil && ok {
 		m.devices.revokeDTLSLocked(v)
+		m.devices.bumpEndpointLocked(ep)
 	}
 	return copySecurity(v), ok, err
 }

@@ -23,6 +23,7 @@ type Devices struct {
 	security           *server.MemorySecurityStore
 	dtls               *DTLSSessions
 	oscore             OSCORECredentials
+	generations        map[oscoreKey][16]byte
 	deviceSecurityHook func(string) error
 	bootstrapConfigs   map[string]map[string]json.RawMessage
 	replayMu           sync.Mutex
@@ -62,6 +63,7 @@ func (s *Devices) createLocked(tenant string, d store.Device) (store.Device, err
 		d.Labels = map[string]string{}
 	}
 	s.records[tenant][d.Endpoint] = clone(d)
+	s.bumpCredentialLocked(tenant, d.Endpoint)
 	return clone(d), nil
 }
 func (s *Devices) Get(tenant, ep string) (store.Device, error) {
@@ -126,6 +128,7 @@ func (s *Devices) Delete(tenant, ep string) error {
 		s.revokeDTLSLocked(old)
 	}
 	delete(s.records[tenant], ep)
+	delete(s.generations, oscoreKey{tenant, ep})
 	s.oscore.Delete(tenant, ep)
 	return nil
 }
