@@ -60,7 +60,7 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := testclient.New(testclient.Config{Endpoint: "sender"})
+			c := testclient.New(testclient.Config{Endpoint: "sender", DisableBlockwise: true})
 			defer c.Close()
 			p := lwm2m.MustParsePath("/3303/0/5700")
 			c.Set(p, lwm2m.Float(19.5))
@@ -274,6 +274,28 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			}
 			if len(events) != 1 || len(values) != 1 || string(values[0].Value) != `"admitted"` {
 				t.Fatalf("admitted notify effects: events=%+v values=%+v", events, values)
+			}
+			// An identical retransmission is filtered before receipt lookup. The
+			// newer sequence with the same MID probes the transport's MID handling.
+			for _, n := range []struct {
+				seq  uint32
+				mid  uint16
+				want int
+			}{{1000, 62000, 2}, {1000, 62000, 2}, {1001, 62000, 2}, {1002, 62001, 3}} {
+				result, err := c.NotifyRawMID(ctx, req.Token, n.seq, n.mid, lwm2m.FormatText, []byte("wire"))
+				if err != nil || result != testclient.NotifyAcked {
+					t.Fatalf("notify seq=%d mid=%d: %v %v", n.seq, n.mid, result, err)
+				}
+				if got := countReceipts("notify"); got != n.want {
+					t.Fatalf("notify seq=%d mid=%d: receipts=%d want %d", n.seq, n.mid, got, n.want)
+				}
+			}
+			for i := 0; i < 2; i++ {
+				select {
+				case <-received:
+				case <-ctx.Done():
+					t.Fatal("wire notification webhook not delivered")
+				}
 			}
 			// Simulate a persistent receipt database failure after admission.
 			// Effects are fail-open if the receipt database is unavailable.
