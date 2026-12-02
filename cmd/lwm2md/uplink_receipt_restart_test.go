@@ -164,6 +164,11 @@ func TestDaemonSQLiteReceiptRestart(t *testing.T) {
 	if n := count(); n != 1 {
 		t.Fatalf("first receipt count=%d, want 1", n)
 	}
+	// Retransmit the identical confirmable datagram before restarting, too.
+	send(c)
+	if n := count(); n != 1 {
+		t.Fatalf("same-session retransmission receipt count=%d, want 1", n)
+	}
 	stop(first)
 	c.Close()
 	second := start()
