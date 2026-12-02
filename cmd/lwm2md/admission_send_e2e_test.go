@@ -276,12 +276,11 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatalf("admitted notify effects: events=%+v values=%+v", events, values)
 			}
 			// Simulate a persistent receipt database failure after admission.
-			// Send is rejected until the receipt can be persisted. Notify remains
-			// fail-open pending transport-level acknowledgement handling.
+			// Effects are fail-open if the receipt database is unavailable.
 			if err := hook.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.ServiceUnavailable {
+			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.Changed {
 				t.Fatalf("Send during receipt failure: %+v %v", res, err)
 			}
 			if _, err := c.NotifyRaw(ctx, req.Token, lwm2m.FormatText, []byte("fail-open")); err != nil {

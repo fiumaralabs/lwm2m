@@ -25,6 +25,7 @@ func TestSendReceiptCrashBeforeEffect(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := 0
+	crash := true
 	start := func() (*server.Server, func()) {
 		devices, err := sqlite.Open(path)
 		if err != nil {
@@ -37,6 +38,9 @@ func TestSendReceiptCrashBeforeEffect(t *testing.T) {
 		st := newAdmittingRegistrations(devices.Registrations(), hook)
 		s := server.New(server.Config{Store: st, OnEvent: func(e server.Event) {
 			if _, ok := e.(server.SendReceived); ok {
+				if crash {
+					panic("crash before effect")
+				}
 				events++
 			}
 		}})
@@ -47,12 +51,17 @@ func TestSendReceiptCrashBeforeEffect(t *testing.T) {
 	msg := &server.Message{Code: codes.POST, Path: "/dp", Format: &cf, MessageID: &mid, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
 	peer := receiptPeer{id: id}
 	s, stop := start()
-	resp, _ := s.HandleUplink(peer, msg)
-	if resp.Code != codes.Changed || events != 0 {
-		t.Fatalf("first response=%v events=%d", resp.Code, events)
-	}
-	// Simulate process death at the boundary, before invoking the callback.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("expected interrupted effect")
+			}
+		}()
+		s.HandleUplink(peer, msg)
+	}()
+	// Simulate process death while the effect is running, before receipt commit.
 	stop()
+	crash = false
 	s, stop = start()
 	defer stop()
 	resp, after := s.HandleUplink(peer, msg)

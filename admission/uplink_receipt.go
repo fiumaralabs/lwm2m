@@ -6,6 +6,16 @@ import (
 	"time"
 )
 
+// HasUplink reports a previously completed exchange within its lifetime.
+func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, exchange string, at time.Time) (bool, error) {
+	if exchange == "" {
+		return false, nil
+	}
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&count)
+	return count != 0, err
+}
+
 // RecordUplink commits generic acceptance evidence. The exchange key is scoped
 // to the authenticated peer and MID, never a payload or credential. Empty keys
 // denote bindings without MIDs and are intentionally not deduplicated.

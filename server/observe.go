@@ -281,6 +281,20 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
+		if recorder, ok := s.store.(UplinkEffectRecorder); ok {
+			unlocked := false
+			_, err := recorder.ProcessUplink(reg, peer, m, "notify", now, func() {
+				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+				ob.seqMu.Unlock()
+				unlocked = true
+				s.queues.wake(reg)
+				s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
+			})
+			if !unlocked {
+				ob.seqMu.Unlock()
+			}
+			return err
+		}
 		fresh, err := s.recordUplink(reg, peer, m, "notify")
 		if err != nil || !fresh {
 			ob.seqMu.Unlock()

@@ -27,6 +27,7 @@ type admittingRegistrations struct {
 	*sqlite.Registrations
 	hook             *admissionHook
 	mu               sync.Mutex
+	uplinkLocks      [64]sync.Mutex
 	pending          map[[32]byte]pendingRegister
 	restoredNoSec    map[string]string
 	restoredFallback map[string]struct{}
