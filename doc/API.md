@@ -1162,7 +1162,7 @@ server restart.
 The enabled hook also writes tenant-scoped `admission_uplink_receipts` for
 validated Send and successful, decodable Notify values on known observations
 from admitted authenticated identities. Rows contain an ID, tenant and identity
-keys, operation, acceptance timestamp, `existing_admission` kind and a hashed
+keys, operation, acceptance timestamp, receipt kind and a hashed
 peer/MID exchange key; no payload, decision or reservation is stored. The daemon
 currently uses tenant `default`. Update, ordinary responses, initial Observe
 responses, stale/invalid notifications and restored NoSec exceptions are not
@@ -1178,8 +1178,10 @@ lookup or write failure is logged and increments the process-local
 `lwm2m_admission_receipt_persist_failures_total` counter; the effect still runs
 and the message can be accepted without a receipt. Receipts can therefore
 undercount accepted messages. A retry after an effect but before its receipt is
-committed can repeat the effect, including after a crash. Existing receipts do
-not recover effects lost before this ordering was introduced.
+committed can repeat the effect, including after a crash. Older
+`existing_admission` receipts do not prove an effect ran: a retransmission
+replays the effect and records an `effect_completed` receipt. This can repeat
+effects that had already run under the older ordering.
 
 The separate `RecordUplink` path retries receipt writes at most three times with
 a five-second SQLite context. On failure it rejects Send with Service Unavailable

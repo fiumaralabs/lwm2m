@@ -12,7 +12,7 @@ func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, ex
 		return false, nil
 	}
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='effect_completed'`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&count)
 	return count != 0, err
 }
 
@@ -20,6 +20,16 @@ func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, ex
 // to the authenticated peer and MID, never a payload or credential. Empty keys
 // denote bindings without MIDs and are intentionally not deduplicated.
 func (s *SQLiteBindingStore) RecordUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time) (bool, error) {
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, "existing_admission")
+}
+
+// RecordCompletedUplink records an effect that has already run. Older rows do
+// not prove completion and must not suppress a retransmission.
+func (s *SQLiteBindingStore) RecordCompletedUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time) (bool, error) {
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, "effect_completed")
+}
+
+func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time, kind string) (bool, error) {
 	if tenant == "" || identity == "" || (operation != "send" && operation != "notify") {
 		return false, errors.New("admission: invalid uplink receipt")
 	}
@@ -50,7 +60,7 @@ func (s *SQLiteBindingStore) RecordUplink(ctx context.Context, tenant, identity,
 	}
 	if exchange != "" {
 		var count int
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&count)
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind=?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano(), kind).Scan(&count)
 		if err != nil {
 			return false, err
 		}
@@ -58,7 +68,7 @@ func (s *SQLiteBindingStore) RecordUplink(ctx context.Context, tenant, identity,
 			return false, nil
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind) VALUES (?,?,?,?,?,'existing_admission')`, tenant, identity, exchange, operation, at.UnixNano())
+	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind) VALUES (?,?,?,?,?,?)`, tenant, identity, exchange, operation, at.UnixNano(), kind)
 	if err != nil {
 		return false, err
 	}

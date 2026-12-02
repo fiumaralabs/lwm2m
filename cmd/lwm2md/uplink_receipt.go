@@ -43,7 +43,7 @@ func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer se
 		}
 		effect()
 		if lookupErr == nil {
-			_, lookupErr = s.hook.bindings.RecordUplink(ctx, "default", id, exchange, operation, at)
+			_, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)
 		}
 		if lookupErr != nil {
 			obs.Process.ReceiptPersistFailure()
