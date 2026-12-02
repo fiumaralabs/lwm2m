@@ -2,6 +2,7 @@ package memory
 
 import (
 	"crypto/rand"
+	"errors"
 
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
@@ -37,6 +38,13 @@ func (s *Devices) CredentialSnapshot(tenant, endpoint string) (server.SecurityIn
 	var ok bool
 	if s.security != nil {
 		sec, ok = s.security.ByEndpoint(endpoint)
+	}
+	if ok {
+		for owner, records := range s.records {
+			if _, duplicate := records[endpoint]; owner != tenant && duplicate {
+				return server.SecurityInfo{}, [16]byte{}, false, errors.New("memory: ambiguous security credential owner")
+			}
+		}
 	}
 	return copySecurity(sec), s.generations[oscoreKey{tenant, endpoint}], ok, nil
 }

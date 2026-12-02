@@ -64,6 +64,7 @@ func TestCredentialGenerationContract(t *testing.T) {
 			if got, _, ok := snapshot(); !ok || got.PSKIdentity != v.PSKIdentity {
 				t.Fatal("incorrect credential")
 			}
+
 			if err := sec.Put(v); err != nil {
 				t.Fatal(err)
 			}
@@ -95,6 +96,15 @@ func TestCredentialGenerationContract(t *testing.T) {
 				t.Fatal(err)
 			}
 			advance()
+			if err := sec.Put(v); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.Create("other", store.Device{Endpoint: "e"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, ok, err := d.CredentialSnapshot("other", "e"); err == nil || ok {
+				t.Fatal("ambiguous owner exposed credential")
+			}
 		})
 	}
 }
@@ -121,6 +131,11 @@ func TestCredentialSnapshotConcurrentReplace(t *testing.T) {
 			var wg sync.WaitGroup
 			wg.Add(1)
 			errs := make(chan error, 1)
+			_, initial, _, err := tc.devices.CredentialSnapshot("t", "e")
+			if err != nil {
+				t.Fatal(err)
+			}
+			written := map[[16]byte]string{initial: "initial"}
 			go func() {
 				defer wg.Done()
 				for i := 0; i < 500; i++ {
@@ -128,6 +143,12 @@ func TestCredentialSnapshotConcurrentReplace(t *testing.T) {
 						errs <- err
 						return
 					}
+					v, g, ok, err := tc.devices.CredentialSnapshot("t", "e")
+					if err != nil || !ok || v.PSKIdentity != fmt.Sprint(i) {
+						errs <- fmt.Errorf("writer snapshot: %v", err)
+						return
+					}
+					written[g] = v.PSKIdentity
 				}
 			}()
 			seen := map[[16]byte]string{}
@@ -145,6 +166,11 @@ func TestCredentialSnapshotConcurrentReplace(t *testing.T) {
 			close(errs)
 			for err := range errs {
 				t.Fatal(err)
+			}
+			for generation, identity := range seen {
+				if written[generation] != identity {
+					t.Fatal("torn credential/generation pair")
+				}
 			}
 		})
 	}

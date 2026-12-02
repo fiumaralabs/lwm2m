@@ -19,9 +19,11 @@ func (s *Devices) CredentialSnapshot(tenant, endpoint string) (server.SecurityIn
 	var ep, identity, updated sql.NullString
 	var key []byte
 	var x509 sql.NullBool
-	err := s.db.QueryRow(`SELECT g.generation, sec.endpoint, sec.psk_identity, sec.psk_key, sec.x509, sec.updated_at
+	var ambiguous bool
+	err := s.db.QueryRow(`SELECT g.generation, sec.endpoint, sec.psk_identity, sec.psk_key, sec.x509, sec.updated_at,
+ EXISTS(SELECT 1 FROM devices d WHERE d.endpoint=g.endpoint AND d.tenant<>g.tenant)
  FROM credential_generations g LEFT JOIN security sec ON sec.endpoint=g.endpoint
- WHERE g.tenant=? AND g.endpoint=?`, tenant, endpoint).Scan(&raw, &ep, &identity, &key, &x509, &updated)
+ WHERE g.tenant=? AND g.endpoint=?`, tenant, endpoint).Scan(&raw, &ep, &identity, &key, &x509, &updated, &ambiguous)
 	if errors.Is(err, sql.ErrNoRows) {
 		return server.SecurityInfo{}, g, false, store.ErrDeviceNotFound
 	}
@@ -31,6 +33,9 @@ func (s *Devices) CredentialSnapshot(tenant, endpoint string) (server.SecurityIn
 	copy(g[:], raw)
 	if !ep.Valid {
 		return server.SecurityInfo{}, g, false, nil
+	}
+	if ambiguous {
+		return server.SecurityInfo{}, [16]byte{}, false, errors.New("sqlite: ambiguous security credential owner")
 	}
 	sec := server.SecurityInfo{Endpoint: ep.String, PSKIdentity: identity.String, PSKKey: key, X509: x509.Bool}
 	if updated.String != "" {
