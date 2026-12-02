@@ -479,6 +479,14 @@ func (p *oscorePeer) Exchange(ctx context.Context, req *server.Message) (*server
 	if err != nil {
 		return nil, fmt.Errorf("coap: OSCORE: %w", err)
 	}
+	// Serialize response acceptance with Put/Remove. A response accepted before
+	// revocation may still be returned by its caller after revocation completes.
+	p.o.peerMu.Lock()
+	defer p.o.peerMu.Unlock()
+	current, ok := p.o.Get(p.e.Name)
+	if !ok || current != p.e {
+		return nil, fmt.Errorf("coap: OSCORE: context revoked")
+	}
 	return MessageFromCoAP(inner)
 }
 
