@@ -49,7 +49,7 @@ func TestAdmissionUplinkRevokedPeerNotFailOpen(t *testing.T) {
 	}
 }
 
-func TestAdmissionUplinkFailureIsFailOpen(t *testing.T) {
+func TestAdmissionSendReceiptFailureRejects(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.db")
 	devices, err := sqlite.Open(path)
 	if err != nil {
@@ -80,8 +80,8 @@ func TestAdmissionUplinkFailureIsFailOpen(t *testing.T) {
 	before := metric()
 	hook.Close()
 	fresh, err := st.RecordUplink(reg, receiptPeer{id: id}, &server.Message{}, "send", time.Now())
-	if err != nil || !fresh {
-		t.Fatalf("storage failure must fail open: fresh=%v err=%v", fresh, err)
+	if err == nil || fresh {
+		t.Fatalf("storage failure must reject Send: fresh=%v err=%v", fresh, err)
 	}
 	if got := metric(); got != before+1 {
 		t.Fatalf("failure counter = %d, want %d", got, before+1)

@@ -41,6 +41,10 @@ func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer ser
 		}
 		if e != nil {
 			obs.Process.ReceiptPersistFailure()
+			if operation == "send" {
+				log.Printf("admission: uplink receipt persistence failed; rejecting Send: %v", e)
+				return e
+			}
 			log.Printf("admission: uplink receipt persistence failed; accepting message without receipt: %v", e)
 			fresh = true
 		}
