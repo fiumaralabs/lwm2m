@@ -15,3 +15,12 @@ func TestDTLSRevocation(t *testing.T) {
 	t.Cleanup(func() { _ = d.Close() })
 	storetest.DTLSRevocation(t, d, d.Security(), d.DTLSSessions())
 }
+
+func TestDTLSStaleWrite(t *testing.T) {
+	d, err := sqlite.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	storetest.DTLSStaleWrite(t, d, d.Security(), d.DTLSSessions())
+}
