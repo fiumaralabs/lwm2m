@@ -33,7 +33,7 @@ type histogram struct {
 // Process is the daemon's process-local metric registry.
 var Process Counters
 
-// ReceiptPersistFailure records one accepted uplink whose receipt was lost.
+// ReceiptPersistFailure records one uplink receipt persistence failure.
 func (c *Counters) ReceiptPersistFailure() {
 	c.mu.Lock()
 	c.receiptFailures++
@@ -172,7 +172,7 @@ func (c *Counters) write(w io.Writer) {
 	handshakes := c.handshakes
 	receiptFailures := c.receiptFailures
 	c.mu.Unlock()
-	fmt.Fprintf(w, "# HELP lwm2m_admission_receipt_persist_failures_total Accepted uplinks without a durable receipt.\n# TYPE lwm2m_admission_receipt_persist_failures_total counter\nlwm2m_admission_receipt_persist_failures_total %d\n", receiptFailures)
+	fmt.Fprintf(w, "# HELP lwm2m_admission_receipt_persist_failures_total Uplink receipt persistence failures.\n# TYPE lwm2m_admission_receipt_persist_failures_total counter\nlwm2m_admission_receipt_persist_failures_total %d\n", receiptFailures)
 	fmt.Fprintf(w, "# HELP lwm2m_dtls_handshakes_total Successful DTLS handshakes.\n# TYPE lwm2m_dtls_handshakes_total counter\nlwm2m_dtls_handshakes_total %d\n", handshakes)
 	fmt.Fprintf(w, "# HELP lwm2m_webhook_backlog Webhook deliveries awaiting a terminal state.\n# TYPE lwm2m_webhook_backlog gauge\nlwm2m_webhook_backlog %d\n", backlog)
 	fmt.Fprint(w, "# HELP lwm2m_registration_events_total Registration lifecycle events.\n# TYPE lwm2m_registration_events_total counter\n")

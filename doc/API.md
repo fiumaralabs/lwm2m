@@ -1172,14 +1172,15 @@ A datagram MID (including zero) is deduplicated for 247 seconds from its first
 acceptance, across restart, within its tenant, identity and transport peer.
 Reuse after that boundary creates a new receipt; bindings without MIDs do not
 use this deduplication. The daemon attempts receipt persistence before success
-replies and event exposure. If persistence fails after at most three attempts,
-with a five-second SQLite context, it logs the failure, increments the process-local
-`lwm2m_admission_receipt_persist_failures_total` counter, and processes the
-message without a receipt. The context does not bound waiting for the store's
-mutex, so total handler latency is not guaranteed to be five seconds. Consequently receipts may undercount accepted uplinks
-during storage failures and cannot prove complete acceptance history. This does
-not disconnect or re-decide an admitted identity. Receipts evidence protocol
-acceptance, not completion of downstream asynchronous state/history/event
+replies and event exposure. After at most three attempts with a five-second
+SQLite context, a failure is logged and increments the process-local
+`lwm2m_admission_receipt_persist_failures_total` counter. Send is rejected with
+Service Unavailable; Notify currently fails open and is processed without a
+receipt. The SQLite context also applies while waiting for the receipt-store
+mutex, but does not guarantee a five-second bound on the entire handler.
+Receipts can therefore undercount accepted notifications during storage failures.
+This does not disconnect or re-decide an admitted identity. Receipts evidence
+protocol acceptance, not completion of downstream asynchronous state/history/event
 projection; those effects are not in the receipt transaction.
 
 The rest of this appendix describes the proposed contract, not a claim that
