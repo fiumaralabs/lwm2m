@@ -269,8 +269,12 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		oscoreCredentials = sqlite.OSCORECredentials(durable)
 	}
+	var receipts apiv1.UplinkReceiptStore
+	if registrations, ok := cfg.Store.(*admittingRegistrations); ok && registrations.hook != nil && registrations.hook.bindings != nil {
+		receipts = registrations.hook.bindings
+	}
 	// Bootstrap transport does not use the native bootstrap credential store.
-	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
+	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
 		LwM2MVersions: []string{"1.0", "1.1", "1.2"}, Capabilities: map[string]bool{"est": info.est, "oscore": info.oscore},
 		Endpoints: info.endpoints, ServerCertificate: info.certificate})
 	deviceEvents = eventsAdapter

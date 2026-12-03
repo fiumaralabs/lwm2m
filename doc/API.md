@@ -1168,6 +1168,21 @@ currently uses tenant `default`. Update, ordinary responses, initial Observe
 responses, stale/invalid notifications and restored NoSec exceptions are not
 message-accounting receipts. Without the hook the recorder is absent.
 
+`GET /v1/uplink-receipts` requires `devices:read` and lists only the
+authenticated tenant's receipts in insertion order, oldest first. `limit`
+defaults to 50 and accepts 1 through 500. The response has `items` and an
+opaque `nextCursor`; pass that cursor as `cursor` to continue or poll, even
+after an empty page. Each item contains `identity_id`, `operation`,
+`accepted_at`, and `kind`. A cursor is tenant-bound. Invalid cursors and
+limits return 400 problem+json. When the admission hook and receipt recorder
+are disabled, the endpoint returns 404 problem+json and `/v1/info` reports
+`uplink_receipts: false`; when enabled it reports true.
+
+This query does not signal retention gaps or resets. Receipt persistence can
+fail open, and legacy rows can be upgraded in place after a cursor passes them.
+Consequently, cursor continuity does not prove complete accepted-effect
+coverage and must not be used as a completeness or settlement guarantee.
+
 A datagram MID (including zero) with a persisted receipt is deduplicated for
 247 seconds from its first acceptance, across restart, within its tenant,
 identity and transport peer. Reuse after that boundary creates a new receipt;

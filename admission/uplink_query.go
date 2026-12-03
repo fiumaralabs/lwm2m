@@ -1,0 +1,39 @@
+package admission
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// UplinkReceipt is an acceptance record in insertion order. ID is a store-local sequence.
+type UplinkReceipt struct {
+	ID         int64     `json:"-"`
+	IdentityID string    `json:"identity_id"`
+	Operation  string    `json:"operation"`
+	AcceptedAt time.Time `json:"accepted_at"`
+	Kind       string    `json:"kind"`
+}
+
+// ListUplinkReceipts reads a bounded tenant-specific page after a store sequence.
+func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant string, after int64, limit int) ([]UplinkReceipt, error) {
+	if tenant == "" || after < 0 || limit < 1 || limit > 1000 {
+		return nil, errors.New("admission: invalid receipt query")
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT id,identity_id,operation,accepted_at,kind FROM admission_uplink_receipts WHERE tenant_id=? AND id>? ORDER BY id LIMIT ?`, tenant, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]UplinkReceipt, 0)
+	for rows.Next() {
+		var receipt UplinkReceipt
+		var nanos int64
+		if err := rows.Scan(&receipt.ID, &receipt.IdentityID, &receipt.Operation, &nanos, &receipt.Kind); err != nil {
+			return nil, err
+		}
+		receipt.AcceptedAt = time.Unix(0, nanos).UTC()
+		result = append(result, receipt)
+	}
+	return result, rows.Err()
+}
