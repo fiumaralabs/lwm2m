@@ -88,6 +88,47 @@ func TestAdmissionSendReceiptFailureRejects(t *testing.T) {
 	}
 }
 
+func TestUplinkDetailedOutcomes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "devices.db")
+	devices, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devices.Close()
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "UNSET_REQUEST_KEY", ResponseKeyRef: "UNSET_RESPONSE_KEY"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	st := newAdmittingRegistrations(devices.Registrations(), hook)
+	reg := &server.Registration{Endpoint: "e", Identity: id}
+	identity, err := admissionIdentity("e", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", []string{identity}); err != nil {
+		t.Fatal(err)
+	}
+	mid := uint16(8)
+	msg := &server.Message{MessageID: &mid}
+	for _, want := range []string{"recorded", "duplicate"} {
+		_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() {})
+		if err != nil || got != want {
+			t.Fatalf("got %s, %v; want %s", got, err, want)
+		}
+	}
+	_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{}, msg, "send", time.Now(), func() {})
+	if err != nil || got != "skipped" {
+		t.Fatalf("got %s, %v", got, err)
+	}
+	hook.Close()
+	mid++
+	_, err, got = st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() {})
+	if err != nil || got != "error" {
+		t.Fatalf("got %s, %v", got, err)
+	}
+}
+
 func TestAdmissionUplinkReceiptWiring(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.db")
 	devices, err := sqlite.Open(path)

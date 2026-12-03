@@ -12,13 +12,18 @@ import (
 )
 
 func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func()) (bool, error) {
+	fresh, err, _ := s.ProcessUplinkDetailed(reg, peer, m, operation, at, effect)
+	return fresh, err
+}
+
+func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func()) (bool, error, string) {
 	if !peer.Identity().Secure() {
 		effect()
-		return true, nil
+		return true, nil, "skipped"
 	}
 	id, err := admissionIdentity(reg.Endpoint, peer.Identity())
 	if err != nil {
-		return false, err
+		return false, err, "error"
 	}
 	exchange := ""
 	if m.MessageID != nil {
@@ -35,17 +40,24 @@ func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer se
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	fresh := true
+	outcome := "recorded"
 	process := func() error {
 		seen, lookupErr := s.hook.bindings.HasUplink(ctx, "default", id, exchange, at)
 		if lookupErr == nil && seen {
 			fresh = false
+			outcome = "duplicate"
 			return nil
 		}
 		effect()
 		if lookupErr == nil {
-			_, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)
+			var recorded bool
+			recorded, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)
+			if lookupErr == nil && !recorded {
+				outcome = "duplicate"
+			}
 		}
 		if lookupErr != nil {
+			outcome = "error"
 			obs.Process.ReceiptPersistFailure()
 			log.Printf("admission: uplink receipt persistence failed; effect ran without receipt: %v", lookupErr)
 		}
@@ -56,7 +68,10 @@ func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer se
 	} else {
 		err = process()
 	}
-	return fresh, err
+	if err != nil {
+		outcome = "error"
+	}
+	return fresh, err, outcome
 }
 
 func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time) (bool, error) {
