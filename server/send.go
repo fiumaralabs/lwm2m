@@ -68,7 +68,11 @@ func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer 
 	}
 	r := s.store.(UplinkEffectRecorder)
 	fresh, err := r.ProcessUplink(reg, peer, m, op, at, effect)
-	outcome := "recorded"
+	// A legacy effect recorder does not report whether it persisted a receipt.
+	outcome := "default_off"
+	if _, ok := s.store.(UplinkRecorder); ok {
+		outcome = "skipped"
+	}
 	if !fresh {
 		outcome = "duplicate"
 	}
