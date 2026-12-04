@@ -18,6 +18,18 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
+func waitNotifyCompletion(t *testing.T, ctx context.Context, completed <-chan server.UplinkCompletion, mid uint16, outcome string) {
+	t.Helper()
+	select {
+	case e := <-completed:
+		if e.MessageID == nil || *e.MessageID != mid || e.Outcome != outcome {
+			t.Fatalf("completion = %+v, want mid=%d outcome=%s", e, mid, outcome)
+		}
+	case <-ctx.Done():
+		t.Fatalf("waiting for notification completion mid=%d: %v", mid, ctx.Err())
+	}
+}
+
 func TestNotifyDTLSReceiptsDefaultOff(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "devices.db")
 	devices, err := sqlite.Open(path)
@@ -71,13 +83,20 @@ func TestNotifyDTLSReceiptsDefaultOff(t *testing.T) {
 	if !ok || req.Observe == nil {
 		t.Fatal("missing observe request")
 	}
+	completed := make(chan server.UplinkCompletion, 8)
+	srv.SetUplinkCompletionHookForTest(func(e server.UplinkCompletion) { completed <- e })
+	defer srv.SetUplinkCompletionHookForTest(nil)
 	for _, n := range []struct {
-		seq uint32
-		mid uint16
-	}{{1000, 62000}, {1000, 62000}, {1001, 62001}} {
+		seq  uint32
+		mid  uint16
+		wait bool
+	}{{1000, 62000, true}, {1000, 62000, false}, {1001, 62001, true}} {
 		result, err := c.NotifyRawMID(ctx, req.Token, n.seq, n.mid, lwm2m.FormatText, []byte("wire"))
 		if err != nil || result != testclient.NotifyAcked {
 			t.Fatalf("notify: %v %v", result, err)
+		}
+		if n.wait {
+			waitNotifyCompletion(t, ctx, completed, n.mid, "default_off")
 		}
 	}
 	db, err := sql.Open("sqlite", path)

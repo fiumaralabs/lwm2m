@@ -275,22 +275,30 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if len(events) != 1 || len(values) != 1 || string(values[0].Value) != `"admitted"` {
 				t.Fatalf("admitted notify effects: events=%+v values=%+v", events, values)
 			}
-			// An identical retransmission is filtered before receipt lookup. The
-			// newer sequence with the same MID probes the transport's MID handling.
+			// Cache-hit retransmissions do not reach the handler. A subsequent
+			// distinct notification acts as a completion sentinel for each one.
+			completed := make(chan server.UplinkCompletion, 8)
+			srv.SetUplinkCompletionHookForTest(func(e server.UplinkCompletion) { completed <- e })
+			defer srv.SetUplinkCompletionHookForTest(nil)
 			for _, n := range []struct {
 				seq  uint32
 				mid  uint16
 				want int
-			}{{1000, 62000, 2}, {1000, 62000, 2}, {1001, 62000, 2}, {1002, 62001, 3}} {
+				wait bool
+			}{{1000, 62000, 2, true}, {1000, 62000, 2, false}, {1001, 62001, 3, true}, {1002, 62000, 3, false}, {1003, 62002, 4, true}} {
 				result, err := c.NotifyRawMID(ctx, req.Token, n.seq, n.mid, lwm2m.FormatText, []byte("wire"))
 				if err != nil || result != testclient.NotifyAcked {
 					t.Fatalf("notify seq=%d mid=%d: %v %v", n.seq, n.mid, result, err)
 				}
+				if !n.wait {
+					continue
+				}
+				waitNotifyCompletion(t, ctx, completed, n.mid, "recorded")
 				if got := countReceipts("notify"); got != n.want {
 					t.Fatalf("notify seq=%d mid=%d: receipts=%d want %d", n.seq, n.mid, got, n.want)
 				}
 			}
-			for i := 0; i < 2; i++ {
+			for i := 0; i < 3; i++ {
 				select {
 				case <-received:
 				case <-ctx.Done():
