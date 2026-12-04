@@ -13,12 +13,14 @@ import (
 // UplinkReceiptStore lists tenant-scoped receipts in insertion order.
 type UplinkReceiptStore interface {
 	ListUplinkReceipts(context.Context, string, int64, int) ([]admission.UplinkReceipt, error)
+	UplinkStreamEpoch(context.Context) (string, error)
 }
 
 type uplinkCursor struct {
 	Version int    `json:"v"`
 	Tenant  string `json:"t"`
 	After   int64  `json:"a"`
+	Epoch   string `json:"e"`
 }
 
 func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +44,21 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	cursor := uplinkCursor{Version: 1, Tenant: TenantFrom(r.Context())}
+	epoch, err := o.UplinkReceipts.UplinkStreamEpoch(r.Context())
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Unable to read uplink receipt stream")
+		return
+	}
+	cursor := uplinkCursor{Version: 2, Tenant: TenantFrom(r.Context()), Epoch: epoch}
 	if q.Has("cursor") {
 		var c uplinkCursor
 		b, err := base64.RawURLEncoding.DecodeString(q.Get("cursor"))
-		if err != nil || json.Unmarshal(b, &c) != nil || c.Version != 1 || c.Tenant != cursor.Tenant || c.After < 0 {
+		if err != nil || json.Unmarshal(b, &c) != nil || (c.Version != 1 && c.Version != 2) || c.Tenant != cursor.Tenant || c.After < 0 {
 			WriteProblem(w, 400, "invalid_cursor", "Invalid pagination cursor")
+			return
+		}
+		if c.Version == 1 || c.Epoch != epoch {
+			WriteProblem(w, 409, "cursor_reset", "Uplink receipt stream has changed")
 			return
 		}
 		cursor = c
