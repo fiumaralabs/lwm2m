@@ -2,7 +2,6 @@ package apiv1
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
@@ -36,14 +35,18 @@ func TestUplinkReceiptsDetectRetentionGap(t *testing.T) {
 	if first.Code != 200 || json.Unmarshal(first.Body.Bytes(), &page) != nil || page.Next == "" {
 		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
 	}
-	db, err := sql.Open("sqlite", path)
+	if err := s.SetUplinkRetentionFloor(ctx, "default", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = admission.OpenSQLiteBindingStore(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`DELETE FROM admission_uplink_receipts WHERE id = (SELECT MAX(id) FROM admission_uplink_receipts)`); err != nil {
-		t.Fatal(err)
-	}
+	defer s.Close()
+	h = New(Options{Keys: deviceKeys(), UplinkReceipts: s})
 	gap := deviceRequest(h, "GET", "/v1/uplink-receipts?cursor="+page.Next, "")
 	var problem struct {
 		Code string `json:"code"`

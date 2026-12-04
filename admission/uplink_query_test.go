@@ -7,6 +7,38 @@ import (
 	"time"
 )
 
+func TestUplinkReceiptIDsNotReusedAfterDeletion(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.GrandfatherIdentities(ctx, "a", []string{"id"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordCompletedUplink(ctx, "a", "id", "", "send", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.ListUplinkReceipts(ctx, "a", 0, 10)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM admission_uplink_receipts`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordCompletedUplink(ctx, "a", "id", "", "send", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.ListUplinkReceipts(ctx, "a", 0, 10)
+	if err != nil || len(second) != 1 {
+		t.Fatalf("second: %+v %v", second, err)
+	}
+	if second[0].ID <= first[0].ID {
+		t.Fatalf("ID reused: first %d, second %d", first[0].ID, second[0].ID)
+	}
+}
+
 func TestListUplinkReceiptsTenantAndOrder(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
