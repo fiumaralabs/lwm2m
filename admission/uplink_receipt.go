@@ -51,6 +51,11 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		return false, err
 	}
 	defer tx.Rollback()
+	// Acquire the write reservation before reading, so another SQLite writer
+	// cannot invalidate a deferred read transaction during its upgrade.
+	if _, err = tx.ExecContext(ctx, `UPDATE admission_uplink_receipts SET kind=kind WHERE 0`); err != nil {
+		return false, err
+	}
 	var admitted int
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?`, tenant, identity).Scan(&admitted); err != nil {
 		return false, err
