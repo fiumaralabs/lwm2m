@@ -9,10 +9,14 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
-type legacyEffectStore struct{ *admissionTestStore }
+type legacyEffectStore struct {
+	*admissionTestStore
+	receipts int
+}
 
 func (s *legacyEffectStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func()) (bool, error) {
 	effect()
+	s.receipts++ // This legacy implementation persists internally without exposing its outcome.
 	return true, nil
 }
 
@@ -30,12 +34,12 @@ func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 	for _, tc := range []struct {
 		name, want string
 		receipt    bool
-	}{{"no_receipt", "default_off", false}, {"receipt_configured", "skipped", true}} {
+	}{{"legacy_only_persists", "unknown", false}, {"both_interfaces_persist", "unknown", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := Identity{Mode: ModePSK, PSKIdentity: "test"}
 			base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
 			base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
-			legacy := &legacyEffectStore{base}
+			legacy := &legacyEffectStore{admissionTestStore: base}
 			var store Store = legacy
 			if tc.receipt {
 				store = &legacyWithReceiptStore{legacy}
@@ -61,6 +65,9 @@ func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 				if response.Code != codes.Changed {
 					t.Fatalf("response = %v", response.Code)
 				}
+			}
+			if legacy.receipts != 1 {
+				t.Fatalf("persisted receipts = %d, want 1", legacy.receipts)
 			}
 			if len(events) != 1 {
 				t.Fatalf("got %d events, want exactly one", len(events))
