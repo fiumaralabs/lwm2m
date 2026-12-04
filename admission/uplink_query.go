@@ -22,6 +22,23 @@ func (s *SQLiteBindingStore) UplinkStreamEpoch(ctx context.Context) (string, err
 	return epoch, err
 }
 
+// SetUplinkRetentionFloor advances the tenant's inclusive discarded-sequence boundary.
+// This does not prune receipts; a future pruning operation must update it atomically.
+func (s *SQLiteBindingStore) SetUplinkRetentionFloor(ctx context.Context, tenant string, floor int64) error {
+	if tenant == "" || floor < 0 {
+		return errors.New("admission: invalid receipt floor")
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO admission_uplink_floors(tenant_id,floor) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET floor=MAX(floor,excluded.floor)`, tenant, floor)
+	return err
+}
+
+// UplinkRetentionFloor returns the tenant's retained cursor boundary.
+func (s *SQLiteBindingStore) UplinkRetentionFloor(ctx context.Context, tenant string) (int64, error) {
+	var floor int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT floor FROM admission_uplink_floors WHERE tenant_id=?),0)`, tenant).Scan(&floor)
+	return floor, err
+}
+
 // ListUplinkReceipts reads a bounded tenant-specific page after a store sequence.
 func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant string, after int64, limit int) ([]UplinkReceipt, error) {
 	if tenant == "" || after < 0 || limit < 1 || limit > 1000 {

@@ -14,6 +14,7 @@ import (
 type UplinkReceiptStore interface {
 	ListUplinkReceipts(context.Context, string, int64, int) ([]admission.UplinkReceipt, error)
 	UplinkStreamEpoch(context.Context) (string, error)
+	UplinkRetentionFloor(context.Context, string) (int64, error)
 }
 
 type uplinkCursor struct {
@@ -50,6 +51,12 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cursor := uplinkCursor{Version: 2, Tenant: TenantFrom(r.Context()), Epoch: epoch}
+	floor, err := o.UplinkReceipts.UplinkRetentionFloor(r.Context(), cursor.Tenant)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Unable to read uplink retention floor")
+		return
+	}
+	cursor.After = floor
 	if q.Has("cursor") {
 		var c uplinkCursor
 		b, err := base64.RawURLEncoding.DecodeString(q.Get("cursor"))
@@ -59,6 +66,10 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 		}
 		if c.Version == 1 || c.Epoch != epoch {
 			WriteProblem(w, 409, "cursor_reset", "Uplink receipt stream has changed")
+			return
+		}
+		if c.After < floor {
+			WriteProblem(w, 409, "cursor_gap", "Uplink receipt cursor is below the retention floor")
 			return
 		}
 		cursor = c
@@ -76,5 +87,7 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(struct {
 		Items      []admission.UplinkReceipt `json:"items"`
 		NextCursor string                    `json:"nextCursor"`
-	}{items, base64.RawURLEncoding.EncodeToString(b)})
+		Epoch      string                    `json:"streamEpoch"`
+		Floor      int64                     `json:"retentionFloor"`
+	}{items, base64.RawURLEncoding.EncodeToString(b), epoch, floor})
 }
