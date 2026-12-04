@@ -15,6 +15,13 @@ type UplinkReceipt struct {
 	Kind       string    `json:"kind"`
 }
 
+// UplinkStreamEpoch identifies the lifetime of the receipt store.
+func (s *SQLiteBindingStore) UplinkStreamEpoch(ctx context.Context) (string, error) {
+	var epoch string
+	err := s.db.QueryRowContext(ctx, `SELECT epoch FROM admission_uplink_stream WHERE id=1`).Scan(&epoch)
+	return epoch, err
+}
+
 // ListUplinkReceipts reads a bounded tenant-specific page after a store sequence.
 func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant string, after int64, limit int) ([]UplinkReceipt, error) {
 	if tenant == "" || after < 0 || limit < 1 || limit > 1000 {

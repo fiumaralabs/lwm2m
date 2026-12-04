@@ -1,0 +1,83 @@
+package apiv1
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/fiumaralabs/lwm2m/admission"
+)
+
+func TestUplinkReceiptsDetectRetentionGap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s, err := admission.OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.GrandfatherIdentities(ctx, "default", []string{"id"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.RecordCompletedUplink(ctx, "default", "id", "", "send", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := New(Options{Keys: deviceKeys(), UplinkReceipts: s})
+	first := deviceRequest(h, "GET", "/v1/uplink-receipts?limit=1", "")
+	var page struct {
+		Next string `json:"nextCursor"`
+	}
+	if first.Code != 200 || json.Unmarshal(first.Body.Bytes(), &page) != nil || page.Next == "" {
+		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`DELETE FROM admission_uplink_receipts WHERE id = (SELECT MAX(id) FROM admission_uplink_receipts)`); err != nil {
+		t.Fatal(err)
+	}
+	gap := deviceRequest(h, "GET", "/v1/uplink-receipts?cursor="+page.Next, "")
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if gap.Code != 409 || json.Unmarshal(gap.Body.Bytes(), &problem) != nil || problem.Code != "cursor_gap" {
+		t.Fatalf("expected cursor_gap, got %d %s", gap.Code, gap.Body.String())
+	}
+}
+
+func TestUplinkReceiptsDetectStoreReset(t *testing.T) {
+	open := func() *admission.SQLiteBindingStore {
+		s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	get := func(s *admission.SQLiteBindingStore, cursor string) *httptest.ResponseRecorder {
+		h := New(Options{Keys: deviceKeys(), UplinkReceipts: s})
+		return deviceRequest(h, "GET", "/v1/uplink-receipts"+cursor, "")
+	}
+	first := get(open(), "")
+	var page struct {
+		Next string `json:"nextCursor"`
+	}
+	if first.Code != 200 || json.Unmarshal(first.Body.Bytes(), &page) != nil || page.Next == "" {
+		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
+	}
+	reset := get(open(), "?cursor="+page.Next)
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if reset.Code != 409 || json.Unmarshal(reset.Body.Bytes(), &problem) != nil || problem.Code != "cursor_reset" {
+		t.Fatalf("expected cursor_reset, got %d %s", reset.Code, reset.Body.String())
+	}
+}
