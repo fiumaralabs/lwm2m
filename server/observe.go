@@ -247,6 +247,8 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 // AcceptNotification must complete before a binding acknowledges a Notify.
 // A persistence error leaves the sequence unchanged so a retransmission can retry.
 func (s *Server) AcceptNotification(peer Peer, m *Message) error {
+	done, completion := s.completion(m)
+	defer done()
 	ob, ok := s.obs.get(m.Token)
 	if !ok {
 		return nil
@@ -281,9 +283,9 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
-		if recorder, ok := s.store.(UplinkEffectRecorder); ok {
+		if _, ok := s.store.(UplinkEffectRecorder); ok {
 			unlocked := false
-			_, err := recorder.ProcessUplink(reg, peer, m, "notify", now, func() {
+			err := s.completionProcess(completion, reg, peer, m, "notify", now, func() {
 				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
 				ob.seqMu.Unlock()
 				unlocked = true
@@ -296,6 +298,16 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 			return err
 		}
 		fresh, err := s.recordUplink(reg, peer, m, "notify")
+		outcome := "recorded"
+		if _, ok := s.store.(UplinkRecorder); !ok {
+			outcome = "default_off"
+		} else if !fresh {
+			outcome = "duplicate"
+		}
+		if err != nil {
+			outcome = "error"
+		}
+		setCompletion(completion, outcome)
 		if err != nil || !fresh {
 			ob.seqMu.Unlock()
 			return err

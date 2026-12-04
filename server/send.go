@@ -1,10 +1,84 @@
 package server
 
 import (
+	"sync"
+	"time"
+
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/codec"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
+
+// UplinkCompletion is a test observation of a handler's receipt decision.
+type UplinkCompletion struct {
+	Token     []byte
+	MessageID *uint16
+	Outcome   string
+	Reason    string
+}
+
+var uplinkCompletionHooks sync.Map // *Server -> func(UplinkCompletion)
+
+// SetUplinkCompletionHookForTest installs a test-only hook; nil removes it.
+// Install before delivering requests, and remove it when the test ends.
+func (s *Server) SetUplinkCompletionHookForTest(h func(UplinkCompletion)) {
+	if h == nil {
+		uplinkCompletionHooks.Delete(s)
+		return
+	}
+	uplinkCompletionHooks.Store(s, h)
+}
+
+// go-coap cache-hit duplicates never reach this handler, cannot persist a
+// receipt here, and therefore emit no completion. For a wire test, receive
+// the duplicate ACK, send a distinct notification, wait for its completion,
+// then assert that the receipt count grew by exactly one.
+func (s *Server) completion(m *Message) (func(), *UplinkCompletion) {
+	h, ok := uplinkCompletionHooks.Load(s)
+	if !ok {
+		return func() {}, nil
+	}
+	e := &UplinkCompletion{Token: append([]byte(nil), m.Token...), Outcome: "rejected", Reason: "invalid or ignored uplink"}
+	if m.MessageID != nil {
+		mid := *m.MessageID
+		e.MessageID = &mid
+	}
+	return func() { h.(func(UplinkCompletion))(*e) }, e
+}
+
+// DetailedUplinkEffectRecorder exposes the actual outcome only to the test hook.
+type DetailedUplinkEffectRecorder interface {
+	ProcessUplinkDetailed(*Registration, Peer, *Message, string, time.Time, func()) (bool, error, string)
+}
+
+func setCompletion(e *UplinkCompletion, outcome string) {
+	if e != nil {
+		e.Outcome = outcome
+		e.Reason = ""
+	}
+}
+
+func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func()) error {
+	if e != nil {
+		if r, ok := s.store.(DetailedUplinkEffectRecorder); ok {
+			_, err, outcome := r.ProcessUplinkDetailed(reg, peer, m, op, at, effect)
+			setCompletion(e, outcome)
+			return err
+		}
+	}
+	r := s.store.(UplinkEffectRecorder)
+	fresh, err := r.ProcessUplink(reg, peer, m, op, at, effect)
+	// Legacy recorders report freshness, not whether a fresh receipt was stored.
+	outcome := "unknown"
+	if !fresh {
+		outcome = "duplicate"
+	}
+	if err != nil {
+		outcome = "error"
+	}
+	setCompletion(e, outcome)
+	return err
+}
 
 // sendFormats are the Content-Formats Send may use (SEND-01).
 var sendFormats = map[lwm2m.ContentFormat]bool{
@@ -13,6 +87,8 @@ var sendFormats = map[lwm2m.ContentFormat]bool{
 
 // send accepts a client Send on /dp (C §6.4.6).
 func (s *Server) send(peer Peer, m *Message) reply {
+	done, completion := s.completion(m)
+	defer done()
 	reg, ok := s.registrationForPeer(peer)
 	if !ok {
 		return replyCode(codes.BadRequest) // Send from an unregistered client
@@ -47,7 +123,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		}
 	}
 	if _, ok := s.store.(UplinkEffectRecorder); ok {
-		err := s.processUplink(reg, peer, m, "send", func() {
+		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() {
 			s.queues.wake(reg)
 			s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
 		})
@@ -57,6 +133,16 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		return replyCode(codes.Changed)
 	}
 	fresh, err := s.recordUplink(reg, peer, m, "send")
+	outcome := "recorded"
+	if _, ok := s.store.(UplinkRecorder); !ok {
+		outcome = "default_off"
+	} else if !fresh {
+		outcome = "duplicate"
+	}
+	if err != nil {
+		outcome = "error"
+	}
+	setCompletion(completion, outcome)
 	if err != nil {
 		return replyCode(codes.ServiceUnavailable)
 	}

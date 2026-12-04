@@ -55,6 +55,8 @@ type Config struct {
 	// NoHistory stops recording requests (Requests, RawRequests stay
 	// empty), for a long-running client whose memory must not grow.
 	NoHistory bool
+	// DisableBlockwise preserves explicit MIDs on small raw datagrams.
+	DisableBlockwise bool
 	// Errors receives go-coap's connection errors (default: logged to
 	// stderr by go-coap).
 	Errors func(error)
@@ -992,7 +994,7 @@ func (c *Client) Notify(ctx context.Context, tok message.Token) (NotifyResult, e
 	if cf == nil {
 		return 0, fmt.Errorf("testclient: cannot encode notification")
 	}
-	return c.sendNotification(ctx, tok, seq, *cf, body)
+	return c.sendNotification(ctx, tok, seq, *cf, body, nil)
 }
 
 // NotifyRaw sends a CON notification with an arbitrary payload for token
@@ -1002,10 +1004,24 @@ func (c *Client) NotifyRaw(ctx context.Context, tok message.Token, cf lwm2m.Cont
 	c.seq++
 	seq := c.seq
 	c.mu.Unlock()
-	return c.sendNotification(ctx, tok, seq, cf, body)
+	return c.sendNotification(ctx, tok, seq, cf, body, nil)
 }
 
-func (c *Client) sendNotification(ctx context.Context, tok message.Token, seq uint32, cf lwm2m.ContentFormat, body []byte) (NotifyResult, error) {
+// NotifyRawMID sends a notification with explicit Observe sequence and message ID.
+// DisableBlockwise must be set because go-coap's blockwise writer replaces the MID.
+func (c *Client) NotifyRawMID(ctx context.Context, tok message.Token, seq uint32, mid uint16, cf lwm2m.ContentFormat, body []byte) (NotifyResult, error) {
+	if !c.cfg.DisableBlockwise {
+		return 0, fmt.Errorf("testclient: explicit MID requires DisableBlockwise")
+	}
+	c.mu.Lock()
+	if c.seq < seq {
+		c.seq = seq
+	}
+	c.mu.Unlock()
+	return c.sendNotification(ctx, tok, seq, cf, body, &mid)
+}
+
+func (c *Client) sendNotification(ctx context.Context, tok message.Token, seq uint32, cf lwm2m.ContentFormat, body []byte, mid *uint16) (NotifyResult, error) {
 	m := c.conn.AcquireMessage(ctx)
 	// Not released to the pool: go-coap's block-wise cache can still read a sent message after Do/WriteMessage returns (data race on Reset).
 	m.SetCode(codes.Content)
@@ -1014,7 +1030,10 @@ func (c *Client) sendNotification(ctx context.Context, tok message.Token, seq ui
 	m.SetObserve(seq)
 	m.SetContentFormat(message.MediaType(cf))
 	m.SetBody(bytes.NewReader(body))
-	// go-coap assigns the message ID inside WriteMessage, so a Reset is
+	if mid != nil {
+		m.SetMessageID(int32(*mid))
+	}
+	// go-coap assigns a message ID when none is supplied. A Reset is
 	// matched to the one notification in flight.
 	c.notifyMu.Lock()
 	defer c.notifyMu.Unlock()

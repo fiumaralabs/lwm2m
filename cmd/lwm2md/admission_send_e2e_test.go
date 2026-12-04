@@ -60,7 +60,7 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := testclient.New(testclient.Config{Endpoint: "sender"})
+			c := testclient.New(testclient.Config{Endpoint: "sender", DisableBlockwise: true})
 			defer c.Close()
 			p := lwm2m.MustParsePath("/3303/0/5700")
 			c.Set(p, lwm2m.Float(19.5))
@@ -274,6 +274,36 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			}
 			if len(events) != 1 || len(values) != 1 || string(values[0].Value) != `"admitted"` {
 				t.Fatalf("admitted notify effects: events=%+v values=%+v", events, values)
+			}
+			// Cache-hit retransmissions do not reach the handler. A subsequent
+			// distinct notification acts as a completion sentinel for each one.
+			completed := make(chan server.UplinkCompletion, 8)
+			srv.SetUplinkCompletionHookForTest(func(e server.UplinkCompletion) { completed <- e })
+			defer srv.SetUplinkCompletionHookForTest(nil)
+			for _, n := range []struct {
+				seq  uint32
+				mid  uint16
+				want int
+				wait bool
+			}{{1000, 62000, 2, true}, {1000, 62000, 2, false}, {1001, 62001, 3, true}, {1002, 62000, 3, false}, {1003, 62002, 4, true}} {
+				result, err := c.NotifyRawMID(ctx, req.Token, n.seq, n.mid, lwm2m.FormatText, []byte("wire"))
+				if err != nil || result != testclient.NotifyAcked {
+					t.Fatalf("notify seq=%d mid=%d: %v %v", n.seq, n.mid, result, err)
+				}
+				if !n.wait {
+					continue
+				}
+				waitNotifyCompletion(t, ctx, completed, n.mid, "recorded")
+				if got := countReceipts("notify"); got != n.want {
+					t.Fatalf("notify seq=%d mid=%d: receipts=%d want %d", n.seq, n.mid, got, n.want)
+				}
+			}
+			for i := 0; i < 3; i++ {
+				select {
+				case <-received:
+				case <-ctx.Done():
+					t.Fatal("wire notification webhook not delivered")
+				}
 			}
 			// Simulate a persistent receipt database failure after admission.
 			// Effects are fail-open if the receipt database is unavailable.

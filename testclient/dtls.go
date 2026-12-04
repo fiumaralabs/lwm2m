@@ -22,7 +22,7 @@ func (c *Client) DialDTLS(addr string, opts ...piondtls.ClientOption) error {
 	}
 	r := mux.NewRouter()
 	r.DefaultHandle(mux.HandlerFunc(c.handle))
-	conn, err := dtlscoap.Dial(addr, opts, options.WithMux(r), options.WithBlockwise(true, 0x6, 30*time.Second),
+	conn, err := dtlscoap.Dial(addr, opts, options.WithMux(r), options.WithBlockwise(!c.cfg.DisableBlockwise, 0x6, 30*time.Second),
 		options.WithProcessReceivedMessageFunc(c.process))
 	if err != nil {
 		return err
