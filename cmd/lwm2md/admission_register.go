@@ -243,6 +243,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 		if !decision.Admitted {
 			return nil, errors.New("admission denied")
 		}
+		decision.Binding.Endpoint = c.Endpoint
 		err = s.hook.bindings.CommitAdmitted(ctx, decision.Binding, decision.Receipt, effect)
 	}
 	if err != nil {

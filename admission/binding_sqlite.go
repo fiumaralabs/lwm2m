@@ -137,7 +137,7 @@ func NewSQLiteBindingStoreDB(db *sql.DB, retention ...time.Duration) (*SQLiteBin
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_stable_identities (tenant_id TEXT NOT NULL, identity_id TEXT NOT NULL, PRIMARY KEY (tenant_id, identity_id))`); err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(`INSERT OR IGNORE INTO admission_stable_identities SELECT tenant_id,identity_id FROM admission_identities WHERE tenant_id<>'' AND identity_id<>''`); err != nil {
+	if _, err = db.Exec(`INSERT OR IGNORE INTO admission_stable_identities (tenant_id,identity_id) SELECT tenant_id,identity_id FROM admission_identities WHERE tenant_id<>'' AND identity_id<>''`); err != nil {
 		return nil, err
 	}
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_pending_exchanges (exchange_id TEXT PRIMARY KEY, request_body BLOB NOT NULL, request_digest TEXT NOT NULL)`); err != nil {
@@ -160,6 +160,15 @@ func NewSQLiteBindingStoreDB(db *sql.DB, retention ...time.Duration) (*SQLiteBin
 	// Serialize inspection and migration across independent database handles.
 	if _, err = tx.Exec(`UPDATE admission_uplink_receipts SET kind=kind WHERE 0`); err != nil {
 		return nil, err
+	}
+	var endpointColumn int
+	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('admission_stable_identities') WHERE name='endpoint'`).Scan(&endpointColumn); err != nil {
+		return nil, err
+	}
+	if endpointColumn == 0 {
+		if _, err = tx.Exec(`ALTER TABLE admission_stable_identities ADD COLUMN endpoint TEXT`); err != nil {
+			return nil, err
+		}
 	}
 	var receiptSchema string
 	if err = tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='admission_uplink_receipts'`).Scan(&receiptSchema); err != nil {

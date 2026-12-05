@@ -61,6 +61,8 @@ func (s *MemoryBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 	}
 	if old, ok := s.bindings[b.ExchangeID]; ok {
 		previous, hasReceipt := s.receipts[b.ExchangeID]
+		// Endpoint is retained identity metadata, not part of the signed decision.
+		old.Endpoint = b.Endpoint
 		if old != b || !hasReceipt || previous.DecisionID != r.DecisionID || previous.ReservationID != r.ReservationID || previous.DecisionDigest != r.DecisionDigest || !previous.IssuedAt.Equal(r.IssuedAt) || !previous.ExpiresAt.Equal(r.ExpiresAt) {
 			return ErrBindingConflict
 		}
@@ -78,7 +80,9 @@ func (s *MemoryBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 	s.bindings[b.ExchangeID] = b
 	s.receipts[b.ExchangeID] = r
 	delete(s.pending, b.ExchangeID)
-	s.admitted[stableIdentity{b.TenantID, b.IdentityID}] = struct{}{}
+	if _, exists := s.admitted[stableIdentity{b.TenantID, b.IdentityID}]; !exists {
+		s.admitted[stableIdentity{b.TenantID, b.IdentityID}] = b.Endpoint
+	}
 	return nil
 }
 
@@ -146,6 +150,7 @@ func (s *SQLiteBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 		var old Binding
 		var decisionID, reservationID, digest, issued, expires string
 		old.ExchangeID = b.ExchangeID
+		old.Endpoint = b.Endpoint
 		err = tx.QueryRowContext(ctx, `SELECT b.tenant_id,b.identity_id,b.fingerprint,b.request_digest,b.decision_digest,r.decision_id,r.reservation_id,r.decision_digest,r.issued_at,r.expires_at FROM admission_exchange_bindings b JOIN admission_receipts r ON r.exchange_id=b.exchange_id WHERE b.exchange_id=?`, b.ExchangeID).Scan(&old.TenantID, &old.IdentityID, &old.Fingerprint, &old.RequestDigest, &old.DecisionDigest, &decisionID, &reservationID, &digest, &issued, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrBindingConflict
@@ -168,7 +173,7 @@ func (s *SQLiteBindingStore) CommitAdmitted(ctx context.Context, b Binding, r Re
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_identities (tenant_id,identity_id,fingerprint) VALUES (?,?,?)`, b.TenantID, b.IdentityID, b.Fingerprint); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_stable_identities (tenant_id,identity_id) VALUES (?,?)`, b.TenantID, b.IdentityID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_stable_identities (tenant_id,identity_id,endpoint) VALUES (?,?,NULLIF(?,''))`, b.TenantID, b.IdentityID, b.Endpoint); err != nil {
 		return err
 	}
 	if err = effect(tx); err != nil {
