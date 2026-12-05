@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -159,7 +160,9 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		s.queues.wake(reg)
 		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
 		if s.cfg.OnSendPersist != nil {
-			_ = s.cfg.OnSendPersist(e)
+			if err := s.cfg.OnSendPersist(e); err != nil {
+				log.Printf("send persistence failed: %v", err)
+			}
 		}
 		s.emit(e)
 	}}
