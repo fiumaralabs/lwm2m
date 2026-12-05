@@ -146,7 +146,7 @@ func TestPruneUplinkReceiptsTenantAndFloor(t *testing.T) {
 	}
 	bound := rows[1].ID
 	deleted, floor, err := s.PruneUplinkReceipts(ctx, "a", bound)
-	if err != nil || deleted != 1 || floor != bound {
+	if err != nil || deleted != 1 || floor != bound-1 {
 		t.Fatalf("prune: %d %d %v", deleted, floor, err)
 	}
 	rows, err = s.ListUplinkReceipts(ctx, "a", 0, 10)
@@ -162,7 +162,7 @@ func TestPruneUplinkReceiptsTenantAndFloor(t *testing.T) {
 		t.Fatalf("other floor: %d %v", otherFloor, err)
 	}
 	deleted, floor, err = s.PruneUplinkReceipts(ctx, "a", 1)
-	if err != nil || deleted != 0 || floor != bound {
+	if err != nil || deleted != 0 || floor != bound-1 {
 		t.Fatalf("monotonic: %d %d %v", deleted, floor, err)
 	}
 }

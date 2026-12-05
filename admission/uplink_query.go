@@ -34,8 +34,9 @@ func (s *SQLiteBindingStore) SetUplinkRetentionFloor(ctx context.Context, tenant
 }
 
 // PruneUplinkReceipts deletes tenant receipts below before and atomically advances
-// the retention floor. The returned floor never decreases across calls. Callers
-// must choose a bound no greater than the next receipt ID and preserve receipts
+// the inclusive discarded-sequence floor. The proposed floor is before-1,
+// clamped to [0, highest allocated ID] so future receipts remain visible.
+// A previously higher floor is preserved. Callers must preserve receipts
 // needed for exchange deduplication (at least the exchange lifetime).
 func (s *SQLiteBindingStore) PruneUplinkReceipts(ctx context.Context, tenant string, before int64) (deleted int64, floor int64, err error) {
 	if tenant == "" || before < 0 {
@@ -54,7 +55,18 @@ func (s *SQLiteBindingStore) PruneUplinkReceipts(ctx context.Context, tenant str
 	if err != nil {
 		return 0, 0, err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_floors(tenant_id,floor) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET floor=MAX(floor,excluded.floor)`, tenant, before); err != nil {
+	boundary := int64(0)
+	if before > 0 {
+		boundary = before - 1
+	}
+	var allocated int64
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='admission_uplink_receipts'),0)`).Scan(&allocated); err != nil {
+		return 0, 0, err
+	}
+	if boundary > allocated {
+		boundary = allocated
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_floors(tenant_id,floor) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET floor=MAX(floor,excluded.floor)`, tenant, boundary); err != nil {
 		return 0, 0, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT floor FROM admission_uplink_floors WHERE tenant_id=?`, tenant).Scan(&floor); err != nil {
