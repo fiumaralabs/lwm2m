@@ -30,6 +30,10 @@ func (s deviceOSCORE) Get(tenant, endpoint string) (store.OSCORECredential, bool
 	return s.devices.oscore.Get(tenant, endpoint)
 }
 func (s deviceOSCORE) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
+	if s.devices.CredentialCommitBarrier != nil {
+		s.devices.CredentialCommitBarrier.Lock()
+		defer s.devices.CredentialCommitBarrier.Unlock()
+	}
 	s.devices.mu.Lock()
 	defer s.devices.mu.Unlock()
 	existed, err := s.devices.oscore.Put(tenant, endpoint, p)
@@ -39,6 +43,10 @@ func (s deviceOSCORE) Put(tenant, endpoint string, p oscore.Params) (bool, error
 	return existed, err
 }
 func (s deviceOSCORE) Delete(tenant, endpoint string) bool {
+	if s.devices.CredentialCommitBarrier != nil {
+		s.devices.CredentialCommitBarrier.Lock()
+		defer s.devices.CredentialCommitBarrier.Unlock()
+	}
 	s.devices.mu.Lock()
 	defer s.devices.mu.Unlock()
 	ok := s.devices.oscore.Delete(tenant, endpoint)

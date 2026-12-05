@@ -110,9 +110,10 @@ var jobClaimLeasesMigration string
 var dtlsSessionsMigration string
 
 type Devices struct {
-	db               *sql.DB
-	registrations    *Registrations
-	deviceCreateHook func(string) error
+	credentialCommitBarrier store.CredentialCommitBarrier
+	db                      *sql.DB
+	registrations           *Registrations
+	deviceCreateHook        func(string) error
 }
 type deviceCursor struct {
 	Tenant, Q, Status *string
@@ -418,6 +419,10 @@ func (s *Devices) PatchDevice(tenant, endpoint string, p store.DevicePatch) (sto
 	return d, err
 }
 func (s *Devices) Delete(tenant, endpoint string) error {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

@@ -333,6 +333,12 @@ func (s *Server) KnownObservation(tok []byte) bool {
 	return ok
 }
 
+// ForgetObservation passively cancels an observation by token. Subsequent
+// notifications are handled by the binding's unknown-token cancel mechanism.
+func (s *Server) ForgetObservation(tok []byte) {
+	s.obs.remove(tok)
+}
+
 // newerNotification implements RFC 7641 §3.4.
 func newerNotification(v1, v2 uint32, t1, t2 time.Time) bool {
 	const half = 1 << 23

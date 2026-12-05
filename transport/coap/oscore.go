@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -37,12 +38,25 @@ type OSCORE struct {
 	// Lookup finds a persisted context by recipient ID or endpoint. Set before serving.
 	// An error means the binding is unknown and plain traffic must be refused.
 	Lookup func(kid []byte, endpoint string) (string, oscore.Params, bool, error)
+	// CredentialSnapshot optionally fences downlink acceptance against the
+	// committed credential generation. Set it before serving; nil disables
+	// generation checks. The callback must return an atomic, tenant-bound snapshot.
+	CredentialSnapshot func(endpoint string) (oscore.Params, [16]byte, bool, error)
+	generations        map[*oscore.Entry][16]byte // protected by peerMu
+	commitBarrier      sync.RWMutex
 
 	mu     sync.Mutex
 	obs    map[string]*oscoreObs // token of an Observe registration
 	peers  sync.Map              // oscorePeerKey -> *oscorePeer
 	peerMu sync.Mutex            // serializes context changes and peer insertion
 }
+
+// Lock and Unlock implement store.CredentialCommitBarrier. Configure the
+// same OSCORE instance on the credential writer before serving. Callbacks
+// invoked during notification delivery must not synchronously commit credentials.
+// This only fences Observe notifications, not responses after Exchange returns.
+func (o *OSCORE) Lock()   { o.commitBarrier.Lock() }
+func (o *OSCORE) Unlock() { o.commitBarrier.Unlock() }
 
 type oscoreObs struct {
 	e *oscore.Entry
@@ -82,11 +96,57 @@ func (o *OSCORE) Put(ep string, p oscore.Params) error {
 	o.peerMu.Lock()
 	defer o.peerMu.Unlock()
 	old, _ := o.Get(ep)
-	if err := o.Responder.Put(ep, p); err != nil {
+	if err := o.putLocked(ep, p); err != nil {
 		return err
 	}
 	o.dropPeers(old)
 	return nil
+}
+
+// putLocked ties the entry to the generation of the exact persisted inputs.
+func (o *OSCORE) putLocked(ep string, p oscore.Params) error {
+	var gen [16]byte
+	if o.CredentialSnapshot != nil {
+		stored, g, ok, err := o.CredentialSnapshot(ep)
+		if err != nil || !ok {
+			return fmt.Errorf("coap: OSCORE credential unavailable")
+		}
+		// Sequence persistence is local configuration, not key material.
+		pstore := p.SequenceStore
+		stored.SequenceStore = nil
+		p.SequenceStore = nil
+		equal := reflect.DeepEqual(stored, p)
+		p.SequenceStore = pstore
+		if !equal {
+			return fmt.Errorf("coap: OSCORE credential mismatch")
+		}
+		gen = g
+	}
+	if err := o.Responder.Put(ep, p); err != nil {
+		return err
+	}
+	if o.CredentialSnapshot != nil {
+		if o.generations == nil {
+			o.generations = make(map[*oscore.Entry][16]byte)
+		}
+		e, _ := o.Get(ep)
+		o.generations[e] = gen
+	}
+	return nil
+}
+
+// currentLocked must hold peerMu.
+func (o *OSCORE) currentLocked(e *oscore.Entry) bool {
+	current, ok := o.Get(e.Name)
+	if !ok || current != e {
+		return false
+	}
+	if o.CredentialSnapshot == nil {
+		return true
+	}
+	gen, tracked := o.generations[e]
+	_, now, exists, err := o.CredentialSnapshot(e.Name)
+	return tracked && err == nil && exists && gen == now
 }
 
 // Remove deletes the context of ep and its cached peers.
@@ -105,6 +165,7 @@ func (o *OSCORE) dropPeers(old *oscore.Entry) {
 	if old == nil {
 		return
 	}
+	delete(o.generations, old)
 	o.peers.Range(func(key, _ any) bool {
 		if key.(oscorePeerKey).e == old {
 			o.peers.Delete(key)
@@ -144,7 +205,7 @@ func (o *OSCORE) load(kid []byte, endpoint string) error {
 		return err
 	}
 	if _, exists := o.Get(name); !exists {
-		return o.Responder.Put(name, p)
+		return o.putLocked(name, p)
 	}
 	return nil
 }
@@ -346,6 +407,8 @@ func protect(q *oscore.Request, rm message.Message) message.Message {
 // dropped; it does not cancel the observation (§8.4.2). It returns the
 // core's after.
 func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *oscorePeer) func() {
+	o.commitBarrier.RLock()
+	defer o.commitBarrier.RUnlock()
 	nop := func() {}
 	tok := string(in.Token)
 	o.mu.Lock()
@@ -362,6 +425,16 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	}
 	inner, err := b.e.Context().UnprotectResponse(in, b.x)
 	if err != nil {
+		return nop
+	}
+	o.peerMu.Lock()
+	current := o.currentLocked(b.e)
+	o.peerMu.Unlock()
+	if !current {
+		o.b.srv.ForgetObservation(in.Token)
+		o.mu.Lock()
+		delete(o.obs, tok)
+		o.mu.Unlock()
 		return nop
 	}
 	msg, err := MessageFromCoAP(inner)
@@ -489,8 +562,7 @@ func (p *oscorePeer) Exchange(ctx context.Context, req *server.Message) (*server
 	// revocation may still be returned by its caller after revocation completes.
 	p.o.peerMu.Lock()
 	defer p.o.peerMu.Unlock()
-	current, ok := p.o.Get(p.e.Name)
-	if !ok || current != p.e {
+	if !p.o.currentLocked(p.e) {
 		return nil, fmt.Errorf("coap: OSCORE: context revoked")
 	}
 	return MessageFromCoAP(inner)

@@ -12,8 +12,17 @@ import (
 	sqlite3lib "modernc.org/sqlite/lib"
 )
 
+// SetCredentialCommitBarrier configures commit fencing before use.
+func (s *Devices) SetCredentialCommitBarrier(b store.CredentialCommitBarrier) {
+	s.credentialCommitBarrier = b
+}
+
 // DeleteCredentialSet revokes both credentials in a single transaction.
 func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, errOSCOREWrite
@@ -59,6 +68,10 @@ func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
 // PutCredentialSet writes both credentials in one transaction. A missing device
 // or either uniqueness conflict leaves the previous set unchanged.
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, params oscore.Params) (bool, error) {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	if security.Endpoint != endpoint || len(security.PublicKey) != 0 {
 		return false, errors.New("sqlite: invalid security credential")
 	}

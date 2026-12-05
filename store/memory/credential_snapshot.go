@@ -4,9 +4,21 @@ import (
 	"crypto/rand"
 	"errors"
 
+	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
+
+// OSCORECredentialSnapshot reads the credential and its generation under one lock.
+func (s *Devices) OSCORECredentialSnapshot(tenant, endpoint string) (oscore.Params, [16]byte, bool, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.records[tenant][endpoint]; !ok {
+		return oscore.Params{}, [16]byte{}, false, store.ErrDeviceNotFound
+	}
+	c, ok := s.oscore.Get(tenant, endpoint)
+	return c.Params, s.generations[oscoreKey{tenant, endpoint}], ok, nil
+}
 
 // bumpCredentialLocked must hold the device lock.
 func (s *Devices) bumpCredentialLocked(tenant, endpoint string) {

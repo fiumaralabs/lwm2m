@@ -17,17 +17,20 @@ import (
 
 // Devices stores tenant-isolated metadata. Its zero value is usable.
 type Devices struct {
-	mu                 sync.RWMutex
-	records            map[string]map[string]store.Device
-	creates            map[string]map[string]store.DeviceCreateOutcome
-	security           *server.MemorySecurityStore
-	dtls               *DTLSSessions
-	oscore             OSCORECredentials
-	generations        map[oscoreKey][16]byte
-	deviceSecurityHook func(string) error
-	bootstrapConfigs   map[string]map[string]json.RawMessage
-	replayMu           sync.Mutex
-	replays            map[deviceReplayKey]*deviceReplay
+	// CredentialCommitBarrier is optional and must be set before use. It only
+	// guards PutCredentialSet and DeleteCredentialSet, not other mutations.
+	CredentialCommitBarrier store.CredentialCommitBarrier
+	mu                      sync.RWMutex
+	records                 map[string]map[string]store.Device
+	creates                 map[string]map[string]store.DeviceCreateOutcome
+	security                *server.MemorySecurityStore
+	dtls                    *DTLSSessions
+	oscore                  OSCORECredentials
+	generations             map[oscoreKey][16]byte
+	deviceSecurityHook      func(string) error
+	bootstrapConfigs        map[string]map[string]json.RawMessage
+	replayMu                sync.Mutex
+	replays                 map[deviceReplayKey]*deviceReplay
 }
 
 var _ store.Devices = (*Devices)(nil)
@@ -108,6 +111,10 @@ func (s *Devices) PatchDevice(tenant, ep string, p store.DevicePatch) (store.Dev
 	return clone(d), nil
 }
 func (s *Devices) Delete(tenant, ep string) error {
+	if s.CredentialCommitBarrier != nil {
+		s.CredentialCommitBarrier.Lock()
+		defer s.CredentialCommitBarrier.Unlock()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.records[tenant][ep]; !ok {
