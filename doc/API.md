@@ -1178,10 +1178,17 @@ limits return 400 problem+json. When the admission hook and receipt recorder
 are disabled, the endpoint returns 404 problem+json and `/v1/info` reports
 `uplink_receipts: false`; when enabled it reports true.
 
-This query does not signal retention gaps or resets. Receipt persistence can
-fail open, and legacy rows can be upgraded in place after a cursor passes them.
-Consequently, cursor continuity does not prove complete accepted-effect
-coverage and must not be used as a completeness or settlement guarantee.
+The response also includes `streamEpoch` and `retentionFloor`, the inclusive
+sequence boundary before which a cursor cannot resume. A cursor below that floor
+returns 409 `cursor_gap`; a cursor from another store epoch, an unknown cursor
+position, or a legacy pre-epoch cursor returns 409 `cursor_reset`. On either
+response, consumers must mark the affected history incomplete and restart their
+reconciliation. A new
+query starts after the floor. The floor defaults to zero and no automatic
+receipt pruning is implemented; any future pruner must advance it atomically
+with deletion. Receipt persistence can fail open, and legacy rows can be
+upgraded in place after a cursor passes them. Consequently, cursor continuity
+still does not prove complete accepted-effect coverage or settlement readiness.
 
 A datagram MID (including zero) with a persisted receipt is deduplicated for
 247 seconds from its first acceptance, across restart, within its tenant,

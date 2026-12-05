@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -147,6 +148,39 @@ func NewSQLiteBindingStoreDB(db *sql.DB, retention ...time.Duration) (*SQLiteBin
  exchange_key TEXT NOT NULL, operation TEXT NOT NULL, accepted_at INTEGER NOT NULL,
  kind TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS admission_uplink_exchange ON admission_uplink_receipts(tenant_id,identity_id,exchange_key,accepted_at)`); err != nil {
+		return nil, err
+	}
+	// Upgrade existing receipt tables as well as new ones: SQLite's ordinary
+	// INTEGER PRIMARY KEY reuses the largest deleted row ID.
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Serialize inspection and migration across independent database handles.
+	if _, err = tx.Exec(`UPDATE admission_uplink_receipts SET kind=kind WHERE 0`); err != nil {
+		return nil, err
+	}
+	var receiptSchema string
+	if err = tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type='table' AND name='admission_uplink_receipts'`).Scan(&receiptSchema); err != nil {
+		return nil, err
+	}
+	if !strings.Contains(strings.ToUpper(receiptSchema), "AUTOINCREMENT") {
+		_, err = tx.Exec(`ALTER TABLE admission_uplink_receipts RENAME TO admission_uplink_receipts_old;
+CREATE TABLE admission_uplink_receipts (id INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, identity_id TEXT NOT NULL, exchange_key TEXT NOT NULL, operation TEXT NOT NULL, accepted_at INTEGER NOT NULL, kind TEXT NOT NULL);
+INSERT INTO admission_uplink_receipts SELECT * FROM admission_uplink_receipts_old;
+DROP TABLE admission_uplink_receipts_old;
+CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,identity_id,exchange_key,accepted_at)`)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_uplink_stream (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL);
+ INSERT OR IGNORE INTO admission_uplink_stream(id,epoch) VALUES(1,lower(hex(randomblob(16))));
+ CREATE TABLE IF NOT EXISTS admission_uplink_floors (tenant_id TEXT PRIMARY KEY, floor INTEGER NOT NULL CHECK(floor>=0))`); err != nil {
 		return nil, err
 	}
 	return &SQLiteBindingStore{db: db, retention: d}, nil
