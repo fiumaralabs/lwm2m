@@ -283,7 +283,7 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
-		if _, ok := s.store.(UplinkEffectRecorder); ok {
+		if s.hasUplinkEffectRecorder() {
 			unlocked := false
 			err := s.completionProcess(completion, reg, peer, m, "notify", now, func() error {
 				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true

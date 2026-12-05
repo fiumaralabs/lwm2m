@@ -59,6 +59,18 @@ func setCompletion(e *UplinkCompletion, outcome string) {
 	}
 }
 
+func (s *Server) runUplinkEffect(reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func() error) (bool, error) {
+	if r, ok := s.store.(ErrorAwareUplinkEffectRecorder); ok {
+		return r.ProcessUplink(reg, peer, m, op, at, effect)
+	}
+	var effectErr error
+	fresh, err := s.store.(UplinkEffectRecorder).ProcessUplink(reg, peer, m, op, at, func() { effectErr = effect() })
+	if err != nil {
+		return fresh, err
+	}
+	return fresh, effectErr
+}
+
 func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func() error) error {
 	if e != nil {
 		if r, ok := s.store.(DetailedUplinkEffectRecorder); ok {
@@ -67,8 +79,7 @@ func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer 
 			return err
 		}
 	}
-	r := s.store.(UplinkEffectRecorder)
-	fresh, err := r.ProcessUplink(reg, peer, m, op, at, effect)
+	fresh, err := s.runUplinkEffect(reg, peer, m, op, at, effect)
 	// Legacy recorders report freshness, not whether a fresh receipt was stored.
 	outcome := "unknown"
 	if !fresh {
@@ -123,7 +134,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			return replyCode(codes.NotFound) // SEND-02: object (instance) not registered
 		}
 	}
-	if _, ok := s.store.(UplinkEffectRecorder); ok {
+	if s.hasUplinkEffectRecorder() {
 		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
 			s.queues.wake(reg)
 			e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}

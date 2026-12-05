@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -14,20 +15,45 @@ type legacyEffectStore struct {
 	receipts int
 }
 
-func (s *legacyEffectStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func() error) (bool, error) {
+var _ UplinkEffectRecorder = (*legacyEffectStore)(nil)
+
+func (s *legacyEffectStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func()) (bool, error) {
+	if s.receipts > 0 {
+		return false, nil
+	}
 	effect()
-	s.receipts++ // This legacy implementation persists internally without exposing its outcome.
+	s.receipts++
 	return true, nil
 }
 
-type legacyWithReceiptStore struct{ *legacyEffectStore }
+type legacyWithReceiptStore struct {
+	*legacyEffectStore
+	recordCalls int
+}
 
 func (s *legacyWithReceiptStore) RecordUplink(*Registration, Peer, *Message, string, time.Time) (bool, error) {
+	s.recordCalls++
 	return true, nil
 }
 
 func TestUplinkCompletionLegacySend(t *testing.T)   { testUplinkCompletionLegacy(t, false) }
 func TestUplinkCompletionLegacyNotify(t *testing.T) { testUplinkCompletionLegacy(t, true) }
+
+func TestLegacyEffectFailureIsReported(t *testing.T) {
+	legacy := &legacyEffectStore{admissionTestStore: &admissionTestStore{MemoryStore: NewMemoryStore()}}
+	s := New(Config{Store: legacy})
+	defer s.Close()
+	want := errors.New("persistence failed")
+	_, err := s.runUplinkEffect(nil, nil, nil, "send", time.Now(), func() error { return want })
+	if !errors.Is(err, want) {
+		t.Fatalf("error = %v, want %v", err, want)
+	}
+	// The old callback cannot communicate failure to the recorder; migration
+	// to ErrorAwareUplinkEffectRecorder is needed to prevent this receipt.
+	if legacy.receipts != 1 {
+		t.Fatalf("legacy receipts = %d, want 1", legacy.receipts)
+	}
+}
 
 func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 	t.Helper()
@@ -40,9 +66,10 @@ func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 			base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
 			base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
 			legacy := &legacyEffectStore{admissionTestStore: base}
+			both := &legacyWithReceiptStore{legacyEffectStore: legacy}
 			var store Store = legacy
 			if tc.receipt {
-				store = &legacyWithReceiptStore{legacy}
+				store = both
 			}
 			s := New(Config{Store: store})
 			defer s.Close()
@@ -74,6 +101,24 @@ func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 			}
 			if events[0].Outcome != tc.want {
 				t.Fatalf("outcome = %q, want %q", events[0].Outcome, tc.want)
+			}
+			if notify {
+				seq := uint32(2)
+				m.Observe = &seq
+				if err := s.AcceptNotification(admissionTestPeer{id}, m); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				response, _ := s.HandleUplink(admissionTestPeer{id}, m)
+				if response.Code != codes.Changed {
+					t.Fatalf("duplicate response = %v", response.Code)
+				}
+			}
+			if legacy.receipts != 1 || both.recordCalls != 0 {
+				t.Fatalf("receipts = %d, fallback calls = %d", legacy.receipts, both.recordCalls)
+			}
+			if len(events) != 2 || events[1].Outcome != "duplicate" {
+				t.Fatalf("duplicate completions = %+v", events)
 			}
 		})
 	}
