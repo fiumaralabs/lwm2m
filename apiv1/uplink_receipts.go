@@ -15,6 +15,7 @@ type UplinkReceiptStore interface {
 	ListUplinkReceipts(context.Context, string, int64, int) ([]admission.UplinkReceipt, error)
 	UplinkStreamEpoch(context.Context) (string, error)
 	UplinkRetentionFloor(context.Context, string) (int64, error)
+	UplinkCursorKnown(context.Context, string, int64) (bool, error)
 }
 
 type uplinkCursor struct {
@@ -71,6 +72,17 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 		if c.After < floor {
 			WriteProblem(w, 409, "cursor_gap", "Uplink receipt cursor is below the retention floor")
 			return
+		}
+		if c.After > floor {
+			known, err := o.UplinkReceipts.UplinkCursorKnown(r.Context(), c.Tenant, c.After)
+			if err != nil {
+				WriteProblem(w, 500, "internal_error", "Unable to validate uplink cursor")
+				return
+			}
+			if !known {
+				WriteProblem(w, 409, "cursor_reset", "Uplink receipt cursor is unknown")
+				return
+			}
 		}
 		cursor = c
 	}

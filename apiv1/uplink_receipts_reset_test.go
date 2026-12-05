@@ -2,6 +2,7 @@ package apiv1
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"path/filepath"
@@ -53,6 +54,42 @@ func TestUplinkReceiptsDetectRetentionGap(t *testing.T) {
 	}
 	if gap.Code != 409 || json.Unmarshal(gap.Body.Bytes(), &problem) != nil || problem.Code != "cursor_gap" {
 		t.Fatalf("expected cursor_gap, got %d %s", gap.Code, gap.Body.String())
+	}
+}
+
+func TestUplinkReceiptsRejectUnknownCursor(t *testing.T) {
+	s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := New(Options{Keys: deviceKeys(), UplinkReceipts: s})
+	first := deviceRequest(h, "GET", "/v1/uplink-receipts", "")
+	var page struct {
+		Next string `json:"nextCursor"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(page.Next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cursor uplinkCursor
+	if err := json.Unmarshal(b, &cursor); err != nil {
+		t.Fatal(err)
+	}
+	cursor.After = 9999
+	b, err = json.Marshal(cursor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := deviceRequest(h, "GET", "/v1/uplink-receipts?cursor="+base64.RawURLEncoding.EncodeToString(b), "")
+	var problem struct {
+		Code string `json:"code"`
+	}
+	if got.Code != 409 || json.Unmarshal(got.Body.Bytes(), &problem) != nil || problem.Code != "cursor_reset" {
+		t.Fatalf("expected cursor_reset for unknown cursor, got %d %s", got.Code, got.Body.String())
 	}
 }
 

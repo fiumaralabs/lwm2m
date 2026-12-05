@@ -39,6 +39,13 @@ func (s *SQLiteBindingStore) UplinkRetentionFloor(ctx context.Context, tenant st
 	return floor, err
 }
 
+// UplinkCursorKnown reports whether a sequence identifies a receipt in this tenant.
+func (s *SQLiteBindingStore) UplinkCursorKnown(ctx context.Context, tenant string, after int64) (bool, error) {
+	var found bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admission_uplink_receipts WHERE tenant_id=? AND id=?)`, tenant, after).Scan(&found)
+	return found, err
+}
+
 // ListUplinkReceipts reads a bounded tenant-specific page after a store sequence.
 func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant string, after int64, limit int) ([]UplinkReceipt, error) {
 	if tenant == "" || after < 0 || limit < 1 || limit > 1000 {
