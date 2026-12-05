@@ -16,6 +16,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/model"
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store/memory"
 	"github.com/fiumaralabs/lwm2m/testclient"
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 )
@@ -28,7 +29,8 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 		t.Run(mutation, func(t *testing.T) {
 			notifications := make(chan server.Notification, 4)
 			models := server.NewModels(model.Default())
-			s := server.New(server.Config{Schema: models.Schema, Validator: models, RequestTimeout: 5 * time.Second, OnEvent: func(e server.Event) {
+			devices := &memory.Devices{}
+			s := server.New(server.Config{Security: devices.Security(), Schema: models.Schema, Validator: models, RequestTimeout: 5 * time.Second, OnEvent: func(e server.Event) {
 				if n, ok := e.(server.Notification); ok {
 					notifications <- n
 				}
@@ -50,7 +52,7 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 			var pause bool
 			var once sync.Once
 			defer once.Do(func() { close(release) })
-			api := apiv1.New(apiv1.Options{Keys: keys, Server: s, InvalidateOSCORE: func(ep string) {
+			api := apiv1.New(apiv1.Options{Devices: devices, Keys: keys, Server: s, InvalidateOSCORE: func(ep string) {
 				if pause {
 					close(committed)
 					<-release
