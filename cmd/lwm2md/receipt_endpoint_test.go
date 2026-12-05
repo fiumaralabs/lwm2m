@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
 )
 
@@ -52,7 +54,7 @@ func TestReceiptEndpointAfterDeviceDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: bindings})
+	handler := apiv1.New(apiv1.Options{Keys: keys, Devices: devices, UplinkReceipts: bindings})
 	request := func(method, path, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Header.Set("Authorization", "Bearer lwm_test_secret")
@@ -63,12 +65,18 @@ func TestReceiptEndpointAfterDeviceDeletion(t *testing.T) {
 	if w := request("POST", "/v1/devices", `{"endpoint":"device-one"}`); w.Code != 201 {
 		t.Fatalf("create device: %d %s", w.Code, w.Body.String())
 	}
+	if _, err := devices.Get("default", "device-one"); err != nil {
+		t.Fatalf("device missing from SQLite: %v", err)
+	}
 	client := admission.NewClient(admission.Config{Enabled: true, Endpoint: policy.URL + "/v1/admission-decisions", Timeout: time.Second, RequestSecrets: []string{"whsec_cmVxdWVzdC1rZXk="}, ResponseSecrets: []string{"whsec_cmVzcG9uc2Uta2V5"}, Transport: policy.Client().Transport, BindingStore: bindings})
 	st := newAdmittingRegistrations(devices.Registrations(), &admissionHook{client: client, bindings: bindings})
 	identity := server.Identity{Mode: server.ModePSK, PSKIdentity: "synthetic"}
 	reg := &server.Registration{ID: "r", Endpoint: "device-one", Identity: identity}
 	if _, err := st.AddCheckedContext(server.RegisterContext{Endpoint: reg.Endpoint, Identity: identity, Fingerprint: sha256.Sum256([]byte("request"))}, reg); err != nil {
 		t.Fatal(err)
+	}
+	if registered, ok := devices.Registrations().ByID("r"); !ok || registered.Endpoint != "device-one" {
+		t.Fatalf("registration missing from SQLite: %+v", registered)
 	}
 	mid := uint16(3)
 	if fresh, err := st.RecordUplink(reg, receiptPeer{id: identity}, &server.Message{MessageID: &mid}, "send", time.Now()); err != nil || !fresh {
@@ -79,6 +87,9 @@ func TestReceiptEndpointAfterDeviceDeletion(t *testing.T) {
 	}
 	if w := request("DELETE", "/v1/devices/device-one", ""); w.Code != 204 {
 		t.Fatalf("delete device: %d %s", w.Code, w.Body.String())
+	}
+	if _, err := devices.Get("default", "device-one"); !errors.Is(err, store.ErrDeviceNotFound) {
+		t.Fatalf("device remains in SQLite after deletion: %v", err)
 	}
 	w := request("GET", "/v1/uplink-receipts", "")
 	var page struct {
