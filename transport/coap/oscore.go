@@ -54,7 +54,8 @@ type OSCORE struct {
 // Lock and Unlock implement store.CredentialCommitBarrier. Configure the
 // same OSCORE instance on the credential writer before serving. Callbacks
 // invoked during notification delivery must not synchronously commit credentials.
-// This only fences Observe notifications, not responses after Exchange returns.
+// Acceptance of notifications and responses is fenced, but callers may process
+// an accepted response after a later credential commit.
 func (o *OSCORE) Lock()   { o.commitBarrier.Lock() }
 func (o *OSCORE) Unlock() { o.commitBarrier.Unlock() }
 
@@ -78,6 +79,9 @@ func (b *Binding) EnableOSCORE() *OSCORE {
 	}
 	return o
 }
+
+// ErrOSCOREContextRevoked indicates that the response's security context is no longer current.
+var ErrOSCOREContextRevoked = fmt.Errorf("coap: OSCORE: context revoked")
 
 // ErrDuplicateOSCORERecipient is returned when another endpoint already
 // uses the same Recipient ID and ID Context (RFC 8613 §3.3).
@@ -558,12 +562,16 @@ func (p *oscorePeer) Exchange(ctx context.Context, req *server.Message) (*server
 	if err != nil {
 		return nil, fmt.Errorf("coap: OSCORE: %w", err)
 	}
-	// Serialize response acceptance with Put/Remove. A response accepted before
-	// revocation may still be returned by its caller after revocation completes.
+	// Serialize acceptance with credential commits and context changes. Callers
+	// can still process an accepted response after a subsequent commit.
+	if p.o.CredentialSnapshot != nil {
+		p.o.commitBarrier.RLock()
+		defer p.o.commitBarrier.RUnlock()
+	}
 	p.o.peerMu.Lock()
 	defer p.o.peerMu.Unlock()
 	if !p.o.currentLocked(p.e) {
-		return nil, fmt.Errorf("coap: OSCORE: context revoked")
+		return nil, ErrOSCOREContextRevoked
 	}
 	return MessageFromCoAP(inner)
 }

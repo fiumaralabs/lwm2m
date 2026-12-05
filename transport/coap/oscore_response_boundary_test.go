@@ -2,6 +2,7 @@ package coap
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -9,8 +10,21 @@ import (
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
+
+type responseBoundaryWire struct {
+	*cleanupWire
+	ready, release chan struct{}
+}
+
+func (w *responseBoundaryWire) ExchangeCoAP(ctx context.Context, req message.Message) (message.Message, error) {
+	resp, err := w.cleanupWire.ExchangeCoAP(ctx, req)
+	close(w.ready)
+	<-w.release
+	return resp, err
+}
 
 func TestOSCOREResponseCredentialCommitBoundary(t *testing.T) {
 	for _, mutation := range []string{"replace", "delete", "same", "nil", "interleaved"} {
@@ -44,7 +58,10 @@ func TestOSCOREResponseCredentialCommitBoundary(t *testing.T) {
 				t.Fatal(err)
 			}
 			e, _ := o.Get("device")
-			peer := o.wirePeer(&cleanupWire{client: client}, e)
+			wire := &responseBoundaryWire{cleanupWire: &cleanupWire{client: client}, ready: make(chan struct{}), release: make(chan struct{})}
+			var wireOnce sync.Once
+			defer wireOnce.Do(func() { close(wire.release) })
+			peer := o.wirePeer(wire, e)
 			commit := func() {
 				o.Lock()
 				defer o.Unlock()
@@ -57,9 +74,6 @@ func TestOSCOREResponseCredentialCommitBoundary(t *testing.T) {
 					exists = false
 				}
 			}
-			if mutation == "replace" || mutation == "delete" {
-				commit()
-			}
 			type result struct {
 				msg *server.Message
 				err error
@@ -68,10 +82,23 @@ func TestOSCOREResponseCredentialCommitBoundary(t *testing.T) {
 			if mutation == "interleaved" {
 				pause.Store(true)
 			}
+			if mutation == "nil" {
+				o.Lock()
+				defer o.Unlock()
+			}
 			go func() {
 				msg, err := peer.Exchange(context.Background(), &server.Message{Code: codes.GET})
 				done <- result{msg, err}
 			}()
+			select {
+			case <-wire.ready:
+			case <-time.After(5 * time.Second):
+				t.Fatal("protected response not ready")
+			}
+			if mutation == "replace" || mutation == "delete" {
+				commit()
+			}
+			wireOnce.Do(func() { close(wire.release) })
 			if mutation == "interleaved" {
 				select {
 				case <-reached:
@@ -95,7 +122,7 @@ func TestOSCOREResponseCredentialCommitBoundary(t *testing.T) {
 			select {
 			case got := <-done:
 				if mutation == "replace" || mutation == "delete" {
-					if got.msg != nil || got.err == nil {
+					if got.msg != nil || !errors.Is(got.err, ErrOSCOREContextRevoked) {
 						t.Fatalf("stale response accepted: %+v, %v", got.msg, got.err)
 					}
 				} else if got.err != nil || got.msg == nil || string(got.msg.Payload) != "ok" {
