@@ -23,11 +23,16 @@ var oscoreCredentialsMigration string
 // remain idempotent while the lower schema versions are reserved.
 func init() { oscoreSequencesMigration += "\n" + oscoreCredentialsMigration }
 
-type oscoreCredentials struct{ db *sql.DB }
+type oscoreCredentials struct {
+	db      *sql.DB
+	devices *Devices
+}
 
-// OSCORECredentials returns a persistent credential store for explicit use.
-// It is not exposed as a Devices method: API and transport wiring are deferred.
-func OSCORECredentials(s *Devices) store.OSCORECredentials { return &oscoreCredentials{db: s.db} }
+// OSCORECredentials returns the device store's persistent credential store.
+// Its writes use the device store's configured notification commit barrier.
+func OSCORECredentials(s *Devices) store.OSCORECredentials {
+	return &oscoreCredentials{db: s.db, devices: s}
+}
 func (s *Devices) OwnsOSCORECredentials(c store.OSCORECredentials) bool {
 	v, ok := c.(*oscoreCredentials)
 	return ok && v.db == s.db
@@ -67,6 +72,10 @@ func sameOSCORESalt(secret, a, b []byte) bool {
 	return false
 }
 func (s *oscoreCredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
+	if s.devices != nil && s.devices.credentialCommitBarrier != nil {
+		s.devices.credentialCommitBarrier.Lock()
+		defer s.devices.credentialCommitBarrier.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, errOSCOREWrite
@@ -139,6 +148,10 @@ func putOSCORETx(tx *sql.Tx, tenant, endpoint string, p oscore.Params) (bool, er
 	return existed, nil
 }
 func (s *oscoreCredentials) Delete(tenant, endpoint string) bool {
+	if s.devices != nil && s.devices.credentialCommitBarrier != nil {
+		s.devices.credentialCommitBarrier.Lock()
+		defer s.devices.credentialCommitBarrier.Unlock()
+	}
 	r, err := s.db.Exec("DELETE FROM oscore_credentials WHERE tenant=? AND endpoint=?", tenant, endpoint)
 	if err != nil {
 		return false

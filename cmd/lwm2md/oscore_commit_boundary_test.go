@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -29,9 +30,15 @@ func TestDaemonSQLiteOSCOREObserveCommitBoundary(t *testing.T) {
 	}
 	defer d.Close()
 	notifications := make(chan server.Notification, 4)
+	var pauseNotification atomic.Bool
+	enteredNotification, releaseNotification := make(chan struct{}), make(chan struct{})
 	models := server.NewModels(model.Default())
 	s := server.New(server.Config{Security: d.Security(), Schema: models.Schema, Validator: models, RequestTimeout: 5 * time.Second, OnEvent: func(e server.Event) {
 		if n, ok := e.(server.Notification); ok {
+			if pauseNotification.Load() {
+				close(enteredNotification)
+				<-releaseNotification
+			}
 			notifications <- n
 		}
 	}})
@@ -105,27 +112,41 @@ func TestDaemonSQLiteOSCOREObserveCommitBoundary(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("current notification not delivered")
 	}
-	// This is the same barrier used while accepting a notification. A SQLite
-	// credential mutation must wait for it, even before validating its input.
-	live.Lock()
-	blocked := make(chan struct{})
-	go func() {
-		defer close(blocked)
-		_, _ = d.PutCredentialSet("default", "pump", server.SecurityInfo{}, oscore.Params{})
-	}()
+	// Pause a real notification inside delivery, after its generation check.
+	// The concurrent OSCORE-only HTTP replacement must wait for delivery.
+	pauseNotification.Store(true)
+	c.Set(lwm2m.MustParsePath("/3/0/9"), lwm2m.Integer(98))
+	notified := make(chan error, 1)
+	go func() { notified <- c.Notify(ctx, req.Token) }()
 	select {
-	case <-blocked:
-		t.Error("daemon SQLite mutation bypassed the notification barrier")
-	case <-time.After(150 * time.Millisecond):
+	case <-enteredNotification:
+	case <-ctx.Done():
+		t.Fatal("notification did not enter delivery")
 	}
-	live.Unlock()
-	<-blocked
 	pause = true
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		request("PUT", path, `{"oscore":{"masterSecret":"hex:1112131415161718191a1b1c1d1e1f20","senderId":"hex:01","recipientId":"hex:02"}}`, 200)
 	}()
+	select {
+	case <-committed:
+		t.Error("OSCORE-only replacement committed while notification barrier held")
+	case <-done:
+		t.Error("OSCORE-only replacement returned before notification barrier released")
+	case <-time.After(150 * time.Millisecond):
+	}
+	pauseNotification.Store(false)
+	close(releaseNotification)
+	select {
+	case err := <-notified:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("notification did not finish")
+	}
+	<-notifications
 	defer func() { close(release); <-done }()
 	select {
 	case <-committed:

@@ -111,6 +111,10 @@ func (s *Devices) PatchDevice(tenant, ep string, p store.DevicePatch) (store.Dev
 	return clone(d), nil
 }
 func (s *Devices) Delete(tenant, ep string) error {
+	if s.CredentialCommitBarrier != nil {
+		s.CredentialCommitBarrier.Lock()
+		defer s.CredentialCommitBarrier.Unlock()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.records[tenant][ep]; !ok {
