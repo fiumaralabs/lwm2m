@@ -57,6 +57,86 @@ func TestUplinkReceiptsDetectRetentionGap(t *testing.T) {
 	}
 }
 
+func TestUplinkReceiptsCursorSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s, err := admission.OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := s.GrandfatherIdentities(ctx, "default", []string{"id"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.RecordCompletedUplink(ctx, "default", "id", "", "send", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := deviceRequest(New(Options{Keys: deviceKeys(), UplinkReceipts: s}), "GET", "/v1/uplink-receipts?limit=1", "")
+	var page struct {
+		Next  string `json:"nextCursor"`
+		Epoch string `json:"streamEpoch"`
+		Floor int64  `json:"retentionFloor"`
+	}
+	if first.Code != 200 || json.Unmarshal(first.Body.Bytes(), &page) != nil || page.Next == "" || page.Epoch == "" {
+		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = admission.OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	second := deviceRequest(New(Options{Keys: deviceKeys(), UplinkReceipts: s}), "GET", "/v1/uplink-receipts?limit=1&cursor="+page.Next, "")
+	var got struct {
+		Items []admission.UplinkReceipt `json:"items"`
+		Epoch string                    `json:"streamEpoch"`
+		Floor int64                     `json:"retentionFloor"`
+	}
+	if second.Code != 200 || json.Unmarshal(second.Body.Bytes(), &got) != nil || len(got.Items) != 1 || got.Epoch != page.Epoch || got.Floor != page.Floor {
+		t.Fatalf("restart page: %d %s", second.Code, second.Body.String())
+	}
+}
+
+type floorAdvanceDuringQuery struct{ *admission.SQLiteBindingStore }
+
+func (s floorAdvanceDuringQuery) UplinkCursorKnown(ctx context.Context, tenant string, after int64) (bool, error) {
+	if err := s.SetUplinkRetentionFloor(ctx, tenant, after+1); err != nil {
+		return false, err
+	}
+	return s.SQLiteBindingStore.UplinkCursorKnown(ctx, tenant, after)
+}
+
+func TestUplinkReceiptsConcurrentFloorAdvance(t *testing.T) {
+	s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.GrandfatherIdentities(ctx, "default", []string{"id"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := s.RecordCompletedUplink(ctx, "default", "id", "", "send", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first := deviceRequest(New(Options{Keys: deviceKeys(), UplinkReceipts: s}), "GET", "/v1/uplink-receipts?limit=1", "")
+	var page struct {
+		Next string `json:"nextCursor"`
+	}
+	if first.Code != 200 || json.Unmarshal(first.Body.Bytes(), &page) != nil || page.Next == "" {
+		t.Fatalf("first page: %d %s", first.Code, first.Body.String())
+	}
+	got := deviceRequest(New(Options{Keys: deviceKeys(), UplinkReceipts: floorAdvanceDuringQuery{s}}), "GET", "/v1/uplink-receipts?cursor="+page.Next, "")
+	if got.Code != 409 {
+		t.Fatalf("expected gap after floor advance, got %d %s", got.Code, got.Body.String())
+	}
+}
+
 func TestUplinkReceiptsRejectUnknownCursor(t *testing.T) {
 	s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
 	if err != nil {

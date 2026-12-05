@@ -39,6 +39,51 @@ func TestUplinkReceiptIDsNotReusedAfterDeletion(t *testing.T) {
 	}
 }
 
+func TestUplinkConcurrentLegacyMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	s, err := OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.db.Exec(`DROP TABLE admission_uplink_receipts;
+CREATE TABLE admission_uplink_receipts (id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL, identity_id TEXT NOT NULL, exchange_key TEXT NOT NULL, operation TEXT NOT NULL, accepted_at INTEGER NOT NULL, kind TEXT NOT NULL);
+CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,identity_id,exchange_key,accepted_at);
+INSERT INTO admission_uplink_receipts VALUES(9,'a','id','','send',1,'effect_completed')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			<-start
+			opened, err := OpenSQLiteBindingStore(path)
+			if err == nil {
+				err = opened.Close()
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent open: %v", err)
+		}
+	}
+	s, err = OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	rows, err := s.ListUplinkReceipts(context.Background(), "a", 0, 10)
+	if err != nil || len(rows) != 1 || rows[0].ID != 9 {
+		t.Fatalf("legacy row: %+v %v", rows, err)
+	}
+}
+
 func TestListUplinkReceiptsTenantAndOrder(t *testing.T) {
 	ctx := context.Background()
 	s, err := OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))

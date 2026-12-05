@@ -91,6 +91,18 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 500, "internal_error", "Unable to list uplink receipts")
 		return
 	}
+	// The floor only moves forward. Re-read it after the page query so an
+	// overlapping retention update cannot turn an incomplete page into success.
+	latestFloor, err := o.UplinkReceipts.UplinkRetentionFloor(r.Context(), cursor.Tenant)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Unable to read uplink retention floor")
+		return
+	}
+	if cursor.After < latestFloor {
+		WriteProblem(w, 409, "cursor_gap", "Uplink receipt cursor is below the retention floor")
+		return
+	}
+	floor = latestFloor
 	if len(items) > 0 {
 		cursor.After = items[len(items)-1].ID
 	}
