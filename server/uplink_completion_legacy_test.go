@@ -39,6 +39,25 @@ func (s *legacyWithReceiptStore) RecordUplink(*Registration, Peer, *Message, str
 func TestUplinkCompletionLegacySend(t *testing.T)   { testUplinkCompletionLegacy(t, false) }
 func TestUplinkCompletionLegacyNotify(t *testing.T) { testUplinkCompletionLegacy(t, true) }
 
+func TestLegacySendPersistenceConfigurationRejected(t *testing.T) {
+	for _, withReceipt := range []bool{false, true} {
+		t.Run(map[bool]string{false: "effect_only", true: "effect_and_receipt"}[withReceipt], func(t *testing.T) {
+			legacy := &legacyEffectStore{admissionTestStore: &admissionTestStore{MemoryStore: NewMemoryStore()}}
+			var store Store = legacy
+			if withReceipt {
+				store = &legacyWithReceiptStore{legacyEffectStore: legacy}
+			}
+			defer func() {
+				if got := recover(); got != "server: OnSendPersist cannot be used with a legacy uplink effect recorder" {
+					t.Fatalf("panic = %v, want incompatible configuration error", got)
+				}
+			}()
+			s := New(Config{Store: store, OnSendPersist: func(SendReceived) error { return errors.New("failed") }})
+			defer s.Close()
+		})
+	}
+}
+
 func TestLegacyEffectFailureIsReported(t *testing.T) {
 	legacy := &legacyEffectStore{admissionTestStore: &admissionTestStore{MemoryStore: NewMemoryStore()}}
 	s := New(Config{Store: legacy})
