@@ -25,7 +25,7 @@ import (
 // the existing live-context invalidation. The notification must not cross
 // that boundary under the old security context.
 func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
-	for _, mutation := range []string{"replace", "delete"} {
+	for _, mutation := range []string{"replace", "same", "delete"} {
 		t.Run(mutation, func(t *testing.T) {
 			notifications := make(chan server.Notification, 4)
 			models := server.NewModels(model.Default())
@@ -39,6 +39,9 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 			b := coap.New(s)
 			defer b.Close()
 			live := b.EnableOSCORE()
+			live.CredentialSnapshot = func(endpoint string) (oscore.Params, [16]byte, bool, error) {
+				return devices.OSCORECredentialSnapshot("default", endpoint)
+			}
 			addr, err := b.ListenUDP("127.0.0.1:0")
 			if err != nil {
 				t.Fatal(err)
@@ -100,12 +103,23 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 				t.Fatalf("observe: %v", err)
 			}
 			req, _ := c.LastRequest()
+			c.Set(lwm2m.MustParsePath("/3/0/9"), lwm2m.Integer(99))
+			if err := c.Notify(ctx, req.Token); err != nil {
+				t.Fatalf("current notification: %v", err)
+			}
+			select {
+			case <-notifications:
+			case <-ctx.Done():
+				t.Fatal("current notification not delivered")
+			}
 			pause = true
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
 				if mutation == "delete" {
 					request("DELETE", path, "", 204)
+				} else if mutation == "same" {
+					request("PUT", path, `{"oscore":{"masterSecret":"hex:0102030405060708090a0b0c0d0e0f10","senderId":"hex:01","recipientId":"hex:02"}}`, 200)
 				} else {
 					request("PUT", path, `{"oscore":{"masterSecret":"hex:1112131415161718191a1b1c1d1e1f20","senderId":"hex:01","recipientId":"hex:02"}}`, 200)
 				}
