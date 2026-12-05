@@ -91,12 +91,17 @@ func (s *DTLSSessions) SetBound(tenant, endpoint string, generation [16]byte, e 
 	return true, nil
 }
 func (s *DTLSSessions) Get(id []byte, now time.Time) (store.DTLSSession, bool, error) {
-	return s.get(id, now, false)
+	e, _, _, _, ok, err := s.get(id, now, false)
+	return e, ok, err
 }
 func (s *DTLSSessions) GetBound(id []byte, now time.Time) (store.DTLSSession, bool, error) {
+	e, _, _, _, ok, err := s.get(id, now, true)
+	return e, ok, err
+}
+func (s *DTLSSessions) GetBoundOwner(id []byte, now time.Time) (store.DTLSSession, string, string, [16]byte, bool, error) {
 	return s.get(id, now, true)
 }
-func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, bool, error) {
+func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, string, string, [16]byte, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	key := string(id)
@@ -108,9 +113,9 @@ func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.D
 		ok = false
 	}
 	if !ok || (requireBound && !bound) {
-		return store.DTLSSession{}, false, nil
+		return store.DTLSSession{}, "", "", [16]byte{}, false, nil
 	}
-	return cloneSession(e), true, nil
+	return cloneSession(e), b.tenant, b.endpoint, b.generation, true, nil
 }
 func (s *DTLSSessions) Del(id []byte) error {
 	s.mu.Lock()

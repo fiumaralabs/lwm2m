@@ -14,4 +14,5 @@ func TestDTLSStaleWrite(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = d.Close() })
 	storetest.DTLSStaleWrite(t, d, d.Security(), d.DTLSSessions())
+	storetest.DTLSBoundOwner(t, d, d.Security(), d.DTLSSessions())
 }

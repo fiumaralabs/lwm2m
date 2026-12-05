@@ -32,6 +32,8 @@ type DTLSSessionStore interface {
 type BoundDTLSSessionStore interface {
 	SetBound(tenant, endpoint string, generation [16]byte, session DTLSSession) (bool, error)
 	GetBound(id []byte, now time.Time) (DTLSSession, bool, error)
+	// GetBoundOwner returns the session and its validated binding in one atomic read.
+	GetBoundOwner(id []byte, now time.Time) (DTLSSession, string, string, [16]byte, bool, error)
 }
 
 func ValidateDTLSSession(s DTLSSession) error {
