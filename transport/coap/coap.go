@@ -210,11 +210,14 @@ type Binding struct {
 	router     *mux.Router
 	dtlsRouter *mux.Router
 
-	mu      sync.Mutex
-	udp     []*udpServer.Server
-	dtls    []*dtlsServer.Server
-	closers []func() error
-	closed  bool
+	mu        sync.Mutex
+	udp       []*udpServer.Server
+	dtls      []*dtlsServer.Server
+	closers   []func() error
+	closed    bool
+	closeDone chan struct{}
+	closeErr  error
+	handlers  sync.WaitGroup
 
 	peers           sync.Map // mux.Conn -> *coapPeer
 	pskMu           sync.Mutex
@@ -294,12 +297,17 @@ func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
 		return nil, err
 	}
 	srv := udp.NewServer(
-		options.WithMux(b.router),
+		options.WithMux(b.gate(b.router)),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		b.monitor(),
 	)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		_ = l.Close()
+		return nil, net.ErrClosed
+	}
 	b.udp = append(b.udp, srv)
 	b.closers = append(b.closers, l.Close)
 	b.mu.Unlock()
@@ -399,12 +407,17 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(
-		options.WithMux(b.dtlsRouter),
+		options.WithMux(b.gate(b.dtlsRouter)),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		b.monitor(),
 	)
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		_ = l.Close()
+		return nil, net.ErrClosed
+	}
 	b.dtls = append(b.dtls, srv)
 	b.closers = append(b.closers, l.Close)
 	b.mu.Unlock()
@@ -445,29 +458,59 @@ func (b *Binding) RevokePSKIdentity(identity string) {
 	}
 }
 
-// Close stops all listeners. It does not close the Server.
-func (b *Binding) Close() error {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return nil
-	}
-	b.closed = true
-	udps, dtlss, closers := b.udp, b.dtls, b.closers
-	b.mu.Unlock()
-	for _, u := range udps {
-		u.Stop()
-	}
-	for _, d := range dtlss {
-		d.Stop()
-	}
-	var errs []error
-	for _, c := range closers {
-		if err := c(); err != nil && !errors.Is(err, net.ErrClosed) {
-			errs = append(errs, err)
+// gate prevents new datagram handlers from entering after shutdown starts.
+func (b *Binding) gate(next mux.Handler) mux.Handler {
+	return mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			return
 		}
+		b.handlers.Add(1)
+		b.mu.Unlock()
+		defer b.handlers.Done()
+		next.ServeCOAP(w, m)
+	})
+}
+
+// Close stops all listeners and waits for active datagram handlers.
+// It does not close the Server.
+func (b *Binding) Close() error { return b.Shutdown(context.Background()) }
+
+// Shutdown stops listeners and waits for active datagram handlers, bounded by ctx.
+// If ctx expires, shutdown continues and a later call can wait for completion.
+func (b *Binding) Shutdown(ctx context.Context) error {
+	b.mu.Lock()
+	if !b.closed {
+		b.closed = true
+		b.closeDone = make(chan struct{})
+		udps, dtlss, closers := b.udp, b.dtls, b.closers
+		go func() {
+			for _, u := range udps {
+				u.Stop()
+			}
+			for _, d := range dtlss {
+				d.Stop()
+			}
+			var errs []error
+			for _, c := range closers {
+				if err := c(); err != nil && !errors.Is(err, net.ErrClosed) {
+					errs = append(errs, err)
+				}
+			}
+			b.handlers.Wait()
+			b.closeErr = errors.Join(errs...)
+			close(b.closeDone)
+		}()
 	}
-	return errors.Join(errs...)
+	done := b.closeDone
+	b.mu.Unlock()
+	select {
+	case <-done:
+		return b.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // IdentityOf extracts the authenticated identity of a (D)TLS, TCP or UDP
@@ -587,6 +630,16 @@ func isResponseCode(c codes.Code) bool { return c >= 64 && c < 192 }
 // the message is handled (and its response written) it runs the
 // handler's deferred actions (GEN-10).
 func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		cc.ReleaseMessage(req)
+		return
+	}
+	b.handlers.Add(1)
+	b.mu.Unlock()
+	defer b.handlers.Done()
+
 	if isResponseCode(req.Code()) && req.HasOption(message.Observe) && len(req.Token()) > 0 &&
 		!b.srv.KnownObservation(req.Token()) && (req.Type() == message.Confirmable || req.Type() == message.NonConfirmable) {
 		rst := cc.AcquireMessage(cc.Context())
