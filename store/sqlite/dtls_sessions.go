@@ -61,15 +61,20 @@ func (s *DTLSSessions) SetBound(tenant, endpoint string, generation [16]byte, e 
 	return true, nil
 }
 func (s *DTLSSessions) Get(id []byte, now time.Time) (store.DTLSSession, bool, error) {
-	return s.get(id, now, false)
+	e, _, _, _, ok, err := s.get(id, now, false)
+	return e, ok, err
 }
 func (s *DTLSSessions) GetBound(id []byte, now time.Time) (store.DTLSSession, bool, error) {
+	e, _, _, _, ok, err := s.get(id, now, true)
+	return e, ok, err
+}
+func (s *DTLSSessions) GetBoundOwner(id []byte, now time.Time) (store.DTLSSession, string, string, [16]byte, bool, error) {
 	return s.get(id, now, true)
 }
-func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, bool, error) {
+func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.DTLSSession, string, string, [16]byte, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return store.DTLSSession{}, false, err
+		return store.DTLSSession{}, "", "", [16]byte{}, false, err
 	}
 	defer tx.Rollback()
 	_, err = tx.Exec(`DELETE FROM dtls_sessions WHERE id=? AND (expires_ns<=? OR EXISTS (
@@ -79,25 +84,29 @@ func (s *DTLSSessions) get(id []byte, now time.Time, requireBound bool) (store.D
  AND NOT EXISTS (SELECT 1 FROM devices d WHERE d.endpoint=g.endpoint AND d.tenant<>g.tenant)
  AND ((sec.psk_identity<>'' AND dtls_sessions.identity='psk:'||sec.psk_identity) OR (sec.x509 AND dtls_sessions.identity='x509:'||sec.endpoint)))))`, id, now.UnixNano())
 	if err != nil {
-		return store.DTLSSession{}, false, err
+		return store.DTLSSession{}, "", "", [16]byte{}, false, err
 	}
 	var e store.DTLSSession
 	var ns int64
-	err = tx.QueryRow(`SELECT id,secret,identity,expires_ns FROM dtls_sessions WHERE id=? AND (?=0 OR EXISTS (SELECT 1 FROM dtls_session_bindings b WHERE b.id=dtls_sessions.id))`, id, requireBound).Scan(&e.ID, &e.Secret, &e.Identity, &ns)
+	var tenant, endpoint string
+	var rawGeneration []byte
+	var generation [16]byte
+	err = tx.QueryRow(`SELECT s.id,s.secret,s.identity,s.expires_ns,COALESCE(b.tenant,''),COALESCE(b.endpoint,''),b.generation FROM dtls_sessions s LEFT JOIN dtls_session_bindings b ON b.id=s.id WHERE s.id=? AND (?=0 OR b.id IS NOT NULL)`, id, requireBound).Scan(&e.ID, &e.Secret, &e.Identity, &ns, &tenant, &endpoint, &rawGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
 		if err = tx.Commit(); err != nil {
-			return store.DTLSSession{}, false, err
+			return store.DTLSSession{}, "", "", [16]byte{}, false, err
 		}
-		return store.DTLSSession{}, false, nil
+		return store.DTLSSession{}, "", "", [16]byte{}, false, nil
 	}
 	if err != nil {
-		return store.DTLSSession{}, false, err
+		return store.DTLSSession{}, "", "", [16]byte{}, false, err
 	}
 	if err = tx.Commit(); err != nil {
-		return store.DTLSSession{}, false, err
+		return store.DTLSSession{}, "", "", [16]byte{}, false, err
 	}
 	e.Expires = time.Unix(0, ns)
-	return e, true, nil
+	copy(generation[:], rawGeneration)
+	return e, tenant, endpoint, generation, true, nil
 }
 func (s *DTLSSessions) Del(id []byte) error {
 	_, err := s.db.Exec(`DELETE FROM dtls_sessions WHERE id=?`, id)
