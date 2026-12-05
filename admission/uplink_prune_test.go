@@ -3,6 +3,7 @@ package admission
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -21,21 +22,22 @@ func TestPruneUplinkReceiptsRollback(t *testing.T) {
 	if _, err := s.RecordCompletedUplink(ctx, "a", "id", "", "send", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetUplinkRetentionFloor(ctx, "a", 1); err != nil {
+	if err := s.SetUplinkRetentionFloor(ctx, "a", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`CREATE TRIGGER fail_floor BEFORE UPDATE ON admission_uplink_floors BEGIN SELECT RAISE(ABORT, 'injected failure'); END`); err != nil {
+	// Fail only after SQLite has updated the floor from 0 to 1.
+	if _, err := s.db.Exec(`CREATE TRIGGER fail_floor AFTER UPDATE ON admission_uplink_floors WHEN OLD.floor=0 AND NEW.floor=1 BEGIN SELECT RAISE(FAIL, 'injected after floor advance'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.PruneUplinkReceipts(ctx, "a", 2); err == nil {
-		t.Fatal("expected injected failure")
+	if _, _, err := s.PruneUplinkReceipts(ctx, "a", 2); err == nil || !strings.Contains(err.Error(), "injected after floor advance") {
+		t.Fatalf("expected failure after floor advance, got %v", err)
 	}
 	rows, err := s.ListUplinkReceipts(ctx, "a", 0, 10)
 	if err != nil || len(rows) != 1 {
-		t.Fatalf("rollback rows: %+v %v", rows, err)
+		t.Errorf("rollback rows: %+v %v", rows, err)
 	}
 	floor, err := s.UplinkRetentionFloor(ctx, "a")
-	if err != nil || floor != 1 {
+	if err != nil || floor != 0 {
 		t.Fatalf("rollback floor: %d %v", floor, err)
 	}
 }
