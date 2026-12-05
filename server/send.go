@@ -48,7 +48,7 @@ func (s *Server) completion(m *Message) (func(), *UplinkCompletion) {
 
 // DetailedUplinkEffectRecorder exposes the actual outcome only to the test hook.
 type DetailedUplinkEffectRecorder interface {
-	ProcessUplinkDetailed(*Registration, Peer, *Message, string, time.Time, func()) (bool, error, string)
+	ProcessUplinkDetailed(*Registration, Peer, *Message, string, time.Time, func() error) (bool, error, string)
 }
 
 func setCompletion(e *UplinkCompletion, outcome string) {
@@ -58,7 +58,7 @@ func setCompletion(e *UplinkCompletion, outcome string) {
 	}
 }
 
-func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func()) error {
+func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func() error) error {
 	if e != nil {
 		if r, ok := s.store.(DetailedUplinkEffectRecorder); ok {
 			_, err, outcome := r.ProcessUplinkDetailed(reg, peer, m, op, at, effect)
@@ -123,9 +123,15 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		}
 	}
 	if _, ok := s.store.(UplinkEffectRecorder); ok {
-		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() {
+		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
 			s.queues.wake(reg)
-			s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
+			e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+			var persistErr error
+			if s.cfg.OnSendPersist != nil {
+				persistErr = s.cfg.OnSendPersist(e)
+			}
+			s.emit(e)
+			return persistErr
 		})
 		if err != nil {
 			return replyCode(codes.ServiceUnavailable)
@@ -151,7 +157,11 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	}
 	return reply{msg: status(codes.Changed), after: func() {
 		s.queues.wake(reg)
-		s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
+		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+		if s.cfg.OnSendPersist != nil {
+			_ = s.cfg.OnSendPersist(e)
+		}
+		s.emit(e)
 	}}
 }
 

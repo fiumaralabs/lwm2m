@@ -47,7 +47,7 @@ func TestUplinkEventFailureDoesNotCommitReceipt(t *testing.T) {
 	msg := &server.Message{MessageID: &mid}
 	peer := receiptPeer{id: id}
 	events := &failingUplinkEvents{Events: &memory.Events{}, fail: true}
-	effect := func() { events.Append("default", "lwm2m.send", "e", nil) }
+	effect := func() error { _, err := events.Append("default", "lwm2m.send", "e", nil); return err }
 	if _, err := st.ProcessUplink(reg, peer, msg, "send", time.Now(), effect); err != nil {
 		t.Fatal(err)
 	}

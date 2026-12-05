@@ -14,7 +14,7 @@ type legacyEffectStore struct {
 	receipts int
 }
 
-func (s *legacyEffectStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func()) (bool, error) {
+func (s *legacyEffectStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func() error) (bool, error) {
 	effect()
 	s.receipts++ // This legacy implementation persists internally without exposing its outcome.
 	return true, nil

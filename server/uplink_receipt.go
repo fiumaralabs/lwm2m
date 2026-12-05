@@ -11,17 +11,17 @@ type UplinkRecorder interface {
 // UplinkEffectRecorder serializes duplicate exchanges and records only after effect returns.
 // A crash after the effect and before its receipt can repeat the effect.
 type UplinkEffectRecorder interface {
-	ProcessUplink(*Registration, Peer, *Message, string, time.Time, func()) (bool, error)
+	ProcessUplink(*Registration, Peer, *Message, string, time.Time, func() error) (bool, error)
 }
 
-func (s *Server) processUplink(reg *Registration, peer Peer, m *Message, operation string, effect func()) error {
+func (s *Server) processUplink(reg *Registration, peer Peer, m *Message, operation string, effect func() error) error {
 	if recorder, ok := s.store.(UplinkEffectRecorder); ok {
 		_, err := recorder.ProcessUplink(reg, peer, m, operation, s.cfg.Now(), effect)
 		return err
 	}
 	fresh, err := s.recordUplink(reg, peer, m, operation)
 	if err == nil && fresh {
-		effect()
+		return effect()
 	}
 	return err
 }
