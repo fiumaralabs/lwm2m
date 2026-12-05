@@ -43,12 +43,20 @@ type OSCORE struct {
 	// generation checks. The callback must return an atomic, tenant-bound snapshot.
 	CredentialSnapshot func(endpoint string) (oscore.Params, [16]byte, bool, error)
 	generations        map[*oscore.Entry][16]byte // protected by peerMu
+	commitBarrier      sync.RWMutex
 
 	mu     sync.Mutex
 	obs    map[string]*oscoreObs // token of an Observe registration
 	peers  sync.Map              // oscorePeerKey -> *oscorePeer
 	peerMu sync.Mutex            // serializes context changes and peer insertion
 }
+
+// Lock and Unlock implement store.CredentialCommitBarrier. Configure the
+// same OSCORE instance on the credential writer before serving. Callbacks
+// invoked during notification delivery must not synchronously commit credentials.
+// This only fences Observe notifications, not responses after Exchange returns.
+func (o *OSCORE) Lock()   { o.commitBarrier.Lock() }
+func (o *OSCORE) Unlock() { o.commitBarrier.Unlock() }
 
 type oscoreObs struct {
 	e *oscore.Entry
@@ -399,6 +407,8 @@ func protect(q *oscore.Request, rm message.Message) message.Message {
 // dropped; it does not cancel the observation (§8.4.2). It returns the
 // core's after.
 func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *oscorePeer) func() {
+	o.commitBarrier.RLock()
+	defer o.commitBarrier.RUnlock()
 	nop := func() {}
 	tok := string(in.Token)
 	o.mu.Lock()

@@ -10,6 +10,10 @@ import (
 
 // DeleteCredentialSet revokes both credentials under the device store lock.
 func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
+	if s.CredentialCommitBarrier != nil {
+		s.CredentialCommitBarrier.Lock()
+		defer s.CredentialCommitBarrier.Unlock()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.records[tenant][endpoint]; !ok {
@@ -36,6 +40,10 @@ func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
 
 // PutCredentialSet writes both credentials under the device store lock.
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, params oscore.Params) (bool, error) {
+	if s.CredentialCommitBarrier != nil {
+		s.CredentialCommitBarrier.Lock()
+		defer s.CredentialCommitBarrier.Unlock()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := s.records[tenant][endpoint]; !ok {

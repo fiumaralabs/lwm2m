@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ import (
 // the existing live-context invalidation. The notification must not cross
 // that boundary under the old security context.
 func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
-	for _, mutation := range []string{"replace", "same", "delete"} {
+	for _, mutation := range []string{"replace", "same", "delete", "interleaved"} {
 		t.Run(mutation, func(t *testing.T) {
 			notifications := make(chan server.Notification, 4)
 			models := server.NewModels(model.Default())
@@ -39,8 +40,18 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 			b := coap.New(s)
 			defer b.Close()
 			live := b.EnableOSCORE()
+			devices.CredentialCommitBarrier = live
+			snapshotReached, snapshotRelease := make(chan struct{}), make(chan struct{})
+			var pauseSnapshot atomic.Bool
+			var releaseSnapshot sync.Once
+			defer releaseSnapshot.Do(func() { close(snapshotRelease) })
 			live.CredentialSnapshot = func(endpoint string) (oscore.Params, [16]byte, bool, error) {
-				return devices.OSCORECredentialSnapshot("default", endpoint)
+				p, gen, ok, err := devices.OSCORECredentialSnapshot("default", endpoint)
+				if pauseSnapshot.CompareAndSwap(true, false) {
+					close(snapshotReached)
+					<-snapshotRelease
+				}
+				return p, gen, ok, err
 			}
 			addr, err := b.ListenUDP("127.0.0.1:0")
 			if err != nil {
@@ -111,6 +122,51 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 			case <-notifications:
 			case <-ctx.Done():
 				t.Fatal("current notification not delivered")
+			}
+			if mutation == "interleaved" {
+				pauseSnapshot.Store(true)
+				c.Set(lwm2m.MustParsePath("/3/0/9"), lwm2m.Integer(42))
+				notifyDone := make(chan struct{})
+				go func() { defer close(notifyDone); _ = c.Notify(ctx, req.Token) }()
+				select {
+				case <-snapshotReached:
+				case <-ctx.Done():
+					t.Fatal("notification did not reach snapshot")
+				}
+				commitDone := make(chan struct{})
+				go func() {
+					defer close(commitDone)
+					if _, err := devices.DeleteCredentialSet("default", "pump"); err != nil {
+						t.Errorf("commit: %v", err)
+					}
+				}()
+				select {
+				case <-commitDone:
+					t.Error("credential commit completed while old notification was paused")
+				case <-time.After(150 * time.Millisecond):
+				}
+				releaseSnapshot.Do(func() { close(snapshotRelease) })
+				select {
+				case <-commitDone:
+				case <-ctx.Done():
+					t.Fatal("commit did not complete")
+				}
+				select {
+				case <-notifications:
+				default:
+					t.Error("paused notification was not delivered before commit")
+				}
+				<-notifyDone
+				c.Set(lwm2m.MustParsePath("/3/0/9"), lwm2m.Integer(41))
+				notifyCtx, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+				_ = c.Notify(notifyCtx, req.Token)
+				stop()
+				select {
+				case <-notifications:
+					t.Error("old-generation notification delivered after commit")
+				default:
+				}
+				return
 			}
 			pause = true
 			done := make(chan struct{})
