@@ -10,6 +10,7 @@ import (
 // Binding identifies a validated decision and its original request.
 type Binding struct {
 	ExchangeID, TenantID, IdentityID, Fingerprint, RequestDigest, DecisionDigest string
+	Endpoint                                                                     string
 }
 
 // ErrBindingConflict indicates an exchange ID was reused with different content.
@@ -57,12 +58,12 @@ type MemoryBindingStore struct {
 	bindings map[string]Binding
 	pending  map[string]pendingRequest
 	receipts map[string]Receipt
-	admitted map[stableIdentity]struct{}
+	admitted map[stableIdentity]string
 	existing map[string]admittedIdentity
 }
 
 func NewMemoryBindingStore() *MemoryBindingStore {
-	return &MemoryBindingStore{bindings: make(map[string]Binding), receipts: make(map[string]Receipt), admitted: make(map[stableIdentity]struct{}), existing: make(map[string]admittedIdentity)}
+	return &MemoryBindingStore{bindings: make(map[string]Binding), receipts: make(map[string]Receipt), admitted: make(map[stableIdentity]string), existing: make(map[string]admittedIdentity)}
 }
 func (s *MemoryBindingStore) BindAndMarkApplied(ctx context.Context, b Binding) (bool, error) {
 	if err := ctx.Err(); err != nil {

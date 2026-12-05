@@ -1172,8 +1172,10 @@ message-accounting receipts. Without the hook the recorder is absent.
 authenticated tenant's receipts in insertion order, oldest first. `limit`
 defaults to 50 and accepts 1 through 500. The response has `items` and an
 opaque `nextCursor`; pass that cursor as `cursor` to continue or poll, even
-after an empty page. Each item contains `identity_id`, `operation`,
-`accepted_at`, and `kind`. A cursor is tenant-bound. Invalid cursors and
+after an empty page. Each item contains `identity_id`, `endpoint`, `operation`,
+`accepted_at`, and `kind`. The endpoint is retained after device deletion;
+it is null for identities whose endpoint was not recorded. A cursor is
+tenant-bound. Invalid cursors and
 limits return 400 problem+json. When the admission hook and receipt recorder
 are disabled, the endpoint returns 404 problem+json and `/v1/info` reports
 `uplink_receipts: false`; when enabled it reports true.
