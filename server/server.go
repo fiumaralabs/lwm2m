@@ -33,8 +33,8 @@ type Config struct {
 	// a separate goroutine.
 	OnEvent func(Event)
 	// OnSendPersist persists Send effects before their receipt is committed.
-	// It cannot be combined with a legacy UplinkEffectRecorder: New panics
-	// because that recorder cannot prevent receipt commits on effect failure.
+	// Legacy effect recorders may repeat this callback on duplicate Sends;
+	// use an error-aware recorder for duplicate suppression before persistence.
 	OnSendPersist func(SendReceived) error
 	// ExpiryCheck is the lifetime-expiry sweep interval (REG-13).
 	ExpiryCheck time.Duration
@@ -96,11 +96,6 @@ type Server struct {
 // New returns a Server. Connect transports to it (e.g. coap.New) to serve
 // clients.
 func New(cfg Config) *Server {
-	if cfg.OnSendPersist != nil {
-		if _, legacy := cfg.Store.(UplinkEffectRecorder); legacy {
-			panic("server: OnSendPersist cannot be used with a legacy uplink effect recorder")
-		}
-	}
 	if cfg.Store == nil {
 		cfg.Store = NewMemoryStore()
 	}

@@ -36,6 +36,32 @@ func (s *legacyWithReceiptStore) RecordUplink(*Registration, Peer, *Message, str
 	return true, nil
 }
 
+type awareWithReceiptStore struct {
+	*completionStore
+	recordCalls int
+}
+
+func (s *awareWithReceiptStore) RecordUplink(*Registration, Peer, *Message, string, time.Time) (bool, error) {
+	s.recordCalls++
+	return true, nil
+}
+
+func TestErrorAwareSendRecorderTakesPrecedence(t *testing.T) {
+	id := Identity{Mode: ModePSK, PSKIdentity: "test"}
+	base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
+	base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
+	store := &awareWithReceiptStore{completionStore: &completionStore{base, "duplicate"}}
+	attempts := 0
+	s := New(Config{Store: store, OnSendPersist: func(SendReceived) error { attempts++; return nil }})
+	defer s.Close()
+	cf := lwm2m.FormatSenMLJSON
+	m := &Message{Code: codes.POST, Path: "/dp", Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
+	response, _ := s.HandleUplink(admissionTestPeer{id}, m)
+	if response.Code != codes.Changed || attempts != 0 || store.recordCalls != 0 {
+		t.Fatalf("response=%v persistence calls=%d plain recorder calls=%d", response.Code, attempts, store.recordCalls)
+	}
+}
+
 func TestUplinkCompletionLegacySend(t *testing.T)   { testUplinkCompletionLegacy(t, false) }
 func TestUplinkCompletionLegacyNotify(t *testing.T) { testUplinkCompletionLegacy(t, true) }
 
@@ -51,8 +77,12 @@ func TestLegacySendPersistenceFailureRetry(t *testing.T) {
 			if withReceipt {
 				store = both
 			}
-			attempts, persisted := 0, 0
-			s := New(Config{Store: store, OnSendPersist: func(SendReceived) error {
+			attempts, persisted, events := 0, 0, 0
+			s := New(Config{Store: store, OnEvent: func(e Event) {
+				if _, ok := e.(SendReceived); ok {
+					events++
+				}
+			}, OnSendPersist: func(SendReceived) error {
 				attempts++
 				if attempts == 1 {
 					return errors.New("failed")
@@ -73,8 +103,12 @@ func TestLegacySendPersistenceFailureRetry(t *testing.T) {
 					t.Fatalf("failed effect committed %d receipts", legacy.receipts)
 				}
 			}
-			if attempts != 2 || persisted != 1 || legacy.receipts != 1 || both.recordCalls != 0 {
-				t.Fatalf("attempts=%d persisted=%d receipts=%d fallback=%d", attempts, persisted, legacy.receipts, both.recordCalls)
+			if attempts != 2 || persisted != 1 || events != 2 || legacy.receipts != 1 || both.recordCalls != 0 {
+				t.Fatalf("attempts=%d persisted=%d events=%d receipts=%d fallback=%d", attempts, persisted, events, legacy.receipts, both.recordCalls)
+			}
+			response, _ := s.HandleUplink(admissionTestPeer{id}, m)
+			if response.Code != codes.Changed || attempts != 3 || legacy.receipts != 1 || events != 2 {
+				t.Fatalf("duplicate response=%v attempts=%d receipts=%d events=%d", response.Code, attempts, legacy.receipts, events)
 			}
 		})
 	}
