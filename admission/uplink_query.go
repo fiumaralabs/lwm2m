@@ -24,13 +24,46 @@ func (s *SQLiteBindingStore) UplinkStreamEpoch(ctx context.Context) (string, err
 }
 
 // SetUplinkRetentionFloor advances the tenant's inclusive discarded-sequence boundary.
-// This does not prune receipts; a future pruning operation must update it atomically.
+// This does not prune receipts; use PruneUplinkReceipts to do both atomically.
 func (s *SQLiteBindingStore) SetUplinkRetentionFloor(ctx context.Context, tenant string, floor int64) error {
 	if tenant == "" || floor < 0 {
 		return errors.New("admission: invalid receipt floor")
 	}
 	_, err := s.db.ExecContext(ctx, `INSERT INTO admission_uplink_floors(tenant_id,floor) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET floor=MAX(floor,excluded.floor)`, tenant, floor)
 	return err
+}
+
+// PruneUplinkReceipts deletes tenant receipts below before and atomically advances
+// the retention floor. The returned floor never decreases across calls. Callers
+// must choose a bound no greater than the next receipt ID and preserve receipts
+// needed for exchange deduplication (at least the exchange lifetime).
+func (s *SQLiteBindingStore) PruneUplinkReceipts(ctx context.Context, tenant string, before int64) (deleted int64, floor int64, err error) {
+	if tenant == "" || before < 0 {
+		return 0, 0, errors.New("admission: invalid receipt floor")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `DELETE FROM admission_uplink_receipts WHERE tenant_id=? AND id<?`, tenant, before)
+	if err != nil {
+		return 0, 0, err
+	}
+	deleted, err = result.RowsAffected()
+	if err != nil {
+		return 0, 0, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_floors(tenant_id,floor) VALUES(?,?) ON CONFLICT(tenant_id) DO UPDATE SET floor=MAX(floor,excluded.floor)`, tenant, before); err != nil {
+		return 0, 0, err
+	}
+	if err = tx.QueryRowContext(ctx, `SELECT floor FROM admission_uplink_floors WHERE tenant_id=?`, tenant).Scan(&floor); err != nil {
+		return 0, 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return deleted, floor, nil
 }
 
 // UplinkRetentionFloor returns the tenant's retained cursor boundary.
