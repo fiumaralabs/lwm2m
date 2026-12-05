@@ -45,6 +45,61 @@ func TestGateRejectsAfterShutdownAndHonorsContext(t *testing.T) {
 	}
 }
 
+func TestDTLSCloseDrainsDeferredWork(t *testing.T) {
+	s := server.New(server.Config{})
+	defer s.Close()
+	key := []byte("0123456789abcdef")
+	if err := s.Security().Put(server.SecurityInfo{Endpoint: "device", PSKIdentity: "id", PSKKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	b := New(s)
+	entered, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	if err := b.MountDTLS("/deferred", mux.HandlerFunc(func(w mux.ResponseWriter, _ *mux.Message) {
+		b.defer_(w.Conn(), func() { close(entered); <-release })
+	})); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := b.ListenDTLS("127.0.0.1:0", DTLSConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := dtlscoap.Dial(addr.String(), testclient.PSKConfig("id", key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go func() {
+		r, err := c.Get(ctx, "/deferred")
+		if err == nil {
+			c.ReleaseMessage(r)
+		}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("deferred work did not start")
+	}
+	done := make(chan error, 1)
+	go func() { done <- b.Close() }()
+	select {
+	case err := <-done:
+		t.Fatalf("Close returned with deferred work in flight: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	release <- struct{}{}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Close did not drain deferred work")
+	}
+}
+
 func TestDTLSCloseDrainsHandler(t *testing.T) {
 	s := server.New(server.Config{})
 	defer s.Close()
