@@ -630,6 +630,16 @@ func isResponseCode(c codes.Code) bool { return c >= 64 && c < 192 }
 // the message is handled (and its response written) it runs the
 // handler's deferred actions (GEN-10).
 func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		cc.ReleaseMessage(req)
+		return
+	}
+	b.handlers.Add(1)
+	b.mu.Unlock()
+	defer b.handlers.Done()
+
 	if isResponseCode(req.Code()) && req.HasOption(message.Observe) && len(req.Token()) > 0 &&
 		!b.srv.KnownObservation(req.Token()) && (req.Type() == message.Confirmable || req.Type() == message.NonConfirmable) {
 		rst := cc.AcquireMessage(cc.Context())
