@@ -194,6 +194,9 @@ func TestOSCOREObserveCredentialCommitBoundary(t *testing.T) {
 				t.Errorf("old-context notification delivered after credential commit: %+v", n.Response)
 			case <-time.After(200 * time.Millisecond):
 			}
+			if s.KnownObservation(req.Token) {
+				t.Error("stale observation still active after old notification")
+			}
 			once.Do(func() { close(release) })
 			<-done
 		})

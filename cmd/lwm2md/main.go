@@ -12,7 +12,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,7 +37,6 @@ import (
 	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/model"
 	"github.com/fiumaralabs/lwm2m/operations"
-	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/memory"
@@ -475,20 +473,7 @@ func main() {
 	}, info)
 	cb = newMetricsBinding(srv)
 	if durable, ok := devices.(*sqlite.Devices); ok {
-		cb.EnableOSCORE().Lookup = func(kid []byte, endpoint string) (string, oscore.Params, bool, error) {
-			records, err := sqlite.AllOSCORECredentials(durable)
-			if err != nil {
-				return "", oscore.Params{}, false, err
-			}
-			for _, record := range records {
-				p := record.Credential.Params
-				if record.Tenant == "default" && ((endpoint != "" && record.Endpoint == endpoint) || (endpoint == "" && bytes.Equal(kid, p.RecipientID))) {
-					p.SequenceStore = durable
-					return record.Endpoint, p, true, nil
-				}
-			}
-			return "", oscore.Params{}, false, nil
-		}
+		configureDaemonOSCORE(cb, durable)
 	}
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)

@@ -110,9 +110,10 @@ var jobClaimLeasesMigration string
 var dtlsSessionsMigration string
 
 type Devices struct {
-	db               *sql.DB
-	registrations    *Registrations
-	deviceCreateHook func(string) error
+	credentialCommitBarrier store.CredentialCommitBarrier
+	db                      *sql.DB
+	registrations           *Registrations
+	deviceCreateHook        func(string) error
 }
 type deviceCursor struct {
 	Tenant, Q, Status *string

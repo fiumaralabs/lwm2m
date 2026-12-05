@@ -431,6 +431,10 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	current := o.currentLocked(b.e)
 	o.peerMu.Unlock()
 	if !current {
+		o.b.srv.ForgetObservation(in.Token)
+		o.mu.Lock()
+		delete(o.obs, tok)
+		o.mu.Unlock()
 		return nop
 	}
 	msg, err := MessageFromCoAP(inner)
