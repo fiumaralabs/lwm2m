@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"sync"
 	"time"
 
@@ -48,7 +49,7 @@ func (s *Server) completion(m *Message) (func(), *UplinkCompletion) {
 
 // DetailedUplinkEffectRecorder exposes the actual outcome only to the test hook.
 type DetailedUplinkEffectRecorder interface {
-	ProcessUplinkDetailed(*Registration, Peer, *Message, string, time.Time, func()) (bool, error, string)
+	ProcessUplinkDetailed(*Registration, Peer, *Message, string, time.Time, func() error) (bool, error, string)
 }
 
 func setCompletion(e *UplinkCompletion, outcome string) {
@@ -58,7 +59,19 @@ func setCompletion(e *UplinkCompletion, outcome string) {
 	}
 }
 
-func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func()) error {
+func (s *Server) runUplinkEffect(reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func() error) (bool, error) {
+	if r, ok := s.store.(ErrorAwareUplinkEffectRecorder); ok {
+		return r.ProcessUplink(reg, peer, m, op, at, effect)
+	}
+	var effectErr error
+	fresh, err := s.store.(UplinkEffectRecorder).ProcessUplink(reg, peer, m, op, at, func() { effectErr = effect() })
+	if err != nil {
+		return fresh, err
+	}
+	return fresh, effectErr
+}
+
+func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer Peer, m *Message, op string, at time.Time, effect func() error) error {
 	if e != nil {
 		if r, ok := s.store.(DetailedUplinkEffectRecorder); ok {
 			_, err, outcome := r.ProcessUplinkDetailed(reg, peer, m, op, at, effect)
@@ -66,8 +79,7 @@ func (s *Server) completionProcess(e *UplinkCompletion, reg *Registration, peer 
 			return err
 		}
 	}
-	r := s.store.(UplinkEffectRecorder)
-	fresh, err := r.ProcessUplink(reg, peer, m, op, at, effect)
+	fresh, err := s.runUplinkEffect(reg, peer, m, op, at, effect)
 	// Legacy recorders report freshness, not whether a fresh receipt was stored.
 	outcome := "unknown"
 	if !fresh {
@@ -122,10 +134,38 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			return replyCode(codes.NotFound) // SEND-02: object (instance) not registered
 		}
 	}
-	if _, ok := s.store.(UplinkEffectRecorder); ok {
-		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() {
+	// A legacy callback cannot signal persistence failure to its recorder.
+	// Persist first so failure cannot commit a receipt. A retransmission may
+	// repeat successful persistence, so that callback must be idempotent.
+	if _, legacy := s.store.(UplinkEffectRecorder); legacy && s.cfg.OnSendPersist != nil {
+		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+		if err := s.cfg.OnSendPersist(e); err != nil {
+			log.Printf("send persistence failed: %v", err)
 			s.queues.wake(reg)
-			s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
+			s.emit(e)
+			setCompletion(completion, "error")
+			return replyCode(codes.Changed)
+		}
+		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
+			s.queues.wake(reg)
+			s.emit(e)
+			return nil
+		})
+		if err != nil {
+			return replyCode(codes.ServiceUnavailable)
+		}
+		return replyCode(codes.Changed)
+	}
+	if s.hasUplinkEffectRecorder() {
+		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
+			s.queues.wake(reg)
+			e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+			var persistErr error
+			if s.cfg.OnSendPersist != nil {
+				persistErr = s.cfg.OnSendPersist(e)
+			}
+			s.emit(e)
+			return persistErr
 		})
 		if err != nil {
 			return replyCode(codes.ServiceUnavailable)
@@ -151,7 +191,13 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	}
 	return reply{msg: status(codes.Changed), after: func() {
 		s.queues.wake(reg)
-		s.emit(SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes})
+		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+		if s.cfg.OnSendPersist != nil {
+			if err := s.cfg.OnSendPersist(e); err != nil {
+				log.Printf("send persistence failed: %v", err)
+			}
+		}
+		s.emit(e)
 	}}
 }
 

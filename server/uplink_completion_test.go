@@ -15,7 +15,7 @@ type completionStore struct {
 	outcome string
 }
 
-func (s *completionStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func()) (bool, error) {
+func (s *completionStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ string, _ time.Time, effect func() error) (bool, error) {
 	if s.outcome == "error" {
 		return false, errors.New("failed")
 	}
@@ -25,7 +25,7 @@ func (s *completionStore) ProcessUplink(_ *Registration, _ Peer, _ *Message, _ s
 	return s.outcome != "duplicate", nil
 }
 
-func (s *completionStore) ProcessUplinkDetailed(r *Registration, p Peer, m *Message, op string, at time.Time, effect func()) (bool, error, string) {
+func (s *completionStore) ProcessUplinkDetailed(r *Registration, p Peer, m *Message, op string, at time.Time, effect func() error) (bool, error, string) {
 	fresh, err := s.ProcessUplink(r, p, m, op, at, effect)
 	return fresh, err, s.outcome
 }

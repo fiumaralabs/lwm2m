@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"math"
 	"net"
@@ -183,6 +184,52 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	onEvent := cfg.OnEvent
 	var deviceEvents func(server.Event)
+	cfg.OnSendPersist = func(sent server.SendReceived) error {
+		var persistErr error
+		if series != nil {
+			received := time.Now().UTC()
+			for _, n := range sent.Nodes {
+				if n.Kind != lwm2m.KindValue || (!n.Path.IsResource() && !n.Path.IsResourceInstance()) || n.Prefix != "" {
+					continue
+				}
+				var value any
+				switch n.Value.Type {
+				case lwm2m.TypeInteger:
+					value = n.Value.Int
+				case lwm2m.TypeUnsigned:
+					value = n.Value.Uint
+				case lwm2m.TypeFloat:
+					value = n.Value.Float
+				case lwm2m.TypeBoolean:
+					value = n.Value.Bool
+				default:
+					continue
+				}
+				at := received
+				if n.HasTime {
+					seconds, fraction := math.Modf(n.Time)
+					at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
+				}
+				if err := series.Append("default", sent.Registration.Endpoint, n.Path.String(), at, value); err != nil {
+					persistErr = errors.Join(persistErr, fmt.Errorf("time series append: %w", err))
+				}
+			}
+		}
+		format := map[string]string{"application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[sent.ContentFormat.Canonical().String()]
+		body, err := json.Marshal(map[string]any{"format": format, "values": operations.ObservationValues(sent.Nodes)})
+		if err != nil {
+			return errors.Join(persistErr, fmt.Errorf("encode send event: %w", err))
+		} else {
+			now := time.Now().UTC()
+			if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
+				persistErr = errors.Join(persistErr, fmt.Errorf("record send values: %w", err))
+			}
+			if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
+				persistErr = errors.Join(persistErr, fmt.Errorf("append send event: %w", err))
+			}
+		}
+		return persistErr
+	}
 	cfg.OnEvent = func(e server.Event) {
 		switch event := e.(type) {
 		case server.Registered:
@@ -199,50 +246,6 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 		deviceEvents(e)
 		observations.HandleEvent(e)
-		if sent, ok := e.(server.SendReceived); ok {
-			if series != nil {
-				received := time.Now().UTC()
-				for _, n := range sent.Nodes {
-					if n.Kind != lwm2m.KindValue || (!n.Path.IsResource() && !n.Path.IsResourceInstance()) || n.Prefix != "" {
-						continue
-					}
-					var value any
-					switch n.Value.Type {
-					case lwm2m.TypeInteger:
-						value = n.Value.Int
-					case lwm2m.TypeUnsigned:
-						value = n.Value.Uint
-					case lwm2m.TypeFloat:
-						value = n.Value.Float
-					case lwm2m.TypeBoolean:
-						value = n.Value.Bool
-					default:
-						continue
-					}
-					at := received
-					if n.HasTime {
-						seconds, fraction := math.Modf(n.Time)
-						at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
-					}
-					if err := series.Append("default", sent.Registration.Endpoint, n.Path.String(), at, value); err != nil {
-						log.Printf("time series append failed: %v", err)
-					}
-				}
-			}
-			format := map[string]string{"application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[sent.ContentFormat.Canonical().String()]
-			body, err := json.Marshal(map[string]any{"format": format, "values": operations.ObservationValues(sent.Nodes)})
-			if err != nil {
-				log.Printf("encode send event: %v", err)
-			} else {
-				now := time.Now().UTC()
-				if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
-					log.Printf("record send values: %v", err)
-				}
-				if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
-					log.Printf("append send event: %v", err)
-				}
-			}
-		}
 		registrationEvent(events, e)
 		executor.HandleEvent(e)
 		if onEvent != nil {

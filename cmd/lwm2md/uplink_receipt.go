@@ -11,14 +11,17 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 )
 
-func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func()) (bool, error) {
+func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error) {
 	fresh, err, _ := s.ProcessUplinkDetailed(reg, peer, m, operation, at, effect)
 	return fresh, err
 }
 
-func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func()) (bool, error, string) {
+func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error, string) {
 	if !peer.Identity().Secure() {
-		effect()
+		if err := effect(); err != nil {
+			log.Printf("uplink effect failed: %v", err)
+			return true, nil, "error"
+		}
 		return true, nil, "skipped"
 	}
 	id, err := admissionIdentity(reg.Endpoint, peer.Identity())
@@ -48,7 +51,11 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 			outcome = "duplicate"
 			return nil
 		}
-		effect()
+		if err := effect(); err != nil {
+			outcome = "error"
+			log.Printf("uplink effect failed; receipt not recorded: %v", err)
+			return nil
+		}
 		if lookupErr == nil {
 			var recorded bool
 			recorded, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)

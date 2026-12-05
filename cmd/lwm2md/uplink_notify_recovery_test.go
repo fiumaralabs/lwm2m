@@ -48,7 +48,7 @@ func testInterruptedEffectRestartAndConcurrentDuplicates(t *testing.T, operation
 				t.Fatal("expected interruption")
 			}
 		}()
-		st.ProcessUplink(reg, peer, msg, operation, time.Now(), func() { panic("crash before effect") })
+		st.ProcessUplink(reg, peer, msg, operation, time.Now(), func() error { panic("crash before effect") })
 	}()
 	stop()
 	st, stop = start()
@@ -60,7 +60,7 @@ func testInterruptedEffectRestartAndConcurrentDuplicates(t *testing.T, operation
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := st.ProcessUplink(reg, peer, msg, operation, time.Now(), func() { calls.Add(1) })
+			_, err := st.ProcessUplink(reg, peer, msg, operation, time.Now(), func() error { calls.Add(1); return nil })
 			if err != nil {
 				t.Error(err)
 			}

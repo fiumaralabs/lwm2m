@@ -32,6 +32,10 @@ type Config struct {
 	// call RevokeSecurity or Security().Put/Remove synchronously; revoke from
 	// a separate goroutine.
 	OnEvent func(Event)
+	// OnSendPersist persists Send effects before their receipt is committed.
+	// Legacy effect recorders may repeat this callback on duplicate Sends;
+	// use an error-aware recorder for duplicate suppression before persistence.
+	OnSendPersist func(SendReceived) error
 	// ExpiryCheck is the lifetime-expiry sweep interval (REG-13).
 	ExpiryCheck time.Duration
 	// QueueAwake is how long a queue-mode client stays reachable after its

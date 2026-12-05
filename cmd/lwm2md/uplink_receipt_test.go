@@ -112,18 +112,18 @@ func TestUplinkDetailedOutcomes(t *testing.T) {
 	mid := uint16(8)
 	msg := &server.Message{MessageID: &mid}
 	for _, want := range []string{"recorded", "duplicate"} {
-		_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() {})
+		_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() error { return nil })
 		if err != nil || got != want {
 			t.Fatalf("got %s, %v; want %s", got, err, want)
 		}
 	}
-	_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{}, msg, "send", time.Now(), func() {})
+	_, err, got := st.ProcessUplinkDetailed(reg, receiptPeer{}, msg, "send", time.Now(), func() error { return nil })
 	if err != nil || got != "skipped" {
 		t.Fatalf("got %s, %v", got, err)
 	}
 	hook.Close()
 	mid++
-	_, err, got = st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() {})
+	_, err, got = st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() error { return nil })
 	if err != nil || got != "error" {
 		t.Fatalf("got %s, %v", got, err)
 	}
