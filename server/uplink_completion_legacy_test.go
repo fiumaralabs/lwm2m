@@ -39,21 +39,43 @@ func (s *legacyWithReceiptStore) RecordUplink(*Registration, Peer, *Message, str
 func TestUplinkCompletionLegacySend(t *testing.T)   { testUplinkCompletionLegacy(t, false) }
 func TestUplinkCompletionLegacyNotify(t *testing.T) { testUplinkCompletionLegacy(t, true) }
 
-func TestLegacySendPersistenceConfigurationRejected(t *testing.T) {
+func TestLegacySendPersistenceFailureRetry(t *testing.T) {
 	for _, withReceipt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "effect_only", true: "effect_and_receipt"}[withReceipt], func(t *testing.T) {
-			legacy := &legacyEffectStore{admissionTestStore: &admissionTestStore{MemoryStore: NewMemoryStore()}}
+			id := Identity{Mode: ModePSK, PSKIdentity: "test"}
+			base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
+			base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
+			legacy := &legacyEffectStore{admissionTestStore: base}
+			both := &legacyWithReceiptStore{legacyEffectStore: legacy}
 			var store Store = legacy
 			if withReceipt {
-				store = &legacyWithReceiptStore{legacyEffectStore: legacy}
+				store = both
 			}
-			defer func() {
-				if got := recover(); got != "server: OnSendPersist cannot be used with a legacy uplink effect recorder" {
-					t.Fatalf("panic = %v, want incompatible configuration error", got)
+			attempts, persisted := 0, 0
+			s := New(Config{Store: store, OnSendPersist: func(SendReceived) error {
+				attempts++
+				if attempts == 1 {
+					return errors.New("failed")
 				}
-			}()
-			s := New(Config{Store: store, OnSendPersist: func(SendReceived) error { return errors.New("failed") }})
+				persisted++
+				return nil
+			}})
 			defer s.Close()
+			cf := lwm2m.FormatSenMLJSON
+			mid := uint16(42)
+			m := &Message{Code: codes.POST, Path: "/dp", Token: []byte{9, 8}, MessageID: &mid, Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
+			for i := 0; i < 2; i++ {
+				response, _ := s.HandleUplink(admissionTestPeer{id}, m)
+				if response.Code != codes.Changed {
+					t.Fatalf("attempt %d response = %v", i+1, response.Code)
+				}
+				if i == 0 && legacy.receipts != 0 {
+					t.Fatalf("failed effect committed %d receipts", legacy.receipts)
+				}
+			}
+			if attempts != 2 || persisted != 1 || legacy.receipts != 1 || both.recordCalls != 0 {
+				t.Fatalf("attempts=%d persisted=%d receipts=%d fallback=%d", attempts, persisted, legacy.receipts, both.recordCalls)
+			}
 		})
 	}
 }
