@@ -74,15 +74,17 @@ type Server struct {
 	cfg    Config
 	router *mux.Router
 
-	mu       sync.Mutex
-	sessions map[string]*session // by endpoint
-	oscore   atomic.Pointer[OSCORE]
-	udp      []*udpServer.Server
-	dtls     []*dtlsServer.Server
-	closers  []func() error
-	afters   sync.Map // mux.Conn -> func(), started once the response is out
-	wg       sync.WaitGroup
-	closed   bool
+	mu        sync.Mutex
+	sessions  map[string]*session // by endpoint
+	oscore    atomic.Pointer[OSCORE]
+	udp       []*udpServer.Server
+	dtls      []*dtlsServer.Server
+	closers   []func() error
+	afters    sync.Map // mux.Conn -> func(), started once the response is out
+	wg        sync.WaitGroup
+	closed    bool
+	closeDone chan struct{}
+	closeErr  error
 }
 
 // New returns a Server. Call Listen* to start serving.
@@ -172,10 +174,13 @@ func (s *Server) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if s.closed {
+		done := s.closeDone
 		s.mu.Unlock()
-		return nil
+		<-done
+		return s.closeErr
 	}
 	s.closed = true
+	s.closeDone = make(chan struct{})
 	for _, ss := range s.sessions {
 		ss.cancel(ErrCancelled)
 	}
@@ -194,7 +199,9 @@ func (s *Server) Close() error {
 		}
 	}
 	s.wg.Wait()
-	return errors.Join(errs...)
+	s.closeErr = errors.Join(errs...)
+	close(s.closeDone)
+	return s.closeErr
 }
 
 // --- CoAP binding -------------------------------------------------------
@@ -270,9 +277,24 @@ func (s *Server) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	}
 }
 
+// beginWork prevents wait-group additions after Close starts waiting.
+func (s *Server) beginWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.wg.Add(1)
+	return true
+}
+
 // process runs the handler, then starts what it deferred, so the session's
 // first request follows the 2.04 to Bootstrap-Request.
 func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
+	if !s.beginWork() {
+		return
+	}
+	defer s.wg.Done()
 	cc.ProcessReceivedMessageWithHandler(req, handler)
 	if f, ok := s.afters.LoadAndDelete(cc); ok {
 		f.(func())()
@@ -428,6 +450,10 @@ func parseAcc(v string) (sec, osc []uint16, err error) {
 
 // packRequest answers Bootstrap-Pack-Request (C §6.1.7.7, BS-12, BS-15).
 func (s *Server) packRequest(peer server.Peer, m *server.Message) *server.Message {
+	if !s.beginWork() {
+		return status(codes.ServiceUnavailable)
+	}
+	defer s.wg.Done()
 	q := queryParams(m.Query)
 	id := peer.Identity()
 	ep, cfg, ok, err := s.endpoint(id, q["ep"])
