@@ -58,29 +58,30 @@ func TestUplinkReceiptsBeforeEffects(t *testing.T) {
 	seq := uint32(1)
 	n := &Message{Code: codes.Content, Token: ob.token, Observe: &seq, Format: &cf, Payload: m.Payload}
 	st.fail = true
-	if err := s.AcceptNotification(peer, n); err == nil || ob.haveSeq || events != 1 {
-		t.Fatal("failed Notify was accepted or advanced sequence")
+	if err := s.AcceptNotification(peer, n); err != nil || !ob.haveSeq || events != 2 {
+		t.Fatal("receipt failure must not block Notify")
 	}
 	st.fail = false
-	if err := s.AcceptNotification(peer, n); err != nil || events != 2 {
+	seq++
+	if err := s.AcceptNotification(peer, n); err != nil || events != 3 {
 		t.Fatalf("Notify retry: %v events=%d", err, events)
 	}
 	calls := st.calls
 	s.AcceptNotification(peer, n)
-	if st.calls != calls || events != 2 {
+	if st.calls != calls || events != 3 {
 		t.Fatal("stale Notify recorded")
 	}
 	st.duplicate = true
 	seq++
 	s.AcceptNotification(peer, n)
-	if events != 2 || ob.lastSeq != 1 {
+	if events != 3 || ob.lastSeq != 2 {
 		t.Fatal("duplicate Notify had effects")
 	}
 	calls = st.calls
 	st.allow = false
 	seq++
 	s.AcceptNotification(peer, n)
-	if st.calls != calls || events != 2 {
+	if st.calls != calls || events != 3 {
 		t.Fatal("unadmitted Notify recorded")
 	}
 	r, after = s.HandleUplink(peer, m)

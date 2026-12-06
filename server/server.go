@@ -36,6 +36,8 @@ type Config struct {
 	// Legacy effect recorders may repeat this callback on duplicate Sends;
 	// use an error-aware recorder for duplicate suppression before persistence.
 	OnSendPersist func(SendReceived) error
+	// OnNotificationPersist persists a notification before its receipt is committed.
+	OnNotificationPersist func(Notification) error
 	// ExpiryCheck is the lifetime-expiry sweep interval (REG-13).
 	ExpiryCheck time.Duration
 	// QueueAwake is how long a queue-mode client stays reachable after its

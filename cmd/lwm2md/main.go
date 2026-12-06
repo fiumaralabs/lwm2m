@@ -184,6 +184,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	onEvent := cfg.OnEvent
 	var deviceEvents func(server.Event)
+	cfg.OnNotificationPersist = func(n server.Notification) error {
+		return observations.PersistNotification(n)
+	}
 	cfg.OnSendPersist = func(sent server.SendReceived) error {
 		var persistErr error
 		if series != nil {
@@ -245,7 +248,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 			}
 		}
 		deviceEvents(e)
-		observations.HandleEvent(e)
+		if _, ok := e.(server.Notification); !ok {
+			observations.HandleEvent(e)
+		}
 		registrationEvent(events, e)
 		executor.HandleEvent(e)
 		if onEvent != nil {

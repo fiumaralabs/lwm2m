@@ -1,6 +1,9 @@
 package server
 
-import "time"
+import (
+	"log"
+	"time"
+)
 
 // UplinkRecorder is optional: ordinary stores do not enable receipt accounting.
 // A false result means an already durably accepted datagram retransmission.
@@ -27,16 +30,29 @@ func (s *Server) hasUplinkEffectRecorder() bool {
 	return aware || legacy
 }
 
-func (s *Server) processUplink(reg *Registration, peer Peer, m *Message, operation string, effect func() error) error {
+func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, peer Peer, m *Message, operation string, at time.Time, effect func() error) error {
 	if s.hasUplinkEffectRecorder() {
-		_, err := s.runUplinkEffect(reg, peer, m, operation, s.cfg.Now(), effect)
-		return err
+		return s.completionProcess(completion, reg, peer, m, operation, at, effect)
 	}
 	fresh, err := s.recordUplink(reg, peer, m, operation)
-	if err == nil && fresh {
+	outcome := "recorded"
+	if _, ok := s.store.(UplinkRecorder); !ok {
+		outcome = "default_off"
+	} else if !fresh {
+		outcome = "duplicate"
+	}
+	if err != nil {
+		outcome = "error"
+	}
+	setCompletion(completion, outcome)
+	if err != nil {
+		log.Printf("uplink receipt failed; applying effect: %v", err)
 		return effect()
 	}
-	return err
+	if fresh {
+		return effect()
+	}
+	return nil
 }
 
 func (s *Server) recordUplink(reg *Registration, peer Peer, m *Message, operation string) (bool, error) {
