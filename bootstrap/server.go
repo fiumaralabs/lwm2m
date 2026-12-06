@@ -270,9 +270,24 @@ func (s *Server) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	}
 }
 
+// beginWork prevents wait-group additions after Close starts waiting.
+func (s *Server) beginWork() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.wg.Add(1)
+	return true
+}
+
 // process runs the handler, then starts what it deferred, so the session's
 // first request follows the 2.04 to Bootstrap-Request.
 func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
+	if !s.beginWork() {
+		return
+	}
+	defer s.wg.Done()
 	cc.ProcessReceivedMessageWithHandler(req, handler)
 	if f, ok := s.afters.LoadAndDelete(cc); ok {
 		f.(func())()
@@ -428,6 +443,10 @@ func parseAcc(v string) (sec, osc []uint16, err error) {
 
 // packRequest answers Bootstrap-Pack-Request (C §6.1.7.7, BS-12, BS-15).
 func (s *Server) packRequest(peer server.Peer, m *server.Message) *server.Message {
+	if !s.beginWork() {
+		return status(codes.ServiceUnavailable)
+	}
+	defer s.wg.Done()
 	q := queryParams(m.Query)
 	id := peer.Identity()
 	ep, cfg, ok, err := s.endpoint(id, q["ep"])
