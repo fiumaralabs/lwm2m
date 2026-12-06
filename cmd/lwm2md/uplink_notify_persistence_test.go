@@ -138,6 +138,7 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if err := srv.AcceptNotification(peer, msg); err != nil {
 		t.Fatal(err)
 	}
+	seq++ // Newer sequence reaches the receipt recorder with the same MID.
 	if err := srv.AcceptNotification(peer, msg); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +148,7 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if n := count(`SELECT count(*) FROM admission_uplink_receipts WHERE operation='notify'`); n != 1 {
 		t.Fatalf("receipts=%d outcomes=%v", n, outcomes)
 	}
-	if len(outcomes) != 3 || outcomes[1] != "recorded" {
+	if len(outcomes) != 3 || outcomes[1] != "recorded" || outcomes[2] != "duplicate" {
 		t.Fatalf("attempts/outcomes=%v", outcomes)
 	}
 }

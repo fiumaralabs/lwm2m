@@ -22,47 +22,60 @@ func (s *plainNotifyReceiptStore) RecordUplink(*Registration, Peer, *Message, st
 	return true, nil
 }
 
-func TestNotifyPersistenceFailureRetryLegacyRecorders(t *testing.T) {
+func TestNotifyLegacyRecordersDeduplicate(t *testing.T) {
 	for _, kind := range []string{"plain", "legacy"} {
-		t.Run(kind, func(t *testing.T) {
-			id := Identity{Mode: ModePSK, PSKIdentity: "test"}
-			base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
-			base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
-			plain := &plainNotifyReceiptStore{admissionTestStore: base}
-			legacy := &legacyEffectStore{admissionTestStore: base}
-			var store Store = plain
-			receipts := func() int { return plain.receipts }
-			if kind == "legacy" {
-				store = legacy
-				receipts = func() int { return legacy.receipts }
+		for _, failFirst := range []bool{false, true} {
+			name := kind + "/success"
+			if failFirst {
+				name = kind + "/failed_effect"
 			}
-			attempts, persisted, deliveries := 0, 0, 0
-			s := New(Config{Store: store, OnNotificationPersist: func(Notification) error {
-				attempts++
-				if attempts == 1 {
-					return errors.New("injected persistence failure")
+			t.Run(name, func(t *testing.T) {
+				id := Identity{Mode: ModePSK, PSKIdentity: "test"}
+				base := &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}
+				base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
+				plain := &plainNotifyReceiptStore{admissionTestStore: base}
+				legacy := &legacyEffectStore{admissionTestStore: base}
+				var store Store = plain
+				receipts := func() int { return plain.receipts }
+				if kind == "legacy" {
+					store = legacy
+					receipts = func() int { return legacy.receipts }
 				}
-				persisted++
-				return nil
-			}})
-			defer s.Close()
-			ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{1}}
-			s.obs.add(ob)
-			seq, mid := uint32(1), uint16(42)
-			cf := lwm2m.FormatSenMLJSON
-			m := &Message{Code: codes.Content, Token: ob.token, Observe: &seq, MessageID: &mid, Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
-			for i := 0; i < 3; i++ {
-				deliveries++
-				if err := s.AcceptNotification(admissionTestPeer{id}, m); err != nil {
-					t.Fatal(err)
+				attempts, persisted := 0, 0
+				s := New(Config{Store: store, OnNotificationPersist: func(Notification) error {
+					attempts++
+					if failFirst && attempts == 1 {
+						return errors.New("injected persistence failure")
+					}
+					persisted++
+					return nil
+				}})
+				defer s.Close()
+				var outcomes []string
+				s.SetUplinkCompletionHookForTest(func(c UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
+				defer s.SetUplinkCompletionHookForTest(nil)
+				ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{1}}
+				s.obs.add(ob)
+				seq, mid := uint32(1), uint16(42)
+				cf := lwm2m.FormatSenMLJSON
+				m := &Message{Code: codes.Content, Token: ob.token, Observe: &seq, MessageID: &mid, Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
+				for i := 0; i < 3; i++ {
+					// Bypass sequence filtering while retaining the receipt key.
+					if i > 0 {
+						seq++
+					}
+					if err := s.AcceptNotification(admissionTestPeer{id}, m); err != nil {
+						t.Fatal(err)
+					}
 				}
-				if i == 0 && receipts() != 0 {
-					t.Fatalf("failed effect committed %d receipts", receipts())
+				wantPersisted := 1
+				if failFirst {
+					wantPersisted = 0
 				}
-			}
-			if deliveries != 3 || attempts != 2 || persisted != 1 || receipts() != 1 {
-				t.Fatalf("deliveries=%d persistence attempts=%d persisted=%d receipts=%d", deliveries, attempts, persisted, receipts())
-			}
-		})
+				if attempts != 1 || persisted != wantPersisted || receipts() != 1 || len(outcomes) != 3 || outcomes[2] != "duplicate" {
+					t.Fatalf("attempts=%d persisted=%d receipts=%d outcomes=%v", attempts, persisted, receipts(), outcomes)
+				}
+			})
+		}
 	}
 }

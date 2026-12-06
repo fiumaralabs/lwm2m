@@ -245,8 +245,9 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 }
 
 // AcceptNotification processes a Notify. A failed effect leaves the sequence
-// unchanged so a subsequent handler delivery can retry it. Bindings may ACK
-// before this method runs and suppress wire retransmissions themselves.
+// unchanged. A retry can still be suppressed by a legacy receipt recorder;
+// ErrorAwareUplinkEffectRecorder can leave the receipt uncommitted on failure.
+// Bindings may ACK before this method runs and suppress wire retransmissions.
 func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	done, completion := s.completion(m)
 	defer done()
@@ -285,25 +286,10 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
 		n := Notification{Registration: reg, Observation: ob, Response: resp}
-		// Legacy recorders cannot roll back a receipt when an effect fails.
-		// Persist first; a duplicate not filtered by Observe can repeat persistence.
-		_, aware := s.store.(ErrorAwareUplinkEffectRecorder)
-		persisted := false
-		if !aware && s.cfg.OnNotificationPersist != nil {
-			if err := s.cfg.OnNotificationPersist(n); err != nil {
-				ob.seqMu.Unlock()
-				setCompletion(completion, "error")
-				s.queues.wake(reg)
-				s.emit(n)
-				log.Printf("notification persistence failed: %v", err)
-				return nil
-			}
-			persisted = true
-		}
 		unlocked := false
 		err := s.processUplink(completion, reg, peer, m, "notify", now, func() error {
 			var persistErr error
-			if !persisted && s.cfg.OnNotificationPersist != nil {
+			if s.cfg.OnNotificationPersist != nil {
 				persistErr = s.cfg.OnNotificationPersist(n)
 			}
 			if persistErr == nil {

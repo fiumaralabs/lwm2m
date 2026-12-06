@@ -7,6 +7,9 @@ import (
 
 // UplinkRecorder is optional: ordinary stores do not enable receipt accounting.
 // A false result means an already durably accepted datagram retransmission.
+// When used without an effect recorder, a receipt is recorded before the effect,
+// so a failed effect may leave a receipt and suppress a retry. Implement
+// ErrorAwareUplinkEffectRecorder to avoid this limitation.
 type UplinkRecorder interface {
 	RecordUplink(*Registration, Peer, *Message, string, time.Time) (bool, error)
 }
