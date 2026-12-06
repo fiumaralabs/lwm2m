@@ -284,11 +284,26 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
+		n := Notification{Registration: reg, Observation: ob, Response: resp}
+		// Legacy recorders cannot roll back a receipt when an effect fails.
+		// Persist first; a duplicate not filtered by Observe can repeat persistence.
+		_, aware := s.store.(ErrorAwareUplinkEffectRecorder)
+		persisted := false
+		if !aware && s.cfg.OnNotificationPersist != nil {
+			if err := s.cfg.OnNotificationPersist(n); err != nil {
+				ob.seqMu.Unlock()
+				setCompletion(completion, "error")
+				s.queues.wake(reg)
+				s.emit(n)
+				log.Printf("notification persistence failed: %v", err)
+				return nil
+			}
+			persisted = true
+		}
 		unlocked := false
 		err := s.processUplink(completion, reg, peer, m, "notify", now, func() error {
-			n := Notification{Registration: reg, Observation: ob, Response: resp}
 			var persistErr error
-			if s.cfg.OnNotificationPersist != nil {
+			if !persisted && s.cfg.OnNotificationPersist != nil {
 				persistErr = s.cfg.OnNotificationPersist(n)
 			}
 			if persistErr == nil {
