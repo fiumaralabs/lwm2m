@@ -74,15 +74,17 @@ type Server struct {
 	cfg    Config
 	router *mux.Router
 
-	mu       sync.Mutex
-	sessions map[string]*session // by endpoint
-	oscore   atomic.Pointer[OSCORE]
-	udp      []*udpServer.Server
-	dtls     []*dtlsServer.Server
-	closers  []func() error
-	afters   sync.Map // mux.Conn -> func(), started once the response is out
-	wg       sync.WaitGroup
-	closed   bool
+	mu        sync.Mutex
+	sessions  map[string]*session // by endpoint
+	oscore    atomic.Pointer[OSCORE]
+	udp       []*udpServer.Server
+	dtls      []*dtlsServer.Server
+	closers   []func() error
+	afters    sync.Map // mux.Conn -> func(), started once the response is out
+	wg        sync.WaitGroup
+	closed    bool
+	closeDone chan struct{}
+	closeErr  error
 }
 
 // New returns a Server. Call Listen* to start serving.
@@ -172,10 +174,13 @@ func (s *Server) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 func (s *Server) Close() error {
 	s.mu.Lock()
 	if s.closed {
+		done := s.closeDone
 		s.mu.Unlock()
-		return nil
+		<-done
+		return s.closeErr
 	}
 	s.closed = true
+	s.closeDone = make(chan struct{})
 	for _, ss := range s.sessions {
 		ss.cancel(ErrCancelled)
 	}
@@ -194,7 +199,9 @@ func (s *Server) Close() error {
 		}
 	}
 	s.wg.Wait()
-	return errors.Join(errs...)
+	s.closeErr = errors.Join(errs...)
+	close(s.closeDone)
+	return s.closeErr
 }
 
 // --- CoAP binding -------------------------------------------------------

@@ -48,6 +48,13 @@ func TestCloseDrainsBootstrapPack(t *testing.T) {
 		t.Fatalf("Close returned during Pack callback: %v", err)
 	case <-time.After(200 * time.Millisecond):
 	}
+	secondClosed := make(chan error, 1)
+	go func() { secondClosed <- h.bs.Close() }()
+	select {
+	case err := <-secondClosed:
+		t.Fatalf("concurrent Close returned during Pack callback: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
 	response, _ := h.bs.HandleUplink(&fakePeer{}, &server.Message{Code: codes.GET, Path: "/bspack", Query: []string{"ep=ep"}})
 	if response.Code != codes.ServiceUnavailable {
 		t.Errorf("new Pack returned %v, want ServiceUnavailable", response.Code)
@@ -60,5 +67,13 @@ func TestCloseDrainsBootstrapPack(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not drain")
+	}
+	select {
+	case err := <-secondClosed:
+		if err != nil {
+			t.Errorf("concurrent Close: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("concurrent Close did not drain")
 	}
 }
