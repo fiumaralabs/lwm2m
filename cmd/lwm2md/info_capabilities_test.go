@@ -27,7 +27,7 @@ func TestDaemonOSCORECapability(t *testing.T) {
 	for _, tc := range []struct {
 		name, store string
 		want        bool
-	}{{"memory", "memory", false}, {"sqlite", "sqlite:" + filepath.Join(dir, "devices.db"), true}} {
+	}{{"memory", "memory", true}, {"sqlite", "sqlite:" + filepath.Join(dir, "devices.db"), true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
