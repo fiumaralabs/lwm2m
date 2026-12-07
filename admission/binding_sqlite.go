@@ -198,6 +198,9 @@ CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,id
 	if err = migrateReceiptGaps(db); err != nil {
 		return nil, err
 	}
+	if err = migrateReceiptRuns(db); err != nil {
+		return nil, err
+	}
 	return &SQLiteBindingStore{db: db, retention: d}, nil
 }
 
