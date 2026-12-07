@@ -30,12 +30,11 @@ func TestCanceledUplinkReturnsWhileGapCommitIsBusy(t *testing.T) {
 		}
 	case <-time.After(150 * time.Millisecond):
 		t.Error("canceled write blocked on gap commit")
-	}
-	s.gapMu.Unlock()
-	if t.Failed() {
+		s.gapMu.Unlock()
 		<-done
 		return
 	}
+	s.gapMu.Unlock()
 	if err := s.GrandfatherIdentities(context.Background(), "a", []string{"id"}); err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +44,43 @@ func TestCanceledUplinkReturnsWhileGapCommitIsBusy(t *testing.T) {
 	gaps, err := s.ReceiptGaps(context.Background(), "a", at, at.Add(time.Second))
 	if err != nil || len(gaps) != 1 || gaps[0].From.After(at) || gaps[0].To.Before(at) {
 		t.Fatalf("missing canceled write gap: %+v, %v", gaps, err)
+	}
+}
+
+func TestUplinkCommitGateRespectsDeadlineAndCarriesFailures(t *testing.T) {
+	s, err := OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.GrandfatherIdentities(ctx, "a", []string{"id"}); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(1700000100, 0)
+	s.gapMu.Lock()
+	deadline, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.RecordCompletedUplink(deadline, "a", "id", "", "send", at); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Error("write did not honor its deadline")
+		s.gapMu.Unlock()
+		<-done
+		return
+	}
+	s.gapMu.Unlock()
+	if _, err := s.RecordCompletedUplink(ctx, "a", "id", "", "send", at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	gaps, err := s.ReceiptGaps(ctx, "a", at, at.Add(time.Second))
+	if err != nil || len(gaps) != 1 || gaps[0].From.After(at) || gaps[0].To.Before(at) {
+		t.Fatalf("missing deadline gap: %+v, %v", gaps, err)
 	}
 }
 

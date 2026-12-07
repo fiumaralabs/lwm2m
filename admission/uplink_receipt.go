@@ -6,6 +6,37 @@ import (
 	"time"
 )
 
+type gapSnapshot struct {
+	gaps map[string]ReceiptGap
+}
+
+// addPendingGaps publishes immutable snapshots without waiting for SQLite.
+func (s *SQLiteBindingStore) addPendingGaps(in map[string]ReceiptGap) {
+	for {
+		old := s.pendingGaps.Load()
+		next := &gapSnapshot{gaps: make(map[string]ReceiptGap)}
+		if old != nil {
+			for tenant, gap := range old.gaps {
+				next.gaps[tenant] = gap
+			}
+		}
+		for tenant, gap := range in {
+			if prior, ok := next.gaps[tenant]; ok {
+				if prior.From.Before(gap.From) {
+					gap.From = prior.From
+				}
+				if prior.To.After(gap.To) {
+					gap.To = prior.To
+				}
+			}
+			next.gaps[tenant] = gap
+		}
+		if s.pendingGaps.CompareAndSwap(old, next) {
+			return
+		}
+	}
+}
+
 // HasUplink reports a previously completed exchange within its lifetime.
 func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, exchange string, at time.Time) (bool, error) {
 	if exchange == "" {
@@ -39,22 +70,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			defer s.mu.Unlock()
 		}
 		if resultErr != nil && validGapInterval(at, at) {
-			s.gapMu.Lock()
-			defer s.gapMu.Unlock()
-			if s.pendingGaps == nil {
-				s.pendingGaps = make(map[string]ReceiptGap)
-			}
-			gap, ok := s.pendingGaps[tenant]
-			if !ok {
-				gap = ReceiptGap{From: at, To: at, Reason: "receipt_write_failed"}
-			}
-			if at.Before(gap.From) {
-				gap.From = at
-			}
-			if at.After(gap.To) {
-				gap.To = at
-			}
-			s.pendingGaps[tenant] = gap
+			s.addPendingGaps(map[string]ReceiptGap{tenant: {From: at, To: at, Reason: "receipt_write_failed"}})
 		}
 	}()
 	for !s.mu.TryLock() {
@@ -87,20 +103,43 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	if admitted == 0 {
 		return false, errors.New("admission: identity not admitted")
 	}
-	// Keep pending failures stable until the transaction has committed.
-	s.gapMu.Lock()
+	// Coordinate commits without delaying failure publication on SQLite I/O.
+	for !s.gapMu.TryLock() {
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false, ctx.Err()
+		case <-timer.C:
+		}
+	}
 	defer s.gapMu.Unlock()
 	commit := func() error {
-		for gapTenant, gap := range s.pendingGaps {
-			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, gapTenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
+		for {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
+			snapshot := s.pendingGaps.Load()
+			if snapshot != nil {
+				for gapTenant, gap := range snapshot.gaps {
+					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, gapTenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
+						return err
+					}
+				}
+			}
+			// The CAS orders the commit against concurrent failure publication.
+			// A later failure belongs to the next commit; an earlier one forces a retry.
+			if !s.pendingGaps.CompareAndSwap(snapshot, nil) {
+				continue
+			}
+			if err := tx.Commit(); err != nil {
+				if snapshot != nil {
+					s.addPendingGaps(snapshot.gaps)
+				}
+				return err
+			}
+			return nil
 		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		clear(s.pendingGaps)
-		return nil
 	}
 	if exchange != "" {
 		var count int

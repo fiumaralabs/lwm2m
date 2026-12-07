@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -18,7 +19,7 @@ type SQLiteBindingStore struct {
 	retention   time.Duration
 	mu          sync.Mutex
 	gapMu       sync.Mutex
-	pendingGaps map[string]ReceiptGap
+	pendingGaps atomic.Pointer[gapSnapshot]
 }
 
 func OpenSQLiteBindingStore(path string) (*SQLiteBindingStore, error) {
