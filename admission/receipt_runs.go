@@ -1,0 +1,70 @@
+package admission
+
+import (
+	"context"
+	"database/sql"
+	"time"
+)
+
+// ReceiptRun identifies one store run. Only one process may own a database run
+// at a time; opening another run treats any previous open run as unclean.
+type ReceiptRun struct {
+	db *sql.DB
+	id int64
+}
+
+func migrateReceiptRuns(db *sql.DB) error {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS admission_receipt_runs (
+ id INTEGER PRIMARY KEY AUTOINCREMENT, started_ns INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS admission_receipt_run_tenants (
+ run_id INTEGER NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY(run_id, tenant_id));
+ CREATE TRIGGER IF NOT EXISTS admission_receipt_run_insert AFTER INSERT ON admission_uplink_receipts BEGIN
+ INSERT OR IGNORE INTO admission_receipt_run_tenants SELECT id, NEW.tenant_id FROM admission_receipt_runs WHERE closed=0;
+ END;
+ CREATE TRIGGER IF NOT EXISTS admission_receipt_run_update AFTER UPDATE ON admission_uplink_receipts BEGIN
+ INSERT OR IGNORE INTO admission_receipt_run_tenants SELECT id, NEW.tenant_id FROM admission_receipt_runs WHERE closed=0;
+ END`)
+	return err
+}
+
+// OpenRun atomically recovers abandoned runs and opens a new one. Recovery
+// conservatively covers each affected tenant from the abandoned run's start.
+func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// Obtain the SQLite write lock before inspecting open runs.
+	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=closed WHERE 0`); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().UnixNano()
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
+ SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?), 'unclean_shutdown'
+ FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, now); err != nil {
+		return nil, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {
+		return nil, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO admission_receipt_runs(started_ns) VALUES(?)`, now)
+	if err != nil {
+		return nil, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return &ReceiptRun{db: s.db, id: id}, nil
+}
+
+// CloseRun marks this run clean. Repeated calls are harmless and cannot close a
+// later run, including after this run was recovered by another store handle.
+func (r *ReceiptRun) CloseRun(ctx context.Context) error {
+	_, err := r.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=?`, r.id)
+	return err
+}
