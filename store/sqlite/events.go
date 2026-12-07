@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -20,6 +21,39 @@ type Events struct {
 }
 
 var _ store.Events = (*Events)(nil)
+
+//go:embed 041_event_receipt_key.sql
+var eventReceiptKeyMigration string
+
+// Reserved schema versions keep user_version at 23, so detect the column.
+func migrateEventReceiptKey(tx *sql.Tx) error {
+	rows, err := tx.Query("PRAGMA table_info(events)")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &defaultValue, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		found = found || name == "receipt_key"
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !found {
+		_, err = tx.Exec(eventReceiptKeyMigration)
+	}
+	return err
+}
 
 func (s *Devices) Events() *Events { return &Events{db: s.db} }
 
@@ -85,6 +119,71 @@ func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (stor
 		return store.Event{}, err
 	}
 	return e, nil
+}
+
+// AppendKeyed appends at most one retained event per tenant and receipt key.
+func (s *Events) AppendKeyed(tenant, kind, device, receiptKey string, data json.RawMessage) (store.Event, bool, error) {
+	if receiptKey == "" {
+		e, err := s.Append(tenant, kind, device, data)
+		return e, err == nil, err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return store.Event{}, false, err
+	}
+	defer tx.Rollback()
+	now := s.now()
+	if err := s.trim(tx, tenant, now); err != nil {
+		return store.Event{}, false, err
+	}
+	var body string
+	var payload []byte
+	err = tx.QueryRow("SELECT body,data FROM events WHERE tenant=? AND receipt_key=?", tenant, receiptKey).Scan(&body, &payload)
+	if err == nil {
+		var e store.Event
+		if err := json.Unmarshal([]byte(body), &e); err != nil {
+			return store.Event{}, false, err
+		}
+		e.Data = payload
+		if err := tx.Commit(); err != nil {
+			return store.Event{}, false, err
+		}
+		return e, false, nil
+	}
+	if err != sql.ErrNoRows {
+		return store.Event{}, false, err
+	}
+	e := store.Event{SpecVersion: "1.0", ID: id.New("evt"), Source: "/tenants/" + tenant, Type: kind, Time: now, Subject: device, DataContentType: "application/json", Data: append(json.RawMessage(nil), data...)}
+	var sequence int64
+	if err := tx.QueryRow(`INSERT INTO event_heads(tenant,sequence) VALUES(?,1) ON CONFLICT(tenant) DO UPDATE SET sequence=sequence+1 RETURNING sequence`, tenant).Scan(&sequence); err != nil {
+		return store.Event{}, false, err
+	}
+	e.Sequence = fmt.Sprintf("%018d", sequence)
+	envelope := e
+	envelope.Data = nil
+	encoded, err := json.Marshal(envelope)
+	if err != nil {
+		return store.Event{}, false, err
+	}
+	result, err := tx.Exec("INSERT INTO events(tenant,sequence,type,device,stamp,body,data,receipt_key) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant,receipt_key) WHERE receipt_key IS NOT NULL DO NOTHING", tenant, sequence, kind, device, now.UnixNano(), string(encoded), []byte(e.Data), receiptKey)
+	if err != nil {
+		return store.Event{}, false, err
+	}
+	inserted, err := result.RowsAffected()
+	if err != nil {
+		return store.Event{}, false, err
+	}
+	if inserted == 0 {
+		// Roll back the head increment; fetch the winning row in a new transaction.
+		if err := tx.Rollback(); err != nil {
+			return store.Event{}, false, err
+		}
+		return s.AppendKeyed(tenant, kind, device, receiptKey, data)
+	}
+	if err := tx.Commit(); err != nil {
+		return store.Event{}, false, err
+	}
+	return e, true, nil
 }
 
 func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, error) {
