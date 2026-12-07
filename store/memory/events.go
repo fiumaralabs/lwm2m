@@ -25,11 +25,13 @@ type Events struct {
 	tenants  map[string]*eventLog
 }
 type eventLog struct {
-	sequence uint64
-	low      string
-	items    []store.Event
-	expiry   eventExpiries
-	dead     int
+	sequence      uint64
+	low           string
+	items         []store.Event
+	expiry        eventExpiries
+	dead          int
+	keys          map[string]store.Event
+	keyBySequence map[string]string
 }
 
 // Expiry order is independent of sequence order: the clock may move backwards.
@@ -84,6 +86,10 @@ func (s *Events) trim(log *eventLog, now time.Time, retention time.Duration) {
 	for len(log.expiry) > 0 && log.expiry[0].at.Before(cutoff) {
 		expired := heap.Pop(&log.expiry).(eventExpiry)
 		e := log.items[expired.index]
+		if key := log.keyBySequence[e.Sequence]; key != "" {
+			delete(log.keys, key)
+			delete(log.keyBySequence, e.Sequence)
+		}
 		if e.Sequence > log.low {
 			log.low = e.Sequence
 		}
@@ -159,16 +165,28 @@ func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, 
 	return result, f.After != "" && f.After < log.low, nil
 }
 func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (store.Event, error) {
+	e, _, err := s.AppendKeyed(tenant, kind, device, "", data)
+	return e, err
+}
+
+// AppendKeyed appends at most one retained event per tenant and receipt key.
+func (s *Events) AppendKeyed(tenant, kind, device, receiptKey string, data json.RawMessage) (store.Event, bool, error) {
 	retention, err := s.retention(tenant)
 	if err != nil {
-		return store.Event{}, err
+		return store.Event{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	if log := s.tenants[tenant]; log != nil {
+		s.trim(log, now, retention)
+		if e, ok := log.keys[receiptKey]; receiptKey != "" && ok {
+			return cloneEvent(e), false, nil
+		}
+	}
 	var raw [16]byte
 	if _, err := rand.Read(raw[6:]); err != nil {
-		return store.Event{}, err
+		return store.Event{}, false, err
 	}
 	stamp := uint64(now.UnixMilli())
 	for i := 5; i >= 0; i-- {
@@ -195,5 +213,13 @@ func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (stor
 	s.trim(log, now, retention)
 	log.items = append(log.items, cloneEvent(e))
 	heap.Push(&log.expiry, eventExpiry{at: now, index: len(log.items) - 1})
-	return cloneEvent(e), nil
+	if receiptKey != "" {
+		if log.keys == nil {
+			log.keys = make(map[string]store.Event)
+			log.keyBySequence = make(map[string]string)
+		}
+		log.keys[receiptKey] = cloneEvent(e)
+		log.keyBySequence[e.Sequence] = receiptKey
+	}
+	return cloneEvent(e), true, nil
 }
