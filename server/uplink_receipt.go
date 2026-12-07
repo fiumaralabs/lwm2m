@@ -37,7 +37,7 @@ func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, 
 	if s.hasUplinkEffectRecorder() {
 		return s.completionProcess(completion, reg, peer, m, operation, at, effect)
 	}
-	fresh, err := s.recordUplink(reg, peer, m, operation)
+	fresh, err := s.recordUplink(reg, peer, m, operation, at)
 	outcome := "recorded"
 	if _, ok := s.store.(UplinkRecorder); !ok {
 		outcome = "default_off"
@@ -58,9 +58,9 @@ func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, 
 	return nil
 }
 
-func (s *Server) recordUplink(reg *Registration, peer Peer, m *Message, operation string) (bool, error) {
+func (s *Server) recordUplink(reg *Registration, peer Peer, m *Message, operation string, at time.Time) (bool, error) {
 	if recorder, ok := s.store.(UplinkRecorder); ok {
-		return recorder.RecordUplink(reg, peer, m, operation, s.cfg.Now())
+		return recorder.RecordUplink(reg, peer, m, operation, at)
 	}
 	return true, nil
 }

@@ -279,7 +279,8 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	resp := s.decodeResponse(reg, m, ob.Prefix, base)
 	// Only successful, decodable Observe values are logical Notify traffic.
 	ob.seqMu.Lock()
-	now := s.cfg.Now()
+	now, finishUplink := s.beginUplink()
+	defer finishUplink()
 	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now) {
 		ob.seqMu.Unlock()
 		return nil

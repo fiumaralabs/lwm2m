@@ -99,6 +99,8 @@ var sendFormats = map[lwm2m.ContentFormat]bool{
 
 // send accepts a client Send on /dp (C §6.4.6).
 func (s *Server) send(peer Peer, m *Message) reply {
+	acceptedAt, finishUplink := s.beginUplink()
+	defer finishUplink()
 	done, completion := s.completion(m)
 	defer done()
 	reg, ok := s.registrationForPeer(peer)
@@ -146,7 +148,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			setCompletion(completion, "error")
 			return replyCode(codes.Changed)
 		}
-		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
+		err := s.completionProcess(completion, reg, peer, m, "send", acceptedAt, func() error {
 			s.queues.wake(reg)
 			s.emit(e)
 			return nil
@@ -157,7 +159,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		return replyCode(codes.Changed)
 	}
 	if s.hasUplinkEffectRecorder() {
-		err := s.completionProcess(completion, reg, peer, m, "send", s.cfg.Now(), func() error {
+		err := s.completionProcess(completion, reg, peer, m, "send", acceptedAt, func() error {
 			s.queues.wake(reg)
 			e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
 			var persistErr error
@@ -172,7 +174,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		}
 		return replyCode(codes.Changed)
 	}
-	fresh, err := s.recordUplink(reg, peer, m, "send")
+	fresh, err := s.recordUplink(reg, peer, m, "send", acceptedAt)
 	outcome := "recorded"
 	if _, ok := s.store.(UplinkRecorder); !ok {
 		outcome = "default_off"
