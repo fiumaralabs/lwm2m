@@ -67,8 +67,8 @@ func TestReceiptRunCrashRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanGaps, err := s.ReceiptGaps(ctx, "clean", start.Add(-time.Hour), time.Now().Add(time.Hour))
-	if err != nil || len(cleanGaps) != 0 {
-		t.Fatalf("clean run gaps=%+v err=%v", cleanGaps, err)
+	if err != nil || len(cleanGaps) != 1 || cleanGaps[0].Reason != "unclean_shutdown" || cleanGaps[0].From.UnixNano() != startedNS {
+		t.Fatalf("historical run-wide gap=%+v err=%v", cleanGaps, err)
 	}
 	gaps, err := s.ReceiptGaps(ctx, "a", start.Add(-time.Hour), time.Now().Add(time.Hour))
 	if err != nil || len(gaps) != 1 {

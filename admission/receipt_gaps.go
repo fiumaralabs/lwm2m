@@ -36,12 +36,12 @@ func (s *SQLiteBindingStore) RecordReceiptGap(ctx context.Context, tenant string
 	return err
 }
 
-// ReceiptGaps returns the tenant's gaps overlapping the inclusive interval.
+// ReceiptGaps returns tenant and run-wide gaps overlapping the inclusive interval.
 func (s *SQLiteBindingStore) ReceiptGaps(ctx context.Context, tenant string, from, to time.Time) ([]ReceiptGap, error) {
 	if tenant == "" || !validGapInterval(from, to) {
 		return nil, errors.New("admission: invalid receipt gap query")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT from_ns,to_ns,reason FROM admission_receipt_gaps WHERE tenant_id=? AND from_ns<=? AND to_ns>=? ORDER BY from_ns,to_ns,reason`, tenant, to.UnixNano(), from.UnixNano())
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT from_ns,to_ns,reason FROM admission_receipt_gaps WHERE (tenant_id=? OR tenant_id='') AND from_ns<=? AND to_ns>=? ORDER BY from_ns,to_ns,reason`, tenant, to.UnixNano(), from.UnixNano())
 	if err != nil {
 		return nil, err
 	}

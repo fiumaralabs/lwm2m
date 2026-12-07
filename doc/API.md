@@ -1226,7 +1226,9 @@ the authenticated tenant's gaps overlapping the requested window. Both bounds
 are inclusive. The maximum window is 31 days; both timestamps must be representable
 as Unix nanoseconds. Missing, repeated, unknown, invalid, or reversed parameters
 return 400 problem+json. If the receipt store does not support gaps, the endpoint
-returns 404 problem+json. An empty list does not prove receipt completeness.
+returns 404 problem+json. Recovery from an unclean shutdown records a run-wide gap
+from the abandoned run's start through recovery, visible to every tenant, even
+ones created later. An empty list does not prove receipt completeness.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in

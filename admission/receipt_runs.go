@@ -28,7 +28,7 @@ func migrateReceiptRuns(db *sql.DB) error {
 }
 
 // OpenRun atomically recovers abandoned runs and opens a new one. Recovery
-// conservatively covers each affected tenant from the abandoned run's start.
+// conservatively covers all tenants from each abandoned run's start.
 func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -40,6 +40,11 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 		return nil, err
 	}
 	now := time.Now().UTC().UnixNano()
+	// The empty tenant ID is reserved for run-wide gaps; public writes reject it.
+	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
+ SELECT '',started_ns,MAX(started_ns,?), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, now); err != nil {
+		return nil, err
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
  SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?), 'unclean_shutdown'
  FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, now); err != nil {
