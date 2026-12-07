@@ -142,6 +142,12 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if err := srv.AcceptNotification(peer, msg); err != nil {
 		t.Fatal(err)
 	}
+	if err := json.Unmarshal(request("GET", "/v1/observations/"+ob.ID, "", 200), &ob); err != nil {
+		t.Fatal(err)
+	}
+	if ob.NotificationCount != 1 {
+		t.Fatalf("notification count=%d, want 1", ob.NotificationCount)
+	}
 	if n := count(`SELECT count(*) FROM events WHERE type='lwm2m.notification'`); n != 1 {
 		t.Fatalf("events=%d outcomes=%v", n, outcomes)
 	}
