@@ -202,6 +202,10 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 		u.Path = strings.Join(parts, "/")
 		u.RawPath = ""
 		r.URL = &u
+		if r.URL.Path == "/v1/uplink-receipt-gaps" {
+			RequireScope("devices:read")(http.HandlerFunc(o.uplinkReceiptGaps)).ServeHTTP(w, original)
+			return
+		}
 		if r.URL.Path == "/v1/uplink-receipts" {
 			RequireScope("devices:read")(http.HandlerFunc(o.uplinkReceipts)).ServeHTTP(w, original)
 			return
