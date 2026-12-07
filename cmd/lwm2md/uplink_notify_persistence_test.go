@@ -132,11 +132,27 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if n := count(`SELECT count(*) FROM admission_uplink_receipts WHERE operation='notify'`); n != 0 {
 		t.Fatalf("failed effect committed %d receipts; outcomes=%v", n, outcomes)
 	}
+	if err := json.Unmarshal(request("GET", "/v1/observations/"+ob.ID, "", 200), &ob); err != nil {
+		t.Fatal(err)
+	}
+	if ob.NotificationCount != 1 {
+		t.Fatalf("count after failed event persistence=%d, want 1", ob.NotificationCount)
+	}
 	if _, err := db.Exec(`DROP TRIGGER fail_notify`); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.AcceptNotification(peer, msg); err != nil {
 		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM admission_uplink_receipts WHERE operation='notify'`); n != 1 {
+		t.Fatalf("retry committed %d receipts; outcomes=%v", n, outcomes)
+	}
+	if err := json.Unmarshal(request("GET", "/v1/observations/"+ob.ID, "", 200), &ob); err != nil {
+		t.Fatal(err)
+	}
+	// Effects are at-least-once across stores: the retry repeats the prior count.
+	if ob.NotificationCount != 2 {
+		t.Fatalf("count after retry=%d, want 2", ob.NotificationCount)
 	}
 	seq++ // Newer sequence reaches the receipt recorder with the same MID.
 	if err := srv.AcceptNotification(peer, msg); err != nil {
@@ -145,8 +161,8 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if err := json.Unmarshal(request("GET", "/v1/observations/"+ob.ID, "", 200), &ob); err != nil {
 		t.Fatal(err)
 	}
-	if ob.NotificationCount != 1 {
-		t.Fatalf("notification count=%d, want 1", ob.NotificationCount)
+	if ob.NotificationCount != 2 {
+		t.Fatalf("count after duplicate=%d, want 2", ob.NotificationCount)
 	}
 	if n := count(`SELECT count(*) FROM events WHERE type='lwm2m.notification'`); n != 1 {
 		t.Fatalf("events=%d outcomes=%v", n, outcomes)
