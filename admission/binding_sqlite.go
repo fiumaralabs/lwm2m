@@ -192,6 +192,9 @@ CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,id
  CREATE TABLE IF NOT EXISTS admission_uplink_floors (tenant_id TEXT PRIMARY KEY, floor INTEGER NOT NULL CHECK(floor>=0))`); err != nil {
 		return nil, err
 	}
+	if err = migrateReceiptGaps(db); err != nil {
+		return nil, err
+	}
 	return &SQLiteBindingStore{db: db, retention: d}, nil
 }
 
