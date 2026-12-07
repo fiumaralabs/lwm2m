@@ -3,6 +3,7 @@ package apiv1
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -237,21 +238,32 @@ func (d *ObservationDelivery) HandleEvent(event server.Event) {
 	}
 }
 
+// PersistNotification applies active effects and reports storage errors.
+func (d *ObservationDelivery) PersistNotification(e server.Notification) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.notification(e)
+}
+
 // notification and clearEarly require mu. Pending tokens are correlated after
 // the exchange returns; token identity, not paths, distinguishes overlaps.
-func (d *ObservationDelivery) notification(e server.Notification) {
+func (d *ObservationDelivery) notification(e server.Notification) error {
 	for id, ob := range d.active {
 		if ob.ID != e.Observation.ID || ob.RegistrationID != e.Registration.ID {
 			continue
 		}
-		v := d.update(id, func(v *store.Observation) {
+		v, err := d.UpdateDelivery(d.tenant, id, func(v *store.Observation) {
 			now := time.Now().UTC()
 			v.LastNotificationAt = &now
 			v.NotificationCount++
 		})
-		if v.Status != "active" {
-			return
+		if err != nil {
+			return err
 		}
+		if v.Status != "active" {
+			return nil
+		}
+		var persistErr error
 		var prefix any
 		if v.Prefix != "" {
 			prefix = v.Prefix
@@ -282,6 +294,7 @@ func (d *ObservationDelivery) notification(e server.Notification) {
 				}
 				if err := d.series.Append(d.tenant, v.Device, n.Path.String(), at, value); err != nil {
 					log.Printf("time series append failed: %v", err)
+					persistErr = errors.Join(persistErr, err)
 				}
 			}
 		}
@@ -289,18 +302,25 @@ func (d *ObservationDelivery) notification(e server.Notification) {
 		if d.state != nil {
 			body, _ := json.Marshal(data)
 			now := time.Now().UTC()
-			d.state.Record(operations.Operation{Tenant: d.tenant, Device: v.Device, Prefix: v.Prefix, Type: "notification", Status: operations.Succeeded, CompletedAt: &now, Result: body})
+			persistErr = errors.Join(persistErr, d.state.Record(operations.Operation{Tenant: d.tenant, Device: v.Device, Prefix: v.Prefix, Type: "notification", Status: operations.Succeeded, CompletedAt: &now, Result: body}))
 		}
-		d.emit("lwm2m.notification", v.Device, data)
-		return
+		if d.events != nil {
+			body, err := json.Marshal(data)
+			if err == nil {
+				_, err = d.events.Append(d.tenant, "lwm2m.notification", v.Device, body)
+			}
+			persistErr = errors.Join(persistErr, err)
+		}
+		return persistErr
 	}
 	records, _ := d.List(d.tenant, e.Registration.Endpoint)
 	for _, v := range records {
 		if _, ok := d.busy[v.ID]; ok {
 			d.early[e.Observation.ID] = append(d.early[e.Observation.ID], e)
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func (d *ObservationDelivery) clearEarly(ep string) {

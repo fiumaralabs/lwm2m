@@ -244,8 +244,10 @@ func (s *Server) handleNotification(peer Peer, m *Message) {
 	}
 }
 
-// AcceptNotification must complete before a binding acknowledges a Notify.
-// A persistence error leaves the sequence unchanged so a retransmission can retry.
+// AcceptNotification processes a Notify. A failed effect leaves the sequence
+// unchanged. A retry can still be suppressed by a legacy receipt recorder;
+// ErrorAwareUplinkEffectRecorder can leave the receipt uncommitted on failure.
+// Bindings may ACK before this method runs and suppress wire retransmissions.
 func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	done, completion := s.completion(m)
 	defer done()
@@ -283,43 +285,42 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
-		if s.hasUplinkEffectRecorder() {
-			unlocked := false
-			err := s.completionProcess(completion, reg, peer, m, "notify", now, func() error {
-				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
-				ob.seqMu.Unlock()
-				unlocked = true
-				s.queues.wake(reg)
-				s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
-				return nil
-			})
-			if !unlocked {
-				ob.seqMu.Unlock()
+		n := Notification{Registration: reg, Observation: ob, Response: resp}
+		unlocked := false
+		err := s.processUplink(completion, reg, peer, m, "notify", now, func() error {
+			var persistErr error
+			if s.cfg.OnNotificationPersist != nil {
+				persistErr = s.cfg.OnNotificationPersist(n)
 			}
-			return err
-		}
-		fresh, err := s.recordUplink(reg, peer, m, "notify")
-		outcome := "recorded"
-		if _, ok := s.store.(UplinkRecorder); !ok {
-			outcome = "default_off"
-		} else if !fresh {
-			outcome = "duplicate"
+			if persistErr == nil {
+				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+			}
+			ob.seqMu.Unlock()
+			unlocked = true
+			s.queues.wake(reg)
+			s.emit(n)
+			return persistErr
+		})
+		if !unlocked {
+			ob.seqMu.Unlock()
 		}
 		if err != nil {
-			outcome = "error"
+			log.Printf("notification persistence failed: %v", err)
 		}
-		setCompletion(completion, outcome)
-		if err != nil || !fresh {
-			ob.seqMu.Unlock()
-			return err
-		}
+		return nil
 	}
 	if m.Observe != nil {
 		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
 	}
 	ob.seqMu.Unlock()
 	s.queues.wake(reg) // a notification means the client is awake (QM-03)
-	s.emit(Notification{Registration: reg, Observation: ob, Response: resp})
+	n := Notification{Registration: reg, Observation: ob, Response: resp}
+	if s.cfg.OnNotificationPersist != nil {
+		if err := s.cfg.OnNotificationPersist(n); err != nil {
+			log.Printf("notification persistence failed: %v", err)
+		}
+	}
+	s.emit(n)
 	if !resp.Success() {
 		s.obs.remove(ob.token) // an error notification ends the observation (RFC 7641 §3.2)
 	}
