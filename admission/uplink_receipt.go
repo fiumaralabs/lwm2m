@@ -29,10 +29,34 @@ func (s *SQLiteBindingStore) RecordCompletedUplink(ctx context.Context, tenant, 
 	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, "effect_completed")
 }
 
-func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time, kind string) (bool, error) {
+func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time, kind string) (fresh bool, resultErr error) {
 	if tenant == "" || identity == "" || (operation != "send" && operation != "notify") {
 		return false, errors.New("admission: invalid uplink receipt")
 	}
+	locked := false
+	defer func() {
+		if locked {
+			defer s.mu.Unlock()
+		}
+		if resultErr != nil && validGapInterval(at, at) {
+			s.gapMu.Lock()
+			defer s.gapMu.Unlock()
+			if s.pendingGaps == nil {
+				s.pendingGaps = make(map[string]ReceiptGap)
+			}
+			gap, ok := s.pendingGaps[tenant]
+			if !ok {
+				gap = ReceiptGap{From: at, To: at, Reason: "receipt_write_failed"}
+			}
+			if at.Before(gap.From) {
+				gap.From = at
+			}
+			if at.After(gap.To) {
+				gap.To = at
+			}
+			s.pendingGaps[tenant] = gap
+		}
+	}()
 	for !s.mu.TryLock() {
 		timer := time.NewTimer(5 * time.Millisecond)
 		select {
@@ -42,7 +66,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		case <-timer.C:
 		}
 	}
-	defer s.mu.Unlock()
+	locked = true
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
@@ -63,6 +87,21 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	if admitted == 0 {
 		return false, errors.New("admission: identity not admitted")
 	}
+	// Keep pending failures stable until the transaction has committed.
+	s.gapMu.Lock()
+	defer s.gapMu.Unlock()
+	commit := func() error {
+		for gapTenant, gap := range s.pendingGaps {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, gapTenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		clear(s.pendingGaps)
+		return nil
+	}
 	if exchange != "" {
 		var count int
 		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind=?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano(), kind).Scan(&count)
@@ -82,7 +121,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 				return false, err
 			}
 			if updated != 0 {
-				return true, tx.Commit()
+				return true, commit()
 			}
 		}
 	}
@@ -90,5 +129,5 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	if err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	return true, commit()
 }

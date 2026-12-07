@@ -13,10 +13,12 @@ import (
 
 // SQLiteBindingStore persists binding tombstones in a SQLite database.
 type SQLiteBindingStore struct {
-	db        *sql.DB
-	owned     bool
-	retention time.Duration
-	mu        sync.Mutex
+	db          *sql.DB
+	owned       bool
+	retention   time.Duration
+	mu          sync.Mutex
+	gapMu       sync.Mutex
+	pendingGaps map[string]ReceiptGap
 }
 
 func OpenSQLiteBindingStore(path string) (*SQLiteBindingStore, error) {
