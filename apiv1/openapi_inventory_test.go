@@ -171,6 +171,7 @@ func testOpenAPIInventoryRoutes(t *testing.T) {
 				}
 				allowed := map[string]string{
 					"GET /v1/uplink-receipts":                              "Uplink receipts are disabled",
+					"GET /v1/uplink-receipt-gaps":                          "Uplink receipt gaps are disabled",
 					"POST /v1/webhooks/{id}/deliveries/{deliveryId}/retry": "Webhook delivery not found",
 					"GET /v1/firmware/{id}/content":                        "Firmware content not found",
 					"DELETE /v1/device-creates/{id}":                       "Outcome not found",

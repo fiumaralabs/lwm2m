@@ -1218,6 +1218,16 @@ These failures do not disconnect or re-decide an admitted identity. Effects and
 receipts are not committed atomically, and a receipt does not establish completion
 of downstream asynchronous state/history/event projection.
 
+### Uplink receipt gaps
+
+`GET /v1/uplink-receipt-gaps?from=<RFC3339>&to=<RFC3339>` requires
+`devices:read` and returns `items` containing `from`, `to`, and `reason` for
+the authenticated tenant's gaps overlapping the requested window. Both bounds
+are inclusive. The maximum window is 31 days; both timestamps must be representable
+as Unix nanoseconds. Missing, repeated, unknown, invalid, or reversed parameters
+return 400 problem+json. If the receipt store does not support gaps, the endpoint
+returns 404 problem+json. An empty list does not prove receipt completeness.
+
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
 [`paths.json`](../admission/testdata/paths.json) describe the intended
