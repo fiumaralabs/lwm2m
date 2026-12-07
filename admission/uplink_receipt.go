@@ -2,6 +2,7 @@ package admission
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 )
@@ -115,30 +116,47 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	}
 	defer s.gapMu.Unlock()
 	commit := func() error {
-		for {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			snapshot := s.pendingGaps.Load()
+		writeGaps := func(ctx context.Context, tx *sql.Tx, snapshot *gapSnapshot) error {
 			if snapshot != nil {
-				for gapTenant, gap := range snapshot.gaps {
-					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, gapTenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
+				for tenant, gap := range snapshot.gaps {
+					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, tenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
 						return err
 					}
 				}
 			}
-			// The CAS orders the commit against concurrent failure publication.
-			// A later failure belongs to the next commit; an earlier one forces a retry.
-			if !s.pendingGaps.CompareAndSwap(snapshot, nil) {
-				continue
+			return nil
+		}
+		snapshot := s.pendingGaps.Load()
+		if err := writeGaps(ctx, tx, snapshot); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if snapshot != nil {
+			s.pendingGaps.CompareAndSwap(snapshot, nil)
+		}
+		// A failure can publish while Commit waits for a reader. Persist it
+		// before acknowledging the receipt; publication never waits on SQLite.
+		flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		for {
+			late := s.pendingGaps.Load()
+			if late == nil {
+				return nil
 			}
-			if err := tx.Commit(); err != nil {
-				if snapshot != nil {
-					s.addPendingGaps(snapshot.gaps)
-				}
+			gapTx, err := s.db.BeginTx(flushCtx, nil)
+			if err != nil {
 				return err
 			}
-			return nil
+			if err = writeGaps(flushCtx, gapTx, late); err != nil {
+				gapTx.Rollback()
+				return err
+			}
+			if err = gapTx.Commit(); err != nil {
+				return err
+			}
+			s.pendingGaps.CompareAndSwap(late, nil)
 		}
 	}
 	if exchange != "" {
