@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -13,10 +14,12 @@ import (
 
 // SQLiteBindingStore persists binding tombstones in a SQLite database.
 type SQLiteBindingStore struct {
-	db        *sql.DB
-	owned     bool
-	retention time.Duration
-	mu        sync.Mutex
+	db          *sql.DB
+	owned       bool
+	retention   time.Duration
+	mu          sync.Mutex
+	gapMu       sync.Mutex
+	pendingGaps atomic.Pointer[gapSnapshot]
 }
 
 func OpenSQLiteBindingStore(path string) (*SQLiteBindingStore, error) {
@@ -190,6 +193,9 @@ CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,id
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS admission_uplink_stream (id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL);
  INSERT OR IGNORE INTO admission_uplink_stream(id,epoch) VALUES(1,lower(hex(randomblob(16))));
  CREATE TABLE IF NOT EXISTS admission_uplink_floors (tenant_id TEXT PRIMARY KEY, floor INTEGER NOT NULL CHECK(floor>=0))`); err != nil {
+		return nil, err
+	}
+	if err = migrateReceiptGaps(db); err != nil {
 		return nil, err
 	}
 	return &SQLiteBindingStore{db: db, retention: d}, nil
