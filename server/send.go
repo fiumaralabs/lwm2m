@@ -174,7 +174,7 @@ func (s *Server) send(peer Peer, m *Message) reply {
 		}
 		return replyCode(codes.Changed)
 	}
-	fresh, err := s.recordUplink(reg, peer, m, "send")
+	fresh, err := s.recordUplink(reg, peer, m, "send", acceptedAt)
 	outcome := "recorded"
 	if _, ok := s.store.(UplinkRecorder); !ok {
 		outcome = "default_off"
