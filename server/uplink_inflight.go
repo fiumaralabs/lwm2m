@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"sync"
 	"time"
 )
@@ -14,7 +15,7 @@ var uplinkInflight = struct {
 
 func (s *Server) beginUplink() (time.Time, func()) {
 	uplinkInflight.Lock()
-	at := s.cfg.Now()
+	at, steppedBack := s.uplinkNowLocked()
 	entries := uplinkInflight.active[s]
 	if entries == nil {
 		entries = make(map[*time.Time]struct{})
@@ -22,6 +23,9 @@ func (s *Server) beginUplink() (time.Time, func()) {
 	}
 	entries[&at] = struct{}{}
 	uplinkInflight.Unlock()
+	if steppedBack {
+		log.Print("uplink receipt clock moved backwards; clamping timestamps")
+	}
 	return at, func() {
 		uplinkInflight.Lock()
 		delete(entries, &at)
@@ -36,7 +40,6 @@ func (s *Server) beginUplink() (time.Time, func()) {
 // server clock if none are in flight. It is not a durable coverage watermark.
 func (s *Server) LowWatermark() time.Time {
 	uplinkInflight.Lock()
-	defer uplinkInflight.Unlock()
 	var oldest time.Time
 	found := false
 	for at := range uplinkInflight.active[s] {
@@ -45,7 +48,27 @@ func (s *Server) LowWatermark() time.Time {
 		}
 	}
 	if !found {
-		return s.cfg.Now()
+		at, steppedBack := s.uplinkNowLocked()
+		uplinkInflight.Unlock()
+		if steppedBack {
+			log.Print("uplink receipt clock moved backwards; clamping timestamps")
+		}
+		return at
 	}
+	uplinkInflight.Unlock()
 	return oldest
+}
+
+// uplinkNowLocked advances the shared receipt and idle-watermark clock.
+func (s *Server) uplinkNowLocked() (time.Time, bool) {
+	// Receipts are persisted as wall time; do not compare monotonic readings.
+	now := s.cfg.Now().Round(0)
+	if now.Before(s.uplinkClock) {
+		first := !s.uplinkClockBehind
+		s.uplinkClockBehind = true
+		return s.uplinkClock, first
+	}
+	s.uplinkClock = now
+	s.uplinkClockBehind = false
+	return now, false
 }

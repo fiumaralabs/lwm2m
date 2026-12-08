@@ -71,6 +71,9 @@ type Config struct {
 	OnQueued func(*Registration)
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// UplinkClockFloor seeds the receipt clock after a restart. Zero is unseeded.
+	// This floor is not a durable coverage watermark.
+	UplinkClockFloor time.Time
 }
 
 // Server is an LwM2M Server.
@@ -93,6 +96,8 @@ type Server struct {
 	modelStates       sync.Map // registration ID -> *registrationModels, independent of Store snapshots
 	live              sync.Map // Peer -> struct{}: sessions of live registrations (Registered)
 	closed            bool
+	uplinkClock       time.Time // protected by uplinkInflight
+	uplinkClockBehind bool
 }
 
 // New returns a Server. Connect transports to it (e.g. coap.New) to serve
@@ -120,12 +125,13 @@ func New(cfg Config) *Server {
 		cfg.Now = time.Now
 	}
 	s := &Server{
-		cfg:      cfg,
-		store:    cfg.Store,
-		security: cfg.Security,
-		stop:     make(chan struct{}),
-		obs:      newObservations(),
-		profiles: newProfileCache(cfg.Profiles),
+		cfg:         cfg,
+		store:       cfg.Store,
+		security:    cfg.Security,
+		stop:        make(chan struct{}),
+		obs:         newObservations(),
+		profiles:    newProfileCache(cfg.Profiles),
+		uplinkClock: cfg.UplinkClockFloor.Round(0),
 	}
 	s.queues = newQueues(s)
 	s.wg.Add(1)

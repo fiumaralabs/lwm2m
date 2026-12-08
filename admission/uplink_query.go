@@ -2,9 +2,23 @@ package admission
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 )
+
+// LatestUplinkReceiptTime returns the greatest retained receipt time across tenants.
+// An empty store returns the zero time. Pruned receipts are not included.
+func (s *SQLiteBindingStore) LatestUplinkReceiptTime(ctx context.Context) (time.Time, error) {
+	var nanos sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MAX(accepted_at) FROM admission_uplink_receipts`).Scan(&nanos); err != nil {
+		return time.Time{}, err
+	}
+	if !nanos.Valid {
+		return time.Time{}, nil
+	}
+	return time.Unix(0, nanos.Int64).UTC(), nil
+}
 
 // UplinkReceipt is an acceptance record in insertion order. ID is a store-local sequence.
 type UplinkReceipt struct {

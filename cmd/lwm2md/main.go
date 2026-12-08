@@ -422,6 +422,10 @@ func main() {
 		log.Fatal("invalid -registration-store: expected memory or sqlite")
 	}
 	var receiptRun *admission.ReceiptRun
+	uplinkFloor, err := uplinkClockFloor(hook)
+	if err != nil {
+		log.Fatalf("load uplink receipt clock floor: %v", err)
+	}
 	if hook != nil {
 		receiptRun, err = hook.bindings.OpenRun(context.Background())
 		if err != nil {
@@ -481,7 +485,7 @@ func main() {
 	estConfigs := daemonESTConfigs(devices)
 	_, info.oscore = devices.(*sqlite.Devices) // The lookup below uses this same store.
 	info.invalidateOSCORE = func(ep string) { cb.EnableOSCORE().Remove(ep) }
-	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security, BlockSize: *blockSize}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
+	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security, BlockSize: *blockSize, UplinkClockFloor: uplinkFloor}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
 		select {
 		case wakeRunner <- struct{}{}:
 		default:

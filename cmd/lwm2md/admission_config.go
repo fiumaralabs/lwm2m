@@ -17,6 +17,13 @@ type admissionSettings struct {
 	RequestKeyRef, ResponseKeyRef string
 }
 
+func uplinkClockFloor(h *admissionHook) (time.Time, error) {
+	if h == nil {
+		return time.Time{}, nil
+	}
+	return h.bindings.LatestUplinkReceiptTime(context.Background())
+}
+
 // admissionHook holds the optional Register admission components.
 type admissionHook struct {
 	client   *admission.Client
