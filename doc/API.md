@@ -1228,7 +1228,9 @@ as Unix nanoseconds. Missing, repeated, unknown, invalid, or reversed parameters
 return 400 problem+json. If the receipt store does not support gaps, the endpoint
 returns 404 problem+json. Recovery from an unclean shutdown records a run-wide gap
 from the abandoned run's start through recovery, visible to every tenant, even
-ones created later. An empty list does not prove receipt completeness.
+ones created later. Pending receipt-write failures are also visible while the
+process is running. If pending failures remain at shutdown, the next startup
+records a run-wide gap. An empty list does not prove receipt completeness.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
