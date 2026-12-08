@@ -25,6 +25,16 @@ import (
 )
 
 func TestNotifyEventStoreFailureRetry(t *testing.T) {
+	testNotifyPersistenceRetry(t, false)
+}
+
+// A state write failure is returned after the notification event is appended.
+func TestNotifyPostAppendFailureRetry(t *testing.T) {
+	testNotifyPersistenceRetry(t, true)
+}
+
+func testNotifyPersistenceRetry(t *testing.T, failState bool) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "db")
 	devices, err := sqlite.Open(path)
 	if err != nil {
@@ -105,7 +115,11 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	if _, err := db.Exec("PRAGMA busy_timeout=5000"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`CREATE TRIGGER fail_notify BEFORE INSERT ON events WHEN NEW.type = 'lwm2m.notification' BEGIN SELECT RAISE(FAIL, 'injected'); END`); err != nil {
+	trigger := `CREATE TRIGGER fail_notify BEFORE INSERT ON events WHEN NEW.type = 'lwm2m.notification' BEGIN SELECT RAISE(FAIL, 'injected'); END`
+	if failState {
+		trigger = `CREATE TRIGGER fail_notify BEFORE INSERT ON state_values BEGIN SELECT RAISE(FAIL, 'injected'); END`
+	}
+	if _, err := db.Exec(trigger); err != nil {
 		t.Fatal(err)
 	}
 	cf := lwm2m.FormatText
@@ -137,6 +151,11 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	}
 	if ob.NotificationCount != 1 {
 		t.Fatalf("count after failed event persistence=%d, want 1", ob.NotificationCount)
+	}
+	if failState {
+		if n := count(`SELECT count(*) FROM events WHERE type='lwm2m.notification'`); n != 1 {
+			t.Fatalf("events after first attempt=%d, want 1", n)
+		}
 	}
 	if _, err := db.Exec(`DROP TRIGGER fail_notify`); err != nil {
 		t.Fatal(err)
