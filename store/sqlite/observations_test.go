@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"path/filepath"
 	"reflect"
@@ -25,6 +26,48 @@ func TestObservations(t *testing.T) {
 		})
 		return d.Observations()
 	})
+}
+
+func TestReceiptDeliveryReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "receipts.db")
+	d, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Observations().Create("a", store.Observation{Tenant: "a", ID: "id", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	update := func(v *store.Observation) { v.NotificationCount++ }
+	if _, duplicate, err := d.Observations().UpdateDeliveryOnce("a", "id", "r", update); err != nil || duplicate {
+		t.Fatalf("first: %v %v", duplicate, err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	v, duplicate, err := d.Observations().UpdateDeliveryOnce("a", "id", "r", update)
+	if err != nil || !duplicate || v.NotificationCount != 1 {
+		t.Fatalf("reopen: %+v %v %v", v, duplicate, err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DELETE FROM observations WHERE tenant=? AND id=?", "a", "id"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Observations().Create("a", store.Observation{Tenant: "a", ID: "id", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	v, duplicate, err = d.Observations().UpdateDeliveryOnce("a", "id", "r", update)
+	if err != nil || duplicate || v.NotificationCount != 1 {
+		t.Fatalf("after delete: %+v %v %v", v, duplicate, err)
+	}
 }
 
 func TestObservationsReopen(t *testing.T) {
