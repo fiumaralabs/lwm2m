@@ -9,6 +9,44 @@ import (
 	"time"
 )
 
+func TestTimeSeriesReceipt(t *testing.T) {
+	d, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	storetest.TimeSeriesReceipt(t, d.TimeSeries())
+}
+
+func TestTimeSeriesReceiptReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	d, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Unix(123, 0).UTC()
+	dup, err := d.TimeSeries().AppendReceipt("a", "e", "/3/0/1", "key", at, 1)
+	if err != nil || dup {
+		t.Fatalf("first: %v %v", dup, err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	dup, err = d.TimeSeries().AppendReceipt("a", "e", "/3/0/1", "key", at, 2)
+	if err != nil || !dup {
+		t.Fatalf("reopen duplicate: %v %v", dup, err)
+	}
+	points, err := d.TimeSeries().Query("a", "e", "/3/0/1", at, at)
+	if err != nil || len(points) != 1 || points[0].V != 1 {
+		t.Fatalf("reopen points: %#v %v", points, err)
+	}
+}
+
 func TestTimeSeries(t *testing.T) {
 	storetest.TimeSeries(t, func() apiv1.TimeSeriesStore {
 		d, err := sqlite.Open(filepath.Join(t.TempDir(), "test.db"))
