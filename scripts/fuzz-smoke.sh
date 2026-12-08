@@ -5,16 +5,7 @@ cd "$(dirname "$0")/.." || exit 1
 
 # Emit package and target separately: the same name can occur in many packages.
 discover() {
-  find . \( -type d \( -name .worktrees -o -name vendor -o -name .git \) -prune \) -o \
-    \( -type f -name '*_test.go' -exec awk '
-      /^func Fuzz[[:alnum:]_]+\(/ {
-        name = $2
-        sub(/\(.*/, "", name)
-        path = FILENAME
-        sub(/\/[^\/]+$/, "", path)
-        print path, name
-      }
-    ' {} + \)
+  go run ./scripts/fuzzlist
 }
 
 if [[ ${1:-} == --list && $# == 1 ]]; then

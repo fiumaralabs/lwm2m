@@ -1,10 +1,10 @@
 package scripts
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -16,12 +16,22 @@ func TestFuzzSmokeFailureAndExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	helper, err := os.ReadFile("fuzzlist/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	goBinary, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
 	files := map[string]string{
+		"go.mod":                     "module fixture\n\ngo 1.23\n",
+		"scripts/fuzzlist/main.go":   string(helper),
 		"scripts/fuzz-smoke.sh":      string(script),
-		"a/a_test.go":                "func  FuzzFail(f *testing.F) {}\nfunc FuzzPass(f *testing.F) {}\n",
-		".worktrees/other/x_test.go": "func FuzzExcluded(f *testing.F) {}\n",
-		"vendor/x_test.go":           "func FuzzVendor(f *testing.F) {}\n",
-		"bin/go":                     "#!/bin/sh\ncase \"$*\" in *FuzzFail*) exit 1;; *) exit 0;; esac\n",
+		"a/a_test.go":                "package a\nimport \"testing\"\nfunc  FuzzFail(f *testing.F) {}\nfunc FuzzPass(f *testing.F) {}\n",
+		".worktrees/other/x_test.go": "package x\nfunc FuzzExcluded(f *testing.F) {}\n",
+		"vendor/x_test.go":           "package x\nfunc FuzzVendor(f *testing.F) {}\n",
+		"bin/go":                     fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = run ]; then exec %q \"$@\"; fi\ncase \"$*\" in *FuzzFail*) exit 1;; *) exit 0;; esac\n", goBinary),
 	}
 	for name, content := range files {
 		path := filepath.Join(root, name)
@@ -49,24 +59,27 @@ func TestFuzzSmokeFailureAndExclusions(t *testing.T) {
 }
 
 func TestFuzzSmokeDiscovery(t *testing.T) {
-	git := exec.Command("git", "grep", "-n", "^func Fuzz", "--", "*_test.go")
-	git.Dir = ".."
-	raw, err := git.Output()
+	list := exec.Command("go", "list", "./...")
+	list.Dir = ".."
+	raw, err := list.CombinedOutput()
 	if err != nil {
-		t.Fatalf("git grep: %v", err)
+		t.Fatalf("go list: %v\n%s", err, raw)
 	}
-	re := regexp.MustCompile(`^([^:]+):[0-9]+:func (Fuzz[[:alnum:]_]+)\(`)
+	const module = "github.com/fiumaralabs/lwm2m"
 	var want []string
-	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-		m := re.FindStringSubmatch(line)
-		if m == nil {
-			t.Fatalf("unrecognized fuzz declaration: %s", line)
+	for _, importPath := range strings.Fields(string(raw)) {
+		pkg := "." + strings.TrimPrefix(importPath, module)
+		cmd := exec.Command("go", "test", importPath, "-list", "^Fuzz")
+		cmd.Dir = ".."
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go test -list %s: %v\n%s", importPath, err, output)
 		}
-		pkg := "."
-		if i := strings.LastIndex(m[1], "/"); i >= 0 {
-			pkg = "./" + m[1][:i]
+		for _, line := range strings.Split(string(output), "\n") {
+			if strings.HasPrefix(line, "Fuzz") {
+				want = append(want, pkg+" "+line)
+			}
 		}
-		want = append(want, pkg+" "+m[2])
 	}
 	cmd := exec.Command("./fuzz-smoke.sh", "--list")
 	gotRaw, err := cmd.CombinedOutput()
