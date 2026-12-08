@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -10,6 +11,38 @@ import (
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 )
+
+//go:embed 042_timeseries_receipt_key.sql
+var timeSeriesReceiptKeyMigration string
+
+func migrateTimeSeriesReceiptKey(tx *sql.Tx) error {
+	rows, err := tx.Query("PRAGMA table_info(timeseries_points)")
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var def any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &def, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		found = found || name == "receipt_key"
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	if !found {
+		_, err = tx.Exec(timeSeriesReceiptKeyMigration)
+	}
+	return err
+}
 
 // TimeSeries shares its owning Devices store's connection and lifetime.
 type TimeSeries struct{ db *sql.DB }
@@ -37,20 +70,34 @@ var seriesTypes = map[string]reflect.Type{
 }
 
 func (s *TimeSeries) Append(tenant, endpoint, path string, t time.Time, value any) error {
+	_, err := s.AppendReceipt(tenant, endpoint, path, "", t, value)
+	return err
+}
+
+// AppendReceipt reports whether an existing receipt already recorded this path.
+func (s *TimeSeries) AppendReceipt(tenant, endpoint, path, receipt string, t time.Time, value any) (bool, error) {
 	path, err := seriesPath(path)
 	if err != nil {
-		return err
+		return false, err
 	}
 	typ := reflect.TypeOf(value)
 	if typ == nil || seriesTypes[typ.String()] != typ {
-		return fmt.Errorf("value must be numeric or boolean")
+		return false, fmt.Errorf("value must be numeric or boolean")
 	}
 	data, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("invalid value: %w", err)
+		return false, fmt.Errorf("invalid value: %w", err)
 	}
-	_, err = s.db.Exec("INSERT INTO timeseries_points(tenant,endpoint,path,seconds,nanos,value_type,value) VALUES(?,?,?,?,?,?,?)", tenant, endpoint, path, t.Unix(), t.Nanosecond(), typ.String(), string(data))
-	return err
+	var key any
+	if receipt != "" {
+		key = receipt
+	}
+	result, err := s.db.Exec(`INSERT INTO timeseries_points(tenant,endpoint,path,seconds,nanos,value_type,value,receipt_key) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(tenant,endpoint,path,receipt_key) WHERE receipt_key IS NOT NULL DO NOTHING`, tenant, endpoint, path, t.Unix(), t.Nanosecond(), typ.String(), string(data), key)
+	if err != nil {
+		return false, err
+	}
+	count, err := result.RowsAffected()
+	return count == 0, err
 }
 
 func (s *TimeSeries) Query(tenant, endpoint, path string, from, to time.Time) ([]apiv1.TimeSeriesPoint, error) {

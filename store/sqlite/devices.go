@@ -350,6 +350,9 @@ func (s *Devices) migrate() error {
 	if err = migrateEventReceiptKey(tx); err != nil {
 		return err
 	}
+	if err = migrateTimeSeriesReceiptKey(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 func (s *Devices) Close() error { return s.db.Close() }
