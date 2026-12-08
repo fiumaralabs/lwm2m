@@ -46,6 +46,11 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 	outcome := "recorded"
 	process := func() error {
 		seen, lookupErr := s.hook.bindings.HasUplink(ctx, "default", id, exchange, at)
+		if lookupErr != nil {
+			if err := s.hook.bindings.MarkPendingReceiptGap("default", at, at, "receipt_lookup_failed"); err != nil {
+				return fmt.Errorf("admission: cannot publish receipt lookup gap: %w", err)
+			}
+		}
 		if lookupErr == nil && seen {
 			fresh = false
 			outcome = "duplicate"

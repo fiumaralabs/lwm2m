@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"net"
 	"net/http"
@@ -13,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"crypto/sha256"
 	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/leshanapi"
@@ -56,20 +57,30 @@ func TestPendingGapVisibleHTTP(t *testing.T) {
 	}
 }
 
-func TestHasUplinkFailureDoesNotRunEffect(t *testing.T) {
+func TestHasUplinkFailurePublishesGap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	hook.Close()
+	defer hook.Close()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("DROP TABLE admission_uplink_receipts"); err != nil {
+		t.Fatal(err)
+	}
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "id"}
 	mid := uint16(4)
 	ran := false
 	st := &admittingRegistrations{hook: hook}
-	_, _, _ = st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{MessageID: &mid}, "send", time.Now(), func() error { ran = true; return nil })
-	if ran {
-		t.Fatal("effect ran after failed receipt lookup")
+	at := time.Now()
+	_, err, _ = st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{MessageID: &mid}, "send", at, func() error { ran = true; return nil })
+	gaps, gapErr := hook.bindings.ReceiptGaps(context.Background(), "default", at, at)
+	if err != nil || !ran || gapErr != nil || len(gaps) != 1 || gaps[0].Reason != "receipt_lookup_failed" {
+		t.Fatalf("effect=%v gaps=%+v error=%v gap error=%v", ran, gaps, err, gapErr)
 	}
 }
 

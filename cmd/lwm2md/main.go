@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
+	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/bootstrap"
 	_ "github.com/fiumaralabs/lwm2m/codec/all"
@@ -420,6 +421,13 @@ func main() {
 	default:
 		log.Fatal("invalid -registration-store: expected memory or sqlite")
 	}
+	var receiptRun *admission.ReceiptRun
+	if hook != nil {
+		receiptRun, err = hook.bindings.OpenRun(context.Background())
+		if err != nil {
+			log.Fatalf("open receipt run: %v", err)
+		}
+	}
 	var keys apiv1.Keys
 	if *keyFile != "" {
 		f, err := os.Open(*keyFile)
@@ -663,20 +671,31 @@ func main() {
 		}
 		cancel()
 	}
+	cleanShutdown := true
 	if err := dispatcher.Close(); err != nil {
+		cleanShutdown = false
 		log.Print(err)
 	}
 	if err := executor.Close(); err != nil {
+		cleanShutdown = false
 		log.Print(err)
 	}
 	if err := bs.Close(); err != nil {
+		cleanShutdown = false
 		log.Print(err)
 	}
 	if err := cb.Close(); err != nil {
+		cleanShutdown = false
 		log.Print(err)
 	}
 	if err := srv.Close(); err != nil {
+		cleanShutdown = false
 		log.Print(err)
+	}
+	if receiptRun != nil && cleanShutdown && !hook.bindings.HasPendingReceiptGaps() {
+		if err := receiptRun.CloseRun(context.Background()); err != nil {
+			log.Printf("close receipt run: %v", err)
+		}
 	}
 }
 
