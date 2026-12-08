@@ -36,6 +36,10 @@ type Observations interface {
 	List(tenant, device string) ([]Observation, error)
 	// UpdateAttributes replaces attributes only, preserving metadata atomically.
 	UpdateAttributes(tenant, id string, attributes map[string]json.RawMessage) (Observation, error)
+	// UpdateDeliveryOnce applies a delivery at most once per nonempty receipt key.
+	// It returns the current snapshot and whether the receipt was already applied.
+	// Empty keys always apply; ended observations are not changed or recorded.
+	UpdateDeliveryOnce(tenant, id, receipt string, update func(*Observation)) (Observation, bool, error)
 	// End atomically marks API observations ended; profile observations are protected.
 	End(tenant, id string) error
 	// EndProfile ends only intent belonging to the specified nonempty profile.

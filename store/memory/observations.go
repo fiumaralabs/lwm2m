@@ -11,8 +11,9 @@ import (
 
 // Observations has a usable zero value.
 type Observations struct {
-	mu      sync.Mutex
-	records map[string]map[string]store.Observation
+	mu       sync.Mutex
+	records  map[string]map[string]store.Observation
+	receipts map[[3]string]struct{}
 }
 
 func cloneObservation(v store.Observation) store.Observation {
@@ -88,6 +89,33 @@ func (s *Observations) UpdateDelivery(tenant, id string, update func(*store.Obse
 		s.records[tenant][id] = cloneObservation(v)
 	}
 	return cloneObservation(v), nil
+}
+
+func (s *Observations) UpdateDeliveryOnce(tenant, id, receipt string, update func(*store.Observation)) (store.Observation, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.records[tenant][id]
+	if !ok {
+		return v, false, store.ErrNotFound
+	}
+	key := [3]string{tenant, id, receipt}
+	if receipt != "" {
+		if _, ok := s.receipts[key]; ok {
+			return cloneObservation(v), true, nil
+		}
+	}
+	if v.Status != "ended" {
+		v = cloneObservation(v)
+		update(&v)
+		s.records[tenant][id] = cloneObservation(v)
+		if receipt != "" {
+			if s.receipts == nil {
+				s.receipts = make(map[[3]string]struct{})
+			}
+			s.receipts[key] = struct{}{}
+		}
+	}
+	return cloneObservation(v), false, nil
 }
 
 var _ store.Observations = (*Observations)(nil)

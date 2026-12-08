@@ -2,10 +2,14 @@ package sqlite
 
 import (
 	"database/sql"
+	_ "embed"
 	"encoding/json"
 
 	"github.com/fiumaralabs/lwm2m/store"
 )
+
+//go:embed 043_observation_receipts.sql
+var observationReceiptsMigration string
 
 // Observations shares its owning Devices store's connection and lifetime.
 type Observations struct{ db *sql.DB }
@@ -142,6 +146,49 @@ func (s *Observations) UpdateDelivery(tenant, id string, update func(*store.Obse
 		}
 		return nil
 	})
+}
+
+func (s *Observations) UpdateDeliveryOnce(tenant, id, receipt string, update func(*store.Observation)) (store.Observation, bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return store.Observation{}, false, err
+	}
+	defer tx.Rollback()
+	v, err := scanObservation(tx.QueryRow("SELECT tenant,body FROM observations WHERE tenant=? AND id=?", tenant, id))
+	if err != nil {
+		return v, false, err
+	}
+	if receipt != "" {
+		var exists int
+		err = tx.QueryRow("SELECT 1 FROM observation_receipts WHERE tenant=? AND observation_id=? AND receipt_key=?", tenant, id, receipt).Scan(&exists)
+		if err == nil {
+			return v, true, nil
+		}
+		if err != sql.ErrNoRows {
+			return store.Observation{}, false, err
+		}
+	}
+	if v.Status == "ended" {
+		return v, false, nil
+	}
+	update(&v)
+	body, err := encodeObservation(v)
+	if err != nil {
+		return store.Observation{}, false, err
+	}
+	if _, err = tx.Exec("UPDATE observations SET body=? WHERE tenant=? AND id=?", string(body), tenant, id); err != nil {
+		return store.Observation{}, false, err
+	}
+	if receipt != "" {
+		if _, err = tx.Exec("INSERT INTO observation_receipts(tenant,observation_id,receipt_key) VALUES(?,?,?)", tenant, id, receipt); err != nil {
+			return store.Observation{}, false, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return store.Observation{}, false, err
+	}
+	v, err = decodeObservation(body, tenant)
+	return v, false, err
 }
 
 func (s *Observations) End(tenant, id string) error {

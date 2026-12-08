@@ -353,6 +353,9 @@ func (s *Devices) migrate() error {
 	if err = migrateTimeSeriesReceiptKey(tx); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(observationReceiptsMigration); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 func (s *Devices) Close() error { return s.db.Close() }

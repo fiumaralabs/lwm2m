@@ -61,6 +61,64 @@ func Observations(t *testing.T, fresh func() store.Observations) {
 			t.Fatalf("raw JSON changed: %+v %v", got, err)
 		}
 	})
+	t.Run("ReceiptDeliveryIdempotency", func(t *testing.T) {
+		s := fresh()
+		d, ok := s.(interface {
+			UpdateDeliveryOnce(string, string, string, func(*store.Observation)) (store.Observation, bool, error)
+		})
+		if !ok {
+			t.Fatal("receipt-keyed delivery updates not supported")
+		}
+		for _, v := range []store.Observation{{Tenant: "a", ID: "id", Status: "active"}, {Tenant: "b", ID: "id", Status: "active"}, {Tenant: "a", ID: "other", Status: "active"}} {
+			if err := s.Create(v.Tenant, v); err != nil {
+				t.Fatal(err)
+			}
+		}
+		update := func(v *store.Observation) { v.NotificationCount++ }
+		for i := 0; i < 2; i++ {
+			v, duplicate, err := d.UpdateDeliveryOnce("a", "id", "receipt", update)
+			if err != nil || duplicate != (i == 1) || v.NotificationCount != 1 {
+				t.Fatalf("attempt %d: %+v duplicate=%v err=%v", i, v, duplicate, err)
+			}
+		}
+		for _, pair := range [][2]string{{"b", "id"}, {"a", "other"}} {
+			v, duplicate, err := d.UpdateDeliveryOnce(pair[0], pair[1], "receipt", update)
+			if err != nil || duplicate || v.NotificationCount != 1 {
+				t.Fatalf("scope %v: %+v duplicate=%v err=%v", pair, v, duplicate, err)
+			}
+		}
+		for i := 0; i < 2; i++ {
+			v, duplicate, err := d.UpdateDeliveryOnce("a", "id", "", update)
+			if err != nil || duplicate || v.NotificationCount != uint64(2+i) {
+				t.Fatalf("empty key: %+v duplicate=%v err=%v", v, duplicate, err)
+			}
+		}
+		var wg sync.WaitGroup
+		for i := 0; i < 20; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if _, _, err := d.UpdateDeliveryOnce("a", "id", "concurrent", update); err != nil {
+					t.Error(err)
+				}
+			}()
+		}
+		wg.Wait()
+		v, err := s.Get("a", "id")
+		if err != nil || v.NotificationCount != 4 {
+			t.Fatalf("concurrent: %+v %v", v, err)
+		}
+		if _, _, err := d.UpdateDeliveryOnce("missing", "id", "receipt", update); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("missing: %v", err)
+		}
+		if err := s.End("a", "id"); err != nil {
+			t.Fatal(err)
+		}
+		v, duplicate, err := d.UpdateDeliveryOnce("a", "id", "new", update)
+		if err != nil || duplicate || v.NotificationCount != 4 {
+			t.Fatalf("ended: %+v duplicate=%v err=%v", v, duplicate, err)
+		}
+	})
 	t.Run("DeliveryState", func(t *testing.T) {
 		s := fresh()
 		d, ok := s.(interface {
