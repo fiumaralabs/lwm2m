@@ -131,7 +131,7 @@ func New(cfg Config) *Server {
 		stop:        make(chan struct{}),
 		obs:         newObservations(),
 		profiles:    newProfileCache(cfg.Profiles),
-		uplinkClock: cfg.UplinkClockFloor,
+		uplinkClock: cfg.UplinkClockFloor.Round(0),
 	}
 	s.queues = newQueues(s)
 	s.wg.Add(1)

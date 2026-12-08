@@ -61,7 +61,8 @@ func (s *Server) LowWatermark() time.Time {
 
 // uplinkNowLocked advances the shared receipt and idle-watermark clock.
 func (s *Server) uplinkNowLocked() (time.Time, bool) {
-	now := s.cfg.Now()
+	// Receipts are persisted as wall time; do not compare monotonic readings.
+	now := s.cfg.Now().Round(0)
 	if now.Before(s.uplinkClock) {
 		first := !s.uplinkClockBehind
 		s.uplinkClockBehind = true
