@@ -18,7 +18,7 @@ func TestFuzzSmokeFailureAndExclusions(t *testing.T) {
 	}
 	files := map[string]string{
 		"scripts/fuzz-smoke.sh":      string(script),
-		"a/a_test.go":                "func FuzzFail(f *testing.F) {}\nfunc FuzzPass(f *testing.F) {}\n",
+		"a/a_test.go":                "func  FuzzFail(f *testing.F) {}\nfunc FuzzPass(f *testing.F) {}\n",
 		".worktrees/other/x_test.go": "func FuzzExcluded(f *testing.F) {}\n",
 		"vendor/x_test.go":           "func FuzzVendor(f *testing.F) {}\n",
 		"bin/go":                     "#!/bin/sh\ncase \"$*\" in *FuzzFail*) exit 1;; *) exit 0;; esac\n",
