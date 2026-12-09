@@ -41,7 +41,26 @@ func TestReceiptCoverageEffectFailureMustLeaveGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gaps) == 0 {
-		t.Fatal("accepted uplink with failed effect has no receipt and no coverage gap")
+	if len(gaps) != 1 || !gaps[0].From.Equal(at) || !gaps[0].To.Equal(at) || gaps[0].Reason != "effect_failed" {
+		t.Fatalf("expected effect failure gap [%v, %v], got %+v", at, at, gaps)
+	}
+}
+
+func TestReceiptCoverageEffectFailureGapPublishError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "UNSET_REQUEST_KEY", ResponseKeyRef: "UNSET_RESPONSE_KEY"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hook.Close()
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	st := &admittingRegistrations{hook: hook}
+	ran := false
+	_, err, outcome := st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "notify", time.Time{}, func() error {
+		ran = true
+		return errors.New("effect failed")
+	})
+	if !ran || err == nil || outcome != "error" {
+		t.Fatalf("effect ran=%v, error=%v, outcome=%s; want gap publish error", ran, err, outcome)
 	}
 }
