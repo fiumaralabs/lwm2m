@@ -16,6 +16,7 @@ type ReceiptRun struct {
 func migrateReceiptRuns(db *sql.DB) error {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS admission_receipt_runs (
  id INTEGER PRIMARY KEY AUTOINCREMENT, started_ns INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS admission_receipt_reservation (id INTEGER PRIMARY KEY CHECK(id=1), reserved_ns INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS admission_receipt_run_tenants (
  run_id INTEGER NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY(run_id, tenant_id));
  CREATE TRIGGER IF NOT EXISTS admission_receipt_run_insert AFTER INSERT ON admission_uplink_receipts BEGIN
@@ -42,11 +43,11 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	now := time.Now().UTC().UnixNano()
 	// The empty tenant ID is reserved for run-wide gaps; public writes reject it.
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT '',started_ns,MAX(started_ns,?), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, now); err != nil {
+ SELECT '',started_ns,MAX(started_ns,?,COALESCE((SELECT reserved_ns FROM admission_receipt_reservation WHERE id=1),started_ns)), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, now); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?), 'unclean_shutdown'
+ SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?,COALESCE((SELECT reserved_ns FROM admission_receipt_reservation WHERE id=1),r.started_ns)), 'unclean_shutdown'
  FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, now); err != nil {
 		return nil, err
 	}

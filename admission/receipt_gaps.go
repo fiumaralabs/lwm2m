@@ -101,5 +101,6 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(tenant string, from, to time.
 		return errors.New("admission: invalid receipt gap")
 	}
 	s.addPendingGaps(map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}})
-	return nil
+	_, err := s.db.Exec(`INSERT INTO admission_receipt_reservation(id,reserved_ns) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET reserved_ns=MAX(reserved_ns,excluded.reserved_ns)`, to.UnixNano())
+	return err
 }
