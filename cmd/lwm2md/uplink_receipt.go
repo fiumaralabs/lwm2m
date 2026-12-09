@@ -59,6 +59,9 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 		if err := effect(); err != nil {
 			outcome = "error"
 			log.Printf("uplink effect failed; receipt not recorded: %v", err)
+			if gapErr := s.hook.bindings.MarkPendingReceiptGap("default", at, at, "effect_failed"); gapErr != nil {
+				return fmt.Errorf("admission: cannot publish effect failure gap: %w", gapErr)
+			}
 			return nil
 		}
 		if lookupErr == nil {
