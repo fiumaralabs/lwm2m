@@ -15,6 +15,56 @@ type sqliteReservationStore struct {
 	*admission.SQLiteBindingStore
 }
 
+func TestUplinkReservationSQLiteInitialFailure(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := admission.NewSQLiteBindingStoreDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := bindings.OpenRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER reservation_fault BEFORE UPDATE OF high_water_ns ON admission_receipt_runs BEGIN SELECT RAISE(FAIL, 'fault'); END`); err != nil {
+		t.Fatal(err)
+	}
+	now := run.Floor().Add(time.Second)
+	s := New(Config{Store: &sqliteReservationStore{Store: NewMemoryStore(), SQLiteBindingStore: bindings}, Now: func() time.Time { return now }, UplinkClockFloor: run.Floor()})
+	at, done := s.beginUplink()
+	done()
+	if !at.Equal(run.Floor()) {
+		t.Fatalf("timestamp %v, want initial bound %v", at, run.Floor())
+	}
+	s.Close()
+	if _, err := db.Exec(`DROP TRIGGER reservation_fault`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	bindings, err = admission.NewSQLiteBindingStoreDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindings.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gaps, err := bindings.ReceiptGaps(ctx, "default", at, at)
+	if err != nil || len(gaps) == 0 {
+		t.Fatalf("timestamp %v not covered: %v %v", at, gaps, err)
+	}
+}
+
 func TestUplinkReservationSQLiteRestart(t *testing.T) {
 	for _, fault := range []bool{false, true} {
 		name := "normal"
