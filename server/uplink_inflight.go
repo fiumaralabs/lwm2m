@@ -71,7 +71,7 @@ func (s *Server) uplinkNowLocked() (time.Time, bool) {
 			candidate = s.uplinkClock
 		}
 		if candidate.After(s.uplinkReserved) {
-			bound, err := reserve.ReserveUplinkTime(candidate.Add(s.cfg.UplinkReserveWindow))
+			bound, err := reserve.ReserveUplinkTime(candidate.Add(5 * time.Minute))
 			if err != nil {
 				log.Printf("uplink receipt reservation failed; capping timestamps: %v", err)
 			} else {

@@ -92,8 +92,10 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	}
 	// The reservation bounds coverage, not issuance. Advancing issuance to the
 	// reservation end would expire valid exchanges before their 247s lifetime.
+	// Seed the bound with retained receipt times in this transaction. The daemon
+	// uses that same maximum as its clock floor after a wall-clock rollback.
 	var floor int64
-	if err = tx.QueryRowContext(ctx, `SELECT MAX(?, COALESCE((SELECT MAX(started_ns) FROM admission_receipt_runs WHERE closed=0), ?))`, now, now).Scan(&floor); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT MAX(?, COALESCE((SELECT MAX(started_ns) FROM admission_receipt_runs WHERE closed=0), ?), COALESCE((SELECT MAX(accepted_at) FROM admission_uplink_receipts), ?))`, now, now, now).Scan(&floor); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {

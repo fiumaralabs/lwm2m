@@ -58,7 +58,7 @@ func TestUplinkInitialReservationFaultAfterRollback(t *testing.T) {
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
 	devices.Registrations().Add(&server.Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: prior, Lifetime: 24 * time.Hour, Objects: []link.Object{{ID: 3}}})
 	hook := &admissionHook{bindings: bindings}
-	srv, _, executor, dispatcher := newDaemonWithAdmission(server.Config{Store: devices.Registrations(), Now: func() time.Time { return prior.Add(-time.Hour) }, UplinkClockFloor: floor}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
+	srv, _, executor, dispatcher := newDaemonWithAdmission(server.Config{Store: devices.Registrations(), Now: func() time.Time { return prior.Add(time.Second) }, UplinkClockFloor: floor}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
 	cf, mid := lwm2m.FormatSenMLJSON, uint16(42)
 	resp, after := srv.HandleUplink(receiptPeer{id: id}, &server.Message{Code: codes.POST, Path: "/dp", Format: &cf, MessageID: &mid, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)})
 	after()
