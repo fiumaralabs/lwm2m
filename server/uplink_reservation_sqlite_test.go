@@ -65,6 +65,61 @@ func TestUplinkReservationSQLiteInitialFailure(t *testing.T) {
 	}
 }
 
+func TestUnbackedFloorInitialReservationFailure(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "state.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := admission.NewSQLiteBindingStoreDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := bindings.OpenRun(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := run.Floor()
+	if _, err := db.Exec(`CREATE TRIGGER reservation_fault BEFORE UPDATE OF high_water_ns ON admission_receipt_runs BEGIN SELECT RAISE(FAIL, 'fault'); END`); err != nil {
+		t.Fatal(err)
+	}
+	floor := bound.Add(time.Hour)
+	s := New(Config{Store: &sqliteReservationStore{Store: NewMemoryStore(), SQLiteBindingStore: bindings}, Now: func() time.Time { return floor }, UplinkClockFloor: floor})
+	at, done := s.beginUplink()
+	done()
+	if at.After(bound) {
+		t.Errorf("issued timestamp %v exceeds durable bound %v", at, bound)
+	}
+	s.Close()
+	if _, err := db.Exec(`DROP TRIGGER reservation_fault`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	bindings, err = admission.NewSQLiteBindingStoreDB(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bindings.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gaps, err := bindings.ReceiptGaps(ctx, "default", at, at)
+	if err != nil || len(gaps) == 0 {
+		t.Errorf("timestamp %v not covered: %v %v", at, gaps, err)
+	}
+	gaps, err = bindings.ReceiptGaps(ctx, "default", floor, floor)
+	if err != nil || len(gaps) == 0 {
+		t.Errorf("unbacked floor %v not covered: %v %v", floor, gaps, err)
+	}
+}
+
 func TestUplinkReservationSQLiteRestart(t *testing.T) {
 	for _, fault := range []bool{false, true} {
 		name := "normal"
