@@ -74,6 +74,9 @@ type Config struct {
 	// UplinkClockFloor seeds the receipt clock after a restart. Zero is unseeded.
 	// This floor is not a durable coverage watermark.
 	UplinkClockFloor time.Time
+	// UplinkReserveWindow is the lead time reserved for receipt timestamps.
+	// Zero selects five minutes.
+	UplinkReserveWindow time.Duration
 }
 
 // Server is an LwM2M Server.
@@ -98,6 +101,7 @@ type Server struct {
 	closed            bool
 	uplinkClock       time.Time // protected by uplinkInflight
 	uplinkClockBehind bool
+	uplinkReserved    time.Time // protected by uplinkInflight
 }
 
 // New returns a Server. Connect transports to it (e.g. coap.New) to serve
@@ -124,14 +128,18 @@ func New(cfg Config) *Server {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	if cfg.UplinkReserveWindow <= 0 {
+		cfg.UplinkReserveWindow = 5 * time.Minute
+	}
 	s := &Server{
-		cfg:         cfg,
-		store:       cfg.Store,
-		security:    cfg.Security,
-		stop:        make(chan struct{}),
-		obs:         newObservations(),
-		profiles:    newProfileCache(cfg.Profiles),
-		uplinkClock: cfg.UplinkClockFloor.Round(0),
+		cfg:            cfg,
+		store:          cfg.Store,
+		security:       cfg.Security,
+		stop:           make(chan struct{}),
+		obs:            newObservations(),
+		profiles:       newProfileCache(cfg.Profiles),
+		uplinkClock:    cfg.UplinkClockFloor.Round(0),
+		uplinkReserved: cfg.UplinkClockFloor.Round(0),
 	}
 	s.queues = newQueues(s)
 	s.wg.Add(1)

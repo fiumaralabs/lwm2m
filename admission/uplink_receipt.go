@@ -104,7 +104,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	if admitted == 0 {
 		return false, errors.New("admission: identity not admitted")
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano()); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=? WHERE closed=0 AND high_water_ns<?`, at.UnixNano(), at.UnixNano()); err != nil {
 		return false, err
 	}
 	// Coordinate commits without delaying failure publication on SQLite I/O.

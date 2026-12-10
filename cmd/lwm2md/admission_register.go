@@ -33,6 +33,10 @@ type admittingRegistrations struct {
 	restoredFallback map[string]struct{}
 }
 
+func (s *admittingRegistrations) ReserveUplinkTime(at time.Time) (time.Time, error) {
+	return s.hook.bindings.ReserveUplinkTime(at)
+}
+
 func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admissionHook) *admittingRegistrations {
 	var identities []string
 	nosec := make(map[string]string)

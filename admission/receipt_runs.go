@@ -13,8 +13,24 @@ var receiptRunHighWaterMigration string
 // ReceiptRun identifies one store run. Only one process may own a database run
 // at a time; opening another run treats any previous open run as unclean.
 type ReceiptRun struct {
-	db *sql.DB
-	id int64
+	db    *sql.DB
+	id    int64
+	floor time.Time
+}
+
+// Floor is the initial durable bound for the new run.
+func (r *ReceiptRun) Floor() time.Time { return r.floor }
+
+// ReserveUplinkTime persists a bound before timestamps within it are issued.
+func (s *SQLiteBindingStore) ReserveUplinkTime(at time.Time) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	var ns int64
+	err := s.db.QueryRowContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0 RETURNING high_water_ns`, at.UnixNano()).Scan(&ns)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(0, ns).UTC(), nil
 }
 
 func migrateReceiptRuns(db *sql.DB) error {
@@ -77,7 +93,11 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {
 		return nil, err
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO admission_receipt_runs(started_ns) VALUES(?)`, now)
+	var floor int64
+	if err = tx.QueryRowContext(ctx, `SELECT MAX(?, COALESCE((SELECT MAX(accepted_at) FROM admission_uplink_receipts), ?), COALESCE((SELECT MAX(to_ns) FROM admission_receipt_gaps WHERE tenant_id=''), ?))`, now, now, now).Scan(&floor); err != nil {
+		return nil, err
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO admission_receipt_runs(started_ns,high_water_ns) VALUES(?,?)`, now, floor)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +108,7 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &ReceiptRun{db: s.db, id: id}, nil
+	return &ReceiptRun{db: s.db, id: id, floor: time.Unix(0, floor).UTC()}, nil
 }
 
 // CloseRun marks this run clean. Repeated calls are harmless and cannot close a

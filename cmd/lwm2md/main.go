@@ -422,15 +422,18 @@ func main() {
 		log.Fatal("invalid -registration-store: expected memory or sqlite")
 	}
 	var receiptRun *admission.ReceiptRun
-	uplinkFloor, err := uplinkClockFloor(hook)
-	if err != nil {
-		log.Fatalf("load uplink receipt clock floor: %v", err)
-	}
 	if hook != nil {
 		receiptRun, err = hook.bindings.OpenRun(context.Background())
 		if err != nil {
 			log.Fatalf("open receipt run: %v", err)
 		}
+	}
+	uplinkFloor, err := uplinkClockFloor(hook)
+	if err != nil {
+		log.Fatalf("load uplink receipt clock floor: %v", err)
+	}
+	if receiptRun != nil && receiptRun.Floor().After(uplinkFloor) {
+		uplinkFloor = receiptRun.Floor()
 	}
 	var keys apiv1.Keys
 	if *keyFile != "" {

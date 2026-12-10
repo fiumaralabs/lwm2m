@@ -63,6 +63,27 @@ func (s *Server) LowWatermark() time.Time {
 func (s *Server) uplinkNowLocked() (time.Time, bool) {
 	// Receipts are persisted as wall time; do not compare monotonic readings.
 	now := s.cfg.Now().Round(0)
+	if reserve, ok := s.store.(interface {
+		ReserveUplinkTime(time.Time) (time.Time, error)
+	}); ok {
+		candidate := now
+		if candidate.Before(s.uplinkClock) {
+			candidate = s.uplinkClock
+		}
+		if candidate.After(s.uplinkReserved) {
+			bound, err := reserve.ReserveUplinkTime(candidate.Add(s.cfg.UplinkReserveWindow))
+			if err != nil {
+				log.Printf("uplink receipt reservation failed; capping timestamps: %v", err)
+			} else {
+				s.uplinkReserved = bound.Round(0)
+			}
+		}
+		// Without a seeded run there is no durable bound to cap against.
+		// Preserve legacy fail-open behavior for stores used without a run.
+		if !s.uplinkReserved.IsZero() && now.After(s.uplinkReserved) {
+			now = s.uplinkReserved
+		}
+	}
 	if now.Before(s.uplinkClock) {
 		first := !s.uplinkClockBehind
 		s.uplinkClockBehind = true

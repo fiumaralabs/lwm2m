@@ -105,6 +105,6 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(tenant string, from, to time.
 	// remains visible, but cannot survive a crash unless this write succeeds.
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	_, _ = s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, to.UnixNano())
+	_, _ = s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=? WHERE closed=0 AND high_water_ns<?`, to.UnixNano(), to.UnixNano())
 	return nil
 }
