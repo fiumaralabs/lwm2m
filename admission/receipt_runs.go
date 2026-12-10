@@ -90,11 +90,13 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
  FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, now); err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {
+	// The reservation bounds coverage, not issuance. Advancing issuance to the
+	// reservation end would expire valid exchanges before their 247s lifetime.
+	var floor int64
+	if err = tx.QueryRowContext(ctx, `SELECT MAX(?, COALESCE((SELECT MAX(started_ns) FROM admission_receipt_runs WHERE closed=0), ?))`, now, now).Scan(&floor); err != nil {
 		return nil, err
 	}
-	var floor int64
-	if err = tx.QueryRowContext(ctx, `SELECT MAX(?, COALESCE((SELECT MAX(accepted_at) FROM admission_uplink_receipts), ?), COALESCE((SELECT MAX(to_ns) FROM admission_receipt_gaps WHERE tenant_id=''), ?))`, now, now, now).Scan(&floor); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {
 		return nil, err
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO admission_receipt_runs(started_ns,high_water_ns) VALUES(?,?)`, now, floor)
