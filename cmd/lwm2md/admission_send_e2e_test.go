@@ -314,6 +314,14 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.ServiceUnavailable {
 				t.Fatalf("Send during receipt failure: %+v %v", res, err)
 			}
+			select {
+			case completion := <-completed:
+				if completion.Outcome != "error" {
+					t.Fatalf("Send completion = %+v", completion)
+				}
+			case <-ctx.Done():
+				t.Fatal("missing Send completion")
+			}
 			failCtx, failCancel := context.WithTimeout(context.Background(), time.Second)
 			defer failCancel()
 			result, notifyErr := c.NotifyRawMID(failCtx, req.Token, 1100, 62003, lwm2m.FormatText, []byte("fail-closed"))

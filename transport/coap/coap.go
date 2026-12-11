@@ -73,6 +73,10 @@ func newRequestTag() []byte {
 
 var errEmptyResponse = errors.New("coap: client answered with an empty message")
 
+// abortNotification skips go-coap's ACK and response cache on failed receipt.
+// processUDP recovers only this sentinel; unrelated panics are not suppressed.
+type abortNotification struct{}
+
 // coapPeer is the Peer of one CoAP session (binding U, or T for TCP).
 type coapPeer struct {
 	cc        mux.Conn
@@ -598,6 +602,12 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	if err != nil {
 		return
 	}
+	if _, udp := cc.(*client.Conn); udp && isResponseCode(msg.Code) && msg.Observe != nil {
+		if err := b.srv.AcceptNotification(b.peerOf(cc), msg); err != nil {
+			panic(abortNotification{})
+		}
+		return
+	}
 	resp, after := b.srv.HandleUplink(b.peerOf(cc), msg)
 	b.defer_(cc, after)
 	if resp == nil {
@@ -654,7 +664,16 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	if b.block1.handle(req, cc) {
 		return // 2.31 Continue or an error sent; the request is released
 	}
-	cc.ProcessReceivedMessageWithHandler(req, handler)
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				if _, ok := p.(abortNotification); !ok {
+					panic(p)
+				}
+			}
+		}()
+		cc.ProcessReceivedMessageWithHandler(req, handler)
+	}()
 	b.runAfters(cc)
 	if b.afterHook != nil {
 		b.afterHook()
