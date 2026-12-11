@@ -21,7 +21,7 @@ func TestReceiptCoverageUncleanRestartAfterClockRollback(t *testing.T) {
 	}
 	// Ingress clock previously advanced; stays clamped after wall clock rollback. Pending gap lost in a crash.
 	accepted := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	if err := s.MarkPendingReceiptGap("default", accepted, accepted, "effect_failed"); err != nil {
+	if err := s.MarkPendingReceiptGap(ctx, "default", accepted, accepted, "effect_failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

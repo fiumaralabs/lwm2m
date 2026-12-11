@@ -20,7 +20,7 @@ func TestReceiptRunHighWaterBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	future := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	if err := s.MarkPendingReceiptGap("a", future, future, "effect_failed"); err != nil {
+	if err := s.MarkPendingReceiptGap(ctx, "a", future, future, "effect_failed"); err != nil {
 		t.Fatal(err)
 	}
 	if err := clean.CloseRun(ctx); err != nil {
