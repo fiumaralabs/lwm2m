@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"log"
 	"path/filepath"
@@ -93,6 +94,9 @@ func TestSendEventStoreFailureRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hook.Close()
+	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)

@@ -47,7 +47,7 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 	process := func() error {
 		seen, lookupErr := s.hook.bindings.HasUplink(ctx, "default", id, exchange, at)
 		if lookupErr != nil {
-			if err := s.hook.bindings.MarkPendingReceiptGap("default", at, at, "receipt_lookup_failed"); err != nil {
+			if err := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
 				return fmt.Errorf("admission: cannot publish receipt lookup gap: %w", err)
 			}
 		}
@@ -59,7 +59,7 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 		if err := effect(); err != nil {
 			outcome = "error"
 			log.Printf("uplink effect failed; receipt not recorded: %v", err)
-			if gapErr := s.hook.bindings.MarkPendingReceiptGap("default", at, at, "effect_failed"); gapErr != nil {
+			if gapErr := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); gapErr != nil {
 				return fmt.Errorf("admission: cannot publish effect failure gap: %w", gapErr)
 			}
 			return nil
