@@ -101,5 +101,9 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(tenant string, from, to time.
 		return errors.New("admission: invalid receipt gap")
 	}
 	s.addPendingGaps(map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}})
+	// Publish before attempting I/O. A failed high-water write remains fail-open.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, _ = s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, to.UnixNano())
 	return nil
 }

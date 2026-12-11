@@ -3,8 +3,12 @@ package admission
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"time"
 )
+
+//go:embed 044_receipt_run_highwater.sql
+var receiptRunHighWaterMigration string
 
 // ReceiptRun identifies one store run. Only one process may own a database run
 // at a time; opening another run treats any previous open run as unclean.
@@ -24,11 +28,33 @@ func migrateReceiptRuns(db *sql.DB) error {
  CREATE TRIGGER IF NOT EXISTS admission_receipt_run_update AFTER UPDATE ON admission_uplink_receipts BEGIN
  INSERT OR IGNORE INTO admission_receipt_run_tenants SELECT id, NEW.tenant_id FROM admission_receipt_runs WHERE closed=0;
  END`)
-	return err
+	if err != nil {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`UPDATE admission_receipt_runs SET closed=closed WHERE 0`); err != nil {
+		return err
+	}
+	var exists int
+	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('admission_receipt_runs') WHERE name='high_water_ns'`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists == 0 {
+		if _, err = tx.Exec(receiptRunHighWaterMigration); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // OpenRun atomically recovers abandoned runs and opens a new one. Recovery
 // conservatively covers all tenants from each abandoned run's start.
+// Fail-open timestamps issued while the store could neither be read nor written
+// have no durable witness and are outside this recovery guarantee.
 func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -42,11 +68,11 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	now := time.Now().UTC().UnixNano()
 	// The empty tenant ID is reserved for run-wide gaps; public writes reject it.
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT '',started_ns,MAX(started_ns,?), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, now); err != nil {
+ SELECT '',started_ns,MAX(started_ns,?,high_water_ns), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, now); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?), 'unclean_shutdown'
+ SELECT t.tenant_id,r.started_ns,MAX(r.started_ns,?,r.high_water_ns), 'unclean_shutdown'
  FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, now); err != nil {
 		return nil, err
 	}
