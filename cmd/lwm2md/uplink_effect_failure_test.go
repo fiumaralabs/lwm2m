@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -41,6 +42,9 @@ func TestUplinkEventFailureDoesNotCommitReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hook.Close()
+	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	st := newAdmittingRegistrations(devices.Registrations(), hook)
 	reg, _ := st.ByID("r")
 	mid := uint16(42)

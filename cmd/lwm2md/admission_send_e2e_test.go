@@ -306,20 +306,27 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				}
 			}
 			// Simulate a persistent receipt database failure after admission.
-			// Effects are fail-open if the receipt database is unavailable.
+			// The gap cannot be made durable, so Send must fail closed.
 			if err := hook.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.Changed {
+			if res, err := c.Send(ctx, nodes, lwm2m.FormatSenMLCBOR); err != nil || res.Code != codes.ServiceUnavailable {
 				t.Fatalf("Send during receipt failure: %+v %v", res, err)
 			}
-			if _, err := c.NotifyRaw(ctx, req.Token, lwm2m.FormatText, []byte("fail-open")); err != nil {
-				t.Fatalf("fail-open Notify: %v", err)
+			failCtx, failCancel := context.WithTimeout(context.Background(), time.Second)
+			defer failCancel()
+			result, notifyErr := c.NotifyRawMID(failCtx, req.Token, 1100, 62003, lwm2m.FormatText, []byte("fail-closed"))
+			if notifyErr == nil && result == testclient.NotifyAcked {
+				t.Fatal("notification ACKed despite failed pending-gap high-water write")
 			}
+			waitNotifyCompletion(t, ctx, completed, 62003, "error")
 			select {
 			case <-received:
-			case <-ctx.Done():
-				t.Fatal("fail-open notification not delivered")
+				t.Fatal("failed notification delivered")
+			default:
+			}
+			if _, ok := devices.Registrations().ByEndpoint("sender"); !ok {
+				t.Fatal("registration removed after write failure")
 			}
 		})
 	}
