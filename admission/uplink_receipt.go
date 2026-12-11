@@ -116,10 +116,16 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	}
 	defer s.gapMu.Unlock()
 	commit := func() error {
+		if _, err := tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano()); err != nil {
+			return err
+		}
 		writeGaps := func(ctx context.Context, tx *sql.Tx, snapshot *gapSnapshot) error {
 			if snapshot != nil {
 				for tenant, gap := range snapshot.gaps {
 					if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason) VALUES(?,?,?,?)`, tenant, gap.From.UnixNano(), gap.To.UnixNano(), gap.Reason); err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, gap.To.UnixNano()); err != nil {
 						return err
 					}
 				}
