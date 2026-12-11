@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -316,8 +317,11 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 			failCtx, failCancel := context.WithTimeout(context.Background(), time.Second)
 			defer failCancel()
 			result, notifyErr := c.NotifyRawMID(failCtx, req.Token, 1100, 62003, lwm2m.FormatText, []byte("fail-closed"))
-			if notifyErr == nil && result == testclient.NotifyAcked {
-				t.Fatal("notification ACKed despite failed pending-gap high-water write")
+			if notifyErr == nil {
+				t.Fatalf("notification received response %v despite failed pending-gap high-water write; want no ACK or RST", result)
+			}
+			if !errors.Is(notifyErr, context.DeadlineExceeded) {
+				t.Fatalf("notification failed for an unexpected reason: %v", notifyErr)
 			}
 			waitNotifyCompletion(t, ctx, completed, 62003, "error")
 			select {
