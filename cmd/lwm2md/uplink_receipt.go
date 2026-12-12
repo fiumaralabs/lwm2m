@@ -67,7 +67,11 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 		if lookupErr == nil {
 			var recorded bool
 			recorded, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)
-			if lookupErr == nil && !recorded {
+			if lookupErr != nil {
+				obs.Process.ReceiptPersistFailure()
+				return fmt.Errorf("admission: cannot commit completed uplink receipt: %w", lookupErr)
+			}
+			if !recorded {
 				outcome = "duplicate"
 			}
 		}
@@ -119,12 +123,8 @@ func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer ser
 		}
 		if e != nil {
 			obs.Process.ReceiptPersistFailure()
-			if operation == "send" {
-				log.Printf("admission: uplink receipt persistence failed; rejecting Send: %v", e)
-				return e
-			}
-			log.Printf("admission: uplink receipt persistence failed; accepting message without receipt: %v", e)
-			fresh = true
+			log.Printf("admission: uplink receipt persistence failed; rejecting %s: %v", operation, e)
+			return e
 		}
 		return nil
 	}

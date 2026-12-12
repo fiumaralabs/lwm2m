@@ -12,6 +12,22 @@ import (
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
 )
 
+func TestLegacyNotifyReceiptFailureFailsClosed(t *testing.T) {
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	st := &admittingRegistrations{hook: hook}
+	if err := hook.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.RecordUplink(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "notify", time.Now())
+	if err == nil {
+		t.Fatal("legacy notify acknowledged a failed receipt write")
+	}
+}
+
 func TestInMemoryCompletedWriteFailureFailsClosed(t *testing.T) {
 	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite::memory:")
 	if err != nil {
