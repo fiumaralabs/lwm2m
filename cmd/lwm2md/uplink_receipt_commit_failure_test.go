@@ -51,6 +51,21 @@ func TestInMemoryCompletedWriteFailureFailsClosed(t *testing.T) {
 	}
 }
 
+func TestInMemoryMissingRunFailsBeforeEffect(t *testing.T) {
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite::memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hook.Close()
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	st := &admittingRegistrations{hook: hook}
+	ran := false
+	_, err, outcome := st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "send", time.Now(), func() error { ran = true; return nil })
+	if ran || err == nil || outcome != "error" {
+		t.Fatalf("effect=%v err=%v outcome=%s; want rejection before effect", ran, err, outcome)
+	}
+}
+
 func TestReceiptCoverageCompletedWriteFailureAfterClockRollback(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")

@@ -102,7 +102,15 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(ctx context.Context, tenant s
 	}
 	s.addPendingGaps(map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}})
 	// Keep the gap visible even when the durable high-water cannot be advanced.
-	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, to.UnixNano())
+	return s.AdvanceReceiptRun(ctx, to)
+}
+
+// AdvanceReceiptRun durably covers an accepted time before its effect can run.
+func (s *SQLiteBindingStore) AdvanceReceiptRun(ctx context.Context, at time.Time) error {
+	if !validGapInterval(at, at) {
+		return errors.New("admission: invalid receipt time")
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano())
 	if err != nil {
 		return err
 	}

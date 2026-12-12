@@ -56,6 +56,9 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 			outcome = "duplicate"
 			return nil
 		}
+		if err := s.hook.bindings.AdvanceReceiptRun(ctx, at); err != nil {
+			return fmt.Errorf("admission: cannot cover uplink effect: %w", err)
+		}
 		if err := effect(); err != nil {
 			outcome = "error"
 			log.Printf("uplink effect failed; receipt not recorded: %v", err)
