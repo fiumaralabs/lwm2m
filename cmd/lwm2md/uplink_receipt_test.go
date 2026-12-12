@@ -124,7 +124,7 @@ func TestUplinkDetailedOutcomes(t *testing.T) {
 	hook.Close()
 	mid++
 	_, err, got = st.ProcessUplinkDetailed(reg, receiptPeer{id: id}, msg, "send", time.Now(), func() error { return nil })
-	if err != nil || got != "error" {
+	if err == nil || got != "error" {
 		t.Fatalf("got %s, %v", got, err)
 	}
 }

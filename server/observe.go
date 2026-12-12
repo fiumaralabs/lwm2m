@@ -307,6 +307,7 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		}
 		if err != nil {
 			log.Printf("notification persistence failed: %v", err)
+			return err
 		}
 		return nil
 	}

@@ -64,8 +64,8 @@ func TestNotifyLegacyRecordersDeduplicate(t *testing.T) {
 					if i > 0 {
 						seq++
 					}
-					if err := s.AcceptNotification(admissionTestPeer{id}, m); err != nil {
-						t.Fatal(err)
+					if err := s.AcceptNotification(admissionTestPeer{id}, m); (err != nil) != (failFirst && i == 0) {
+						t.Fatalf("attempt %d: unexpected error: %v", i, err)
 					}
 				}
 				wantPersisted := 1

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,9 +272,94 @@ func TestOSCOREDownlinkEchoRetry(t *testing.T) {
 	}
 }
 
+type failOnceNotifyStore struct {
+	*server.MemoryStore
+	attempts atomic.Int32
+	failed   chan struct{}
+}
+
+func (s *failOnceNotifyStore) ProcessUplink(_ *server.Registration, _ server.Peer, _ *server.Message, operation string, _ time.Time, effect func() error) (bool, error) {
+	if operation == "notify" && s.attempts.Add(1) == 1 {
+		if s.failed != nil {
+			close(s.failed)
+		}
+		return false, errors.New("injected high-water persistence failure")
+	}
+	return true, effect()
+}
+
+func TestOSCORENotifyFailureRetriesBeforeACK(t *testing.T) {
+	for _, binding := range []string{"udp", "dtls"} {
+		t.Run(binding, func(t *testing.T) {
+			st := &failOnceNotifyStore{MemoryStore: server.NewMemoryStore()}
+			h := newHarness(t, func(cfg *server.Config) { cfg.Store = st })
+			o := h.b.EnableOSCORE()
+			cp := clientParams("retry")
+			if err := o.Put("urn:dev:retry", cp.Reverse()); err != nil {
+				t.Fatal(err)
+			}
+			cfg := testclient.Config{Endpoint: "urn:dev:retry", DisableBlockwise: true}
+			if binding == "dtls" {
+				cfg.PSKIdentity, cfg.PSKKey = "retry-psk", []byte("0123456789abcdef")
+				if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: cfg.Endpoint, PSKIdentity: cfg.PSKIdentity, PSKKey: cfg.PSKKey}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := h.oscoreDevice(cfg, cp)
+			r, err := c.Register(h.ctx)
+			oscoreCode(t, r, err, "2.01", true)
+			_, _, err = h.srv.Observe(h.ctx, cfg.Endpoint, p("/3/0/9"), server.ObserveOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _ := c.LastRequest()
+			if err := c.Notify(h.ctx, req.Token); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.attempts.Load(); got != 2 {
+				t.Fatalf("attempts=%d, want 2 before ACK", got)
+			}
+			resp, err := h.srv.Read(h.ctx, cfg.Endpoint, p("/3/0/9"), server.ReadOptions{})
+			mustResp(t, resp, err, "2.05")
+		})
+	}
+}
+
+func TestOSCOREFailedNotifyNotACKedAfterNewerNotify(t *testing.T) {
+	st := &failOnceNotifyStore{MemoryStore: server.NewMemoryStore(), failed: make(chan struct{})}
+	h := newHarness(t, func(cfg *server.Config) { cfg.Store = st })
+	o := h.b.EnableOSCORE()
+	cp := clientParams("reorder")
+	if err := o.Put("urn:dev:reorder", cp.Reverse()); err != nil {
+		t.Fatal(err)
+	}
+	c := h.oscoreDevice(testclient.Config{Endpoint: "urn:dev:reorder", DisableBlockwise: true}, cp)
+	r, err := c.Register(h.ctx)
+	oscoreCode(t, r, err, "2.01", true)
+	_, _, err = h.srv.Observe(h.ctx, "urn:dev:reorder", p("/3/0/9"), server.ObserveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := c.LastRequest()
+	first := make(chan error, 1)
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
+	go func() { first <- c.Notify(ctx, req.Token) }()
+	select {
+	case <-st.failed:
+	case <-h.ctx.Done():
+		t.Fatal("first notification not attempted")
+	}
+	if err := c.Notify(h.ctx, req.Token); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-first; !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("failed older notification got ACK or RST: %v", err)
+	}
+}
+
 // Proves: OSC-06
-// Observe over OSCORE: the registration is protected by the Server (outer
-// FETCH), notifications carry the client's fresh Partial IVs and are
+// Observe over OSCORE: notifications carry fresh Partial IVs and are
 // delivered; an unprotected notification on the same token is dropped.
 func TestOSCOREObserve(t *testing.T) {
 	h := newHarness(t)

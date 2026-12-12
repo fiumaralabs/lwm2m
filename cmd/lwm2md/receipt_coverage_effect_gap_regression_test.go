@@ -25,6 +25,9 @@ func TestReceiptCoverageEffectFailureMustLeaveGap(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hook.Close()
+	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
 	st := newAdmittingRegistrations(devices.Registrations(), hook)
 	reg, _ := st.ByID("r")
 	at := time.Now().UTC()

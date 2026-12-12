@@ -123,8 +123,8 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	var outcomes []string
 	srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
 	defer srv.SetUplinkCompletionHookForTest(nil)
-	if err := srv.AcceptNotification(peer, msg); err != nil {
-		t.Fatalf("failed persistence rejected notification: %v", err)
+	if err := srv.AcceptNotification(peer, msg); err == nil {
+		t.Fatal("expected failed receipt gap persistence to reject notification")
 	}
 	if len(outcomes) != 1 || outcomes[0] != "error" {
 		t.Fatalf("failed outcome: %v", outcomes)
