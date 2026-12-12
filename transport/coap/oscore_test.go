@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -275,6 +276,37 @@ func TestOSCOREDownlinkEchoRetry(t *testing.T) {
 // Observe over OSCORE: the registration is protected by the Server (outer
 // FETCH), notifications carry the client's fresh Partial IVs and are
 // delivered; an unprotected notification on the same token is dropped.
+func TestOSCORENotifyFailureRetriesBeforeACK(t *testing.T) {
+	var attempts atomic.Int32
+	h := newHarness(t, func(cfg *server.Config) {
+		cfg.OnNotificationPersist = func(server.Notification) error {
+			if attempts.Add(1) == 1 {
+				return errors.New("injected persistence failure")
+			}
+			return nil
+		}
+	})
+	o := h.b.EnableOSCORE()
+	cp := clientParams("retry")
+	if err := o.Put("urn:dev:retry", cp.Reverse()); err != nil {
+		t.Fatal(err)
+	}
+	c := h.oscoreDevice(testclient.Config{Endpoint: "urn:dev:retry", DisableBlockwise: true}, cp)
+	r, err := c.Register(h.ctx)
+	oscoreCode(t, r, err, "2.01", true)
+	_, _, err = h.srv.Observe(h.ctx, "urn:dev:retry", p("/3/0/9"), server.ObserveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := c.LastRequest()
+	if err := c.Notify(h.ctx, req.Token); err != nil {
+		t.Fatal(err)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("attempts=%d, want 2 before ACK", got)
+	}
+}
+
 func TestOSCOREObserve(t *testing.T) {
 	h := newHarness(t)
 	o := h.b.EnableOSCORE()
