@@ -3,6 +3,7 @@ package coap
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -436,7 +437,7 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	}
 	after := nop
 	var acceptErr error
-	_, _ = b.e.Context().UnprotectResponseWith(in, b.x, func(inner message.Message) error {
+	_, err := b.e.Context().UnprotectResponseWith(in, b.x, func(inner message.Message) error {
 		o.peerMu.Lock()
 		current := o.currentLocked(b.e)
 		o.peerMu.Unlock()
@@ -458,6 +459,11 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 		_, after = o.b.srv.HandleUplink(peerOf(b.e), msg)
 		return nil
 	})
+	// A replay may be an uncommitted failed notification overtaken by a newer
+	// one. Do not acknowledge it merely because OSCORE rejected its sequence.
+	if durable && errors.Is(err, oscore.ErrReplay) {
+		return nop, err
+	}
 	return after, acceptErr
 }
 
