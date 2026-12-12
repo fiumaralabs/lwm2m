@@ -13,7 +13,8 @@ import (
 
 // Options configures the native API and its server information.
 type Options struct {
-	UplinkReceipts       UplinkReceiptStore `json:"-"`
+	UplinkReceipts       UplinkReceiptStore   `json:"-"`
+	UplinkWatermark      UplinkWatermarkStore `json:"-"`
 	limits               *tenantLimiter
 	TrustAnchors         TrustAnchorStore         `json:"-"`
 	ESTConfigs           ESTConfigStore           `json:"-"`
@@ -202,6 +203,10 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 		u.Path = strings.Join(parts, "/")
 		u.RawPath = ""
 		r.URL = &u
+		if r.URL.Path == "/v1/uplink-receipt-coverage" {
+			RequireScope("devices:read")(http.HandlerFunc(o.uplinkReceiptCoverage)).ServeHTTP(w, original)
+			return
+		}
 		if r.URL.Path == "/v1/uplink-receipt-gaps" {
 			RequireScope("devices:read")(http.HandlerFunc(o.uplinkReceiptGaps)).ServeHTTP(w, original)
 			return

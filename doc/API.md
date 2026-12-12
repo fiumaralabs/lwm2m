@@ -1232,6 +1232,22 @@ ones created later. Pending receipt-write failures are also visible while the
 process is running. If pending failures remain at shutdown, the next startup
 records a run-wide gap. An empty list does not prove receipt completeness.
 
+### Uplink receipt coverage
+
+`GET /v1/uplink-receipt-coverage?from=<RFC3339>&to=<RFC3339>` requires
+`devices:read`. It returns `from`, `to`, `complete`, `watermark`, and `reason`
+for the authenticated tenant. The window is `[from,to)`; receipt gaps have
+inclusive endpoints. Coverage is complete only when the interval starts at or
+later than the persisted coverage start, ends at or before the persisted
+watermark, and does not overlap a recorded gap. Reasons are
+`before_coverage_start`, `watermark_not_reached`, `receipt_gap`, or an empty
+string when complete. The validation and 31-day limit match the gaps endpoint.
+Unsupported stores return 404. The watermark is persisted periodically and may
+lag the latest completed uplink. It survives restart and never moves backwards.
+Coverage reflects recorded gaps only; producer-side failures can lose a gap
+(see [#565](https://github.com/fiumaralabs/lwm2m/issues/565)). It is not a
+standalone guarantee for settlement until those failures are addressed.
+
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
 [`paths.json`](../admission/testdata/paths.json) describe the intended

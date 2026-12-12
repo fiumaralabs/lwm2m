@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http/httptest"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -9,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
+	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/link"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
@@ -79,6 +83,9 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					}
 				}()
 				before := time.Now()
+				if err := devices.AdvanceUplinkWatermark(context.Background(), before.Add(-time.Second)); err != nil {
+					t.Fatal(err)
+				}
 				done := make(chan struct{})
 				go func() {
 					defer close(done)
@@ -111,6 +118,26 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					time.Sleep(time.Millisecond)
 				}
 				watermark := srv.LowWatermark()
+				if err := devices.AdvanceUplinkWatermark(context.Background(), watermark); err != nil {
+					t.Fatal(err)
+				}
+				keys, err := apiv1.LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x devices:read", sha256.Sum256([]byte("lwm_test_secret")))))
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: hook.bindings, UplinkWatermark: devices})
+				query := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", before.Add(-time.Second).UTC().Format(time.RFC3339Nano), watermark.Add(time.Nanosecond).UTC().Format(time.RFC3339Nano))
+				checkCoverage := func(want string) {
+					t.Helper()
+					req := httptest.NewRequest("GET", query, nil)
+					req.Header.Set("Authorization", "Bearer lwm_test_secret")
+					w := httptest.NewRecorder()
+					h.ServeHTTP(w, req)
+					if w.Code != 200 || !strings.Contains(w.Body.String(), `"complete":`+want) {
+						t.Fatalf("coverage: %d %s", w.Code, w.Body.String())
+					}
+				}
+				checkCoverage("false")
 				if watermark.Before(before) || watermark.After(time.Now()) {
 					t.Fatalf("invalid in-flight watermark %v", watermark)
 				}
@@ -139,6 +166,12 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 				}
 				if got := srv.LowWatermark(); !got.After(watermark) {
 					t.Errorf("watermark did not advance: %v -> %v", watermark, got)
+				}
+				if !fail {
+					if err := devices.AdvanceUplinkWatermark(context.Background(), srv.LowWatermark()); err != nil {
+						t.Fatal(err)
+					}
+					checkCoverage("true")
 				}
 			})
 		}

@@ -126,10 +126,39 @@ func TestDaemonReceiptRunCrashAndCleanShutdown(t *testing.T) {
 	}
 	before := time.Now().Add(-time.Second)
 	first := start()
+	var saved time.Time
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		d, err := sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, saved, err = d.UplinkWatermark(context.Background())
+		d.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !saved.IsZero() {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if saved.IsZero() {
+		t.Fatal("watermark not persisted before kill")
+	}
 	if err := first.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	_ = first.Wait()
+	d, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, recovered, err := d.UplinkWatermark(context.Background())
+	d.Close()
+	if err != nil || recovered.Before(saved) {
+		t.Fatalf("watermark after kill = %v, before = %v, error %v", recovered, saved, err)
+	}
 	second := start()
 	if err := second.Process.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)

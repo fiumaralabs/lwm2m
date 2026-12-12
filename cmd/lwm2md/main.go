@@ -280,8 +280,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if registrations, ok := cfg.Store.(*admittingRegistrations); ok && registrations.hook != nil && registrations.hook.bindings != nil {
 		receipts = registrations.hook.bindings
 	}
+	var watermark apiv1.UplinkWatermarkStore
+	if receipts != nil {
+		if durable, ok := devices.(*sqlite.Devices); ok {
+			watermark = durable
+		}
+	}
 	// Bootstrap transport does not use the native bootstrap credential store.
-	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
+	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{UplinkWatermark: watermark, UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
 		LwM2MVersions: []string{"1.0", "1.1", "1.2"}, Capabilities: map[string]bool{"est": info.est, "oscore": info.oscore},
 		Endpoints: info.endpoints, ServerCertificate: info.certificate})
 	deviceEvents = eventsAdapter
@@ -427,6 +433,13 @@ func main() {
 		log.Fatalf("load uplink receipt clock floor: %v", err)
 	}
 	if hook != nil {
+		_, persisted, err := devices.(*sqlite.Devices).UplinkWatermark(context.Background())
+		if err != nil {
+			log.Fatalf("load receipt watermark: %v", err)
+		}
+		if persisted.After(uplinkFloor) {
+			uplinkFloor = persisted
+		}
 		receiptRun, err = hook.bindings.OpenRun(context.Background())
 		if err != nil {
 			log.Fatalf("open receipt run: %v", err)
@@ -491,6 +504,26 @@ func main() {
 		default:
 		}
 	}, info)
+	watermarkDone := make(chan struct{})
+	go func() {
+		defer close(watermarkDone)
+		if hook == nil {
+			return
+		}
+		durable := devices.(*sqlite.Devices)
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			if err := durable.AdvanceUplinkWatermark(ctx, srv.LowWatermark()); err != nil && ctx.Err() == nil {
+				log.Printf("advance receipt watermark: %v", err)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
 	cb = newMetricsBinding(srv)
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		configureDaemonOSCORE(cb, durable)
@@ -664,6 +697,7 @@ func main() {
 	probes.SetReady(true)
 
 	<-ctx.Done()
+	<-watermarkDone
 	<-runnerDone
 	<-recoveryDone
 	probes.SetReady(false)
