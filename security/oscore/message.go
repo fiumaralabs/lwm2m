@@ -335,6 +335,12 @@ func (c *Context) protectResponse(m message.Message, x *Exchange, newPIV bool, k
 // decrypted notification's Observe value is set to the three least
 // significant bytes of its Partial IV (§4.1.3.5.2), 0 without one.
 func (c *Context) UnprotectResponse(m message.Message, x *Exchange) (message.Message, error) {
+	return c.UnprotectResponseWith(m, x, nil)
+}
+
+// UnprotectResponseWith commits notification replay state only after accept succeeds.
+// accept runs under the exchange lock for notifications and must not reenter it.
+func (c *Context) UnprotectResponseWith(m message.Message, x *Exchange, accept func(message.Message) error) (message.Message, error) {
 	v, err := optionValue(m)
 	if err != nil {
 		return m, err
@@ -366,13 +372,11 @@ func (c *Context) UnprotectResponse(m message.Message, x *Exchange) (message.Mes
 			if x.noPIVUsed {
 				return m, ErrReplay // at most one notification without Partial IV
 			}
-			x.noPIVUsed = true
 		} else {
 			n := decodePIV(h.PIV)
 			if x.haveNotif && n <= x.notif {
 				return m, ErrReplay
 			}
-			x.notif, x.haveNotif = n, true
 			seq = uint32(n & 0xffffff)
 		}
 		for i := range inner {
@@ -380,8 +384,26 @@ func (c *Context) UnprotectResponse(m message.Message, x *Exchange) (message.Mes
 				inner[i].Value = encodeObserve(seq)
 			}
 		}
+		out := rebuild(m, code, inner, payload)
+		if accept != nil {
+			if err := accept(out); err != nil {
+				return m, err
+			}
+		}
+		if h.PIV == nil {
+			x.noPIVUsed = true
+		} else {
+			x.notif, x.haveNotif = decodePIV(h.PIV), true
+		}
+		return out, nil
 	}
-	return rebuild(m, code, inner, payload), nil
+	out := rebuild(m, code, inner, payload)
+	if accept != nil {
+		if err := accept(out); err != nil {
+			return m, err
+		}
+	}
+	return out, nil
 }
 
 func encodeObserve(v uint32) []byte {

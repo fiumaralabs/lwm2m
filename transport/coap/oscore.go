@@ -17,6 +17,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
+	"github.com/plgd-dev/go-coap/v3/udp/client"
 )
 
 // OSCORE is the server's OSCORE layer (T §5.4, RFC 8613) over the CoAP
@@ -227,7 +228,12 @@ func (o *OSCORE) intercept(w mux.ResponseWriter, m *mux.Message, cc mux.Conn) bo
 	}
 	peerOf := func(e *oscore.Entry) *oscorePeer { return o.peer(cc, e) }
 	if isResponseCode(m.Code()) {
-		o.b.defer_(cc, o.notification(in, peerOf))
+		_, durable := cc.(*client.Conn)
+		after, err := o.notification(in, peerOf, durable)
+		if err != nil {
+			panic(abortNotification{})
+		}
+		o.b.defer_(cc, after)
 		return true
 	}
 	out, after := o.serve(in, peerOf)
@@ -268,7 +274,8 @@ func (o *OSCORE) HandleCoAP(w CoAPWire, in message.Message) (reply *message.Mess
 		return &m, func() {}, true
 	}
 	if resp {
-		return nil, o.notification(in, peerOf), true
+		after, _ := o.notification(in, peerOf, false)
+		return nil, after, true
 	}
 	out, after := o.serve(in, peerOf)
 	return &out, after, true
@@ -410,7 +417,7 @@ func protect(q *oscore.Request, rm message.Message) message.Message {
 // and hands it to the core. A notification that fails verification is
 // dropped; it does not cancel the observation (§8.4.2). It returns the
 // core's after.
-func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *oscorePeer) func() {
+func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *oscorePeer, durable bool) (func(), error) {
 	o.commitBarrier.RLock()
 	defer o.commitBarrier.RUnlock()
 	nop := func() {}
@@ -419,34 +426,39 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	b := o.obs[tok]
 	o.mu.Unlock()
 	if b == nil {
-		return nop
+		return nop, nil
 	}
 	if !o.b.srv.KnownObservation(in.Token) {
 		o.mu.Lock()
 		delete(o.obs, tok)
 		o.mu.Unlock()
-		return nop
+		return nop, nil
 	}
-	inner, err := b.e.Context().UnprotectResponse(in, b.x)
-	if err != nil {
-		return nop
-	}
-	o.peerMu.Lock()
-	current := o.currentLocked(b.e)
-	o.peerMu.Unlock()
-	if !current {
-		o.b.srv.ForgetObservation(in.Token)
-		o.mu.Lock()
-		delete(o.obs, tok)
-		o.mu.Unlock()
-		return nop
-	}
-	msg, err := MessageFromCoAP(inner)
-	if err != nil {
-		return nop
-	}
-	_, after := o.b.srv.HandleUplink(peerOf(b.e), msg)
-	return after
+	after := nop
+	var acceptErr error
+	_, _ = b.e.Context().UnprotectResponseWith(in, b.x, func(inner message.Message) error {
+		o.peerMu.Lock()
+		current := o.currentLocked(b.e)
+		o.peerMu.Unlock()
+		if !current {
+			o.b.srv.ForgetObservation(in.Token)
+			o.mu.Lock()
+			delete(o.obs, tok)
+			o.mu.Unlock()
+			return nil
+		}
+		msg, err := MessageFromCoAP(inner)
+		if err != nil {
+			return nil
+		}
+		if durable && msg.Observe != nil {
+			acceptErr = o.b.srv.AcceptNotification(peerOf(b.e), msg)
+			return acceptErr
+		}
+		_, after = o.b.srv.HandleUplink(peerOf(b.e), msg)
+		return nil
+	})
+	return after, acceptErr
 }
 
 // bindObservation keeps the request binding of an Observe registration

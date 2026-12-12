@@ -272,41 +272,58 @@ func TestOSCOREDownlinkEchoRetry(t *testing.T) {
 	}
 }
 
-// Proves: OSC-06
-// Observe over OSCORE: the registration is protected by the Server (outer
-// FETCH), notifications carry the client's fresh Partial IVs and are
-// delivered; an unprotected notification on the same token is dropped.
+type failOnceNotifyStore struct {
+	*server.MemoryStore
+	attempts atomic.Int32
+}
+
+func (s *failOnceNotifyStore) ProcessUplink(_ *server.Registration, _ server.Peer, _ *server.Message, operation string, _ time.Time, effect func() error) (bool, error) {
+	if operation == "notify" && s.attempts.Add(1) == 1 {
+		return false, errors.New("injected high-water persistence failure")
+	}
+	return true, effect()
+}
+
 func TestOSCORENotifyFailureRetriesBeforeACK(t *testing.T) {
-	var attempts atomic.Int32
-	h := newHarness(t, func(cfg *server.Config) {
-		cfg.OnNotificationPersist = func(server.Notification) error {
-			if attempts.Add(1) == 1 {
-				return errors.New("injected persistence failure")
+	for _, binding := range []string{"udp", "dtls"} {
+		t.Run(binding, func(t *testing.T) {
+			st := &failOnceNotifyStore{MemoryStore: server.NewMemoryStore()}
+			h := newHarness(t, func(cfg *server.Config) { cfg.Store = st })
+			o := h.b.EnableOSCORE()
+			cp := clientParams("retry")
+			if err := o.Put("urn:dev:retry", cp.Reverse()); err != nil {
+				t.Fatal(err)
 			}
-			return nil
-		}
-	})
-	o := h.b.EnableOSCORE()
-	cp := clientParams("retry")
-	if err := o.Put("urn:dev:retry", cp.Reverse()); err != nil {
-		t.Fatal(err)
-	}
-	c := h.oscoreDevice(testclient.Config{Endpoint: "urn:dev:retry", DisableBlockwise: true}, cp)
-	r, err := c.Register(h.ctx)
-	oscoreCode(t, r, err, "2.01", true)
-	_, _, err = h.srv.Observe(h.ctx, "urn:dev:retry", p("/3/0/9"), server.ObserveOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, _ := c.LastRequest()
-	if err := c.Notify(h.ctx, req.Token); err != nil {
-		t.Fatal(err)
-	}
-	if got := attempts.Load(); got != 2 {
-		t.Fatalf("attempts=%d, want 2 before ACK", got)
+			cfg := testclient.Config{Endpoint: "urn:dev:retry", DisableBlockwise: true}
+			if binding == "dtls" {
+				cfg.PSKIdentity, cfg.PSKKey = "retry-psk", []byte("0123456789abcdef")
+				if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: cfg.Endpoint, PSKIdentity: cfg.PSKIdentity, PSKKey: cfg.PSKKey}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := h.oscoreDevice(cfg, cp)
+			r, err := c.Register(h.ctx)
+			oscoreCode(t, r, err, "2.01", true)
+			_, _, err = h.srv.Observe(h.ctx, cfg.Endpoint, p("/3/0/9"), server.ObserveOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req, _ := c.LastRequest()
+			if err := c.Notify(h.ctx, req.Token); err != nil {
+				t.Fatal(err)
+			}
+			if got := st.attempts.Load(); got != 2 {
+				t.Fatalf("attempts=%d, want 2 before ACK", got)
+			}
+			resp, err := h.srv.Read(h.ctx, cfg.Endpoint, p("/3/0/9"), server.ReadOptions{})
+			mustResp(t, resp, err, "2.05")
+		})
 	}
 }
 
+// Proves: OSC-06
+// Observe over OSCORE: notifications carry fresh Partial IVs and are
+// delivered; an unprotected notification on the same token is dropped.
 func TestOSCOREObserve(t *testing.T) {
 	h := newHarness(t)
 	o := h.b.EnableOSCORE()
