@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/store"
-	_ "modernc.org/sqlite"
+	modernsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 //go:embed 001_devices.sql
@@ -167,11 +168,22 @@ func Open(path string) (*Devices, error) {
 	}
 	s := &Devices{db: db}
 	s.registrations = &Registrations{db: db, live: make(map[string]liveRegistration)}
-	if err = s.migrate(); err != nil {
-		db.Close()
-		return nil, err
+	// A deferred migration transaction may fail immediately when upgrading its
+	// read lock, even with busy_timeout set. Retry the whole rolled-back
+	// transaction, but only for SQLite contention and within a bounded window.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err = s.migrate()
+		if err == nil {
+			return s, nil
+		}
+		var sqliteErr *modernsqlite.Error
+		if !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlite3.SQLITE_BUSY || !time.Now().Before(deadline) {
+			db.Close()
+			return nil, err
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
-	return s, nil
 }
 func (s *Devices) migrate() error {
 	tx, err := s.db.Begin()
