@@ -43,35 +43,33 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 ## 3. Feature gaps and known limits (P1)
 
 **Security and transports**
-- OSCORE-only security information cannot be provisioned through the Leshan API: `server.SecurityInfo` does not carry OSCORE credentials, and `leshanapi` rejects security JSON without TLS information (`leshanapi/json.go`).
-- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys. Options: wait for Go, or add a pluggable TLS stack.
-- PSK pattern checks reject obvious weak credentials but cannot establish entropy.
-- MQTT COSE has random IVs and no replay window (`transport/mqtt/cose.go:62`), because T §8 defines neither. Add replay protection and record the ambiguity.
-- SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts.
+- OSCORE-only security information cannot be provisioned through the Leshan API: `server.SecurityInfo` does not carry OSCORE credentials, and `leshanapi` rejects security JSON without TLS information (`leshanapi/json.go:537`).
+- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`).
+- PSK pattern checks reject obvious weak credentials but cannot establish entropy (`security/psk.go:5`).
+- SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts (`transport/sms/securedpacket.go:90`).
 
 **Device management and data model**
-- Create without an instance ID (the client assigns it, DM-09): add it to the server API. `leshanapi` currently picks the lowest free ID, which races a concurrent create (`leshanapi/leshanapi.go:513`).
-- A raw `Write` to `/1/x/1` does not update the stored lifetime (only `SetLifetime` does). Decide whether Write should mirror it.
-- Block size: one server-wide `BlockSZX` (512 bytes). Make it configurable per endpoint, and honour a client's 4.13 asking for smaller blocks (go-coap ignores it today).
-- `model`: only `a..b` ranges and quoted enumerations are enforced. The registry's free-text ranges ("0-999", "8 bit", prose) are not (`model/schema.go:80`).
-- `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds for the Create-without-instance case (`codec/omajson/omajson.go:236`).
-- OBS-04: the client restarting its notification timer cannot be seen from the server. It stays partly proven by design.
+- Leshan API Create without an instance ID picks the lowest free ID, which races a concurrent create (`leshanapi/leshanapi.go:509`).
+- A raw `Write` to `/1/x/1` does not update the stored lifetime; `SetLifetime` does (`server/downlink.go:275`, `server/manage.go:142`).
+- CoAP downlink block size is configured server-wide rather than per endpoint (`server/server.go:49`, `transport/coap/coap.go:299`).
+- `model` leaves numeric enumerations, multi-part ranges and prose as free text (`model/schema.go:83`).
+- `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds (`path.go:41`, `codec/omajson/omajson.go:234`).
+- OBS-04: the client restarting its notification timer cannot be seen from the server; it stays partly proven by design (`spec/standards-1.2.md:199`, `server/observe_test.go:26`).
 
 **Bootstrap**
-- When a client rejects Bootstrap-Finish with 4.06, the server reports it but does not correct the config and retry.
-- LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented.
-- The SMS resources of `/0` (6-9, 13, 15, 16) are not modelled (`bootstrap/config.go:103`).
-- Bootstrap ACL account references cannot be checked against accounts already on the client when the config contains no server accounts (BS-26).
-- Bootstrap-Write over HTTP writes whole instances; Tbl 7.1.2-1 shows per-resource writes.
+- When a client rejects Bootstrap-Finish with 4.06, the server reports it but does not correct the config and retry (`bootstrap/session.go:146`).
+- LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented (`bootstrap/server.go:311`).
+- If Bootstrap-Discover is unsupported, ACL account checks against existing client accounts are skipped with a warning (`bootstrap/session.go:98`).
+- Bootstrap-Write over HTTP writes whole instances; Tbl 7.1.2-1 shows per-resource writes (`bootstrap/config.go:526`).
 
 **EST and Leshan API**
-- EST: only the default `/.well-known/est` routes are served (no ArbitraryLabel routing, no `/.well-known/core` discovery).
+- EST's router mounts only the default `/.well-known/est` routes (no ArbitraryLabel routing, no `/.well-known/core` discovery); the handler itself accepts a label (`security/est/est.go:156`, `security/est/est.go:348`).
 - Leshan API:
-  - `GET /bootstrap` (list all) is missing.
+  - `GET /bootstrap` (list all) is missing (`leshanapi/bootstrap.go:37`).
   - Registration `objectLinks` are rebuilt from the parsed list instead of echoed (`leshanapi/json.go:467`).
-  - Deleting security info does not evict the registration (use `Server.RevokeSecurity`, `leshanapi/leshanapi.go:669`).
-  - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:649`).
-  - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted.
+  - Deleting security info does not evict the registration (use `Server.RevokeSecurity`, `leshanapi/leshanapi.go:670`).
+  - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:650`).
+  - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
 
 ## 4. Production readiness (P1)
 
