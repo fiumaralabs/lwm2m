@@ -90,6 +90,7 @@ func TestUplinkLockTimeoutAtMinimumTimestampRetainsGap(t *testing.T) {
 	if err != nil || len(gaps) == 0 {
 		t.Fatalf("missing minimum recovered gap: %v %v", gaps, err)
 	}
+	assertRecoveredCoverageIncomplete(t, reopened, at)
 }
 
 func TestUplinkLookupFailureRejectsWhenGapCannotPersist(t *testing.T) {
