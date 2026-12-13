@@ -35,7 +35,7 @@ func TestSendPersistenceFailureWithoutAdmission(t *testing.T) {
 			defer devices.Close()
 			id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
 			devices.Registrations().Add(&server.Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
-			db, err := sql.Open("sqlite", path)
+			db, err := sql.Open("sqlite", sqliteTestDSN(path))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestSendEventStoreFailureRetry(t *testing.T) {
 	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

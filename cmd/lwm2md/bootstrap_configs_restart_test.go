@@ -128,7 +128,7 @@ func TestSQLiteBootstrapConfigsRestart(t *testing.T) {
 	defer c.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	raw, err := sql.Open("sqlite", filepath.Join(dir, "devices.db"))
+	raw, err := sql.Open("sqlite", sqliteTestDSN(filepath.Join(dir, "devices.db")))
 	if err != nil {
 		t.Fatal(err)
 	}

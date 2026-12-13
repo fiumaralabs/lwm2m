@@ -123,7 +123,7 @@ func TestRestoredPSKRegisterAfterGrandfatherWriteFailure(t *testing.T) {
 	}
 	defer h.Close()
 	h.client = admission.NewClient(admission.Config{Enabled: true, Endpoint: policy.URL + "/v1/admission-decisions", Timeout: time.Second, RequestSecrets: []string{"whsec_cmVxdWVzdC1rZXk="}, ResponseSecrets: []string{"whsec_cmVzcG9uc2Uta2V5"}, Transport: policy.Client().Transport, BindingStore: h.bindings})
-	raw, err := sql.Open("sqlite", path)
+	raw, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
