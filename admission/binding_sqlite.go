@@ -187,6 +187,15 @@ CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,id
 			return nil, err
 		}
 	}
+	var firstAcceptedColumn int
+	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('admission_uplink_receipts') WHERE name='first_accepted_at'`).Scan(&firstAcceptedColumn); err != nil {
+		return nil, err
+	}
+	if firstAcceptedColumn == 0 {
+		if _, err = tx.Exec(`ALTER TABLE admission_uplink_receipts ADD COLUMN first_accepted_at INTEGER`); err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
