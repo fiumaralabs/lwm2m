@@ -1265,9 +1265,11 @@ lag the latest completed uplink. It survives restart and never moves backwards.
 Coverage reflects recorded gaps only. A gap published between the pending-gap
 check and clean-run close can be lost on restart; whether all daemon producers
 are quiescent before that check has not been established (see
-[#588](https://github.com/fiumaralabs/lwm2m/issues/588)). Other failure and
-restart interleavings remain unverified. Coverage is not a standalone guarantee
-for settlement.
+[#600](https://github.com/fiumaralabs/lwm2m/issues/600)). Notify with a MID,
+pending-receipt cleanup, ordinary-time lock timeout, and concurrent gap
+publication include restart interleavings not yet verified (see
+[#601](https://github.com/fiumaralabs/lwm2m/issues/601)). Coverage is not a
+standalone guarantee of complete accepted-effect coverage.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
