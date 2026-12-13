@@ -33,7 +33,11 @@ func TestNotifyPostAppendFailureRetry(t *testing.T) {
 	testNotifyPersistenceRetry(t, true)
 }
 
-func testNotifyPersistenceRetry(t *testing.T, failState bool) {
+func TestNotifyPostAppendFailureRetryAcrossRestart(t *testing.T) {
+	testNotifyPersistenceRetry(t, true, true)
+}
+
+func testNotifyPersistenceRetry(t *testing.T, failState bool, restart ...bool) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "db")
 	devices, err := sqlite.Open(path)
@@ -161,8 +165,62 @@ func testNotifyPersistenceRetry(t *testing.T, failState bool) {
 	if _, err := db.Exec(`DROP TRIGGER fail_notify`); err != nil {
 		t.Fatal(err)
 	}
+	if len(restart) > 0 && restart[0] {
+		api.Close()
+		srv.Close()
+		executor.Close()
+		dispatcher.Close()
+		hook.Close()
+		devices.Close()
+		devices, err = sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer devices.Close()
+		hook, err = buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "UNSET_REQUEST_KEY", ResponseKeyRef: "UNSET_RESPONSE_KEY"}, "sqlite:"+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hook.Close()
+		openReceiptRunForTest(t, hook)
+		srv, native, executor, dispatcher = newDaemonWithAdmission(server.Config{}, leshanapi.New(leshanapi.Options{}), keys, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
+		defer srv.Close()
+		defer executor.Close()
+		defer dispatcher.Close()
+		srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
+		peer = &observeRecoveryPeer{receiptPeer: receiptPeer{id: id}}
+		resp, after = srv.HandleUplink(peer, &server.Message{Code: codes.POST, Path: "/rd/r", Query: []string{"lt=3600"}})
+		if after != nil {
+			after()
+		}
+		if resp.Code != codes.Changed {
+			t.Fatalf("restart update %v", resp.Code)
+		}
+		api = httptest.NewServer(native)
+		defer api.Close()
+		if err := json.Unmarshal(request("POST", "/v1/devices/e/observations", `{"paths":["/3/0/0"]}`, 201), &ob); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			if err := json.Unmarshal(request("GET", "/v1/observations/"+ob.ID, "", 200), &ob); err != nil {
+				t.Fatal(err)
+			}
+			if ob.Status == "active" {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("restart observation not active")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		msg.Token = peer.token
+	}
 	if err := srv.AcceptNotification(peer, msg); err != nil {
 		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM events WHERE type='lwm2m.notification'`); n != 1 {
+		t.Fatalf("events after retry=%d, want 1; outcomes=%v", n, outcomes)
 	}
 	if n := count(`SELECT count(*) FROM admission_uplink_receipts WHERE operation='notify'`); n != 1 {
 		t.Fatalf("retry committed %d receipts; outcomes=%v", n, outcomes)
