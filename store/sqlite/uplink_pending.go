@@ -2,8 +2,20 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 )
+
+// LookupPendingUplink finds a still-live pending exchange without creating one.
+func (s *Registrations) LookupPendingUplink(ctx context.Context, tenant, endpoint, exchange string, at time.Time) (time.Time, bool, error) {
+	var ns int64
+	err := s.db.QueryRowContext(ctx, `SELECT accepted_ns FROM notify_pending_receipts WHERE tenant=? AND endpoint=? AND exchange=? AND accepted_ns>?`, tenant, endpoint, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&ns)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(0, ns), err == nil, err
+}
 
 // PendingUplink returns the original acceptance timestamp within the exchange
 // lifetime, durably recording it before the caller runs the notification effect.

@@ -76,6 +76,15 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 	fresh := true
 	outcome := "recorded"
 	process := func() error {
+		if exchange != "" && operation == "notify" {
+			accepted, found, err := s.Registrations.LookupPendingUplink(ctx, "default", id, exchange, at)
+			if err != nil {
+				return fmt.Errorf("admission: lookup pending uplink receipt: %w", err)
+			}
+			if found {
+				at = accepted
+			}
+		}
 		seen, lookupErr := s.hook.bindings.HasUplink(ctx, "default", id, exchange, at)
 		if lookupErr != nil {
 			if err := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
@@ -98,6 +107,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			if err != nil {
 				return fmt.Errorf("admission: persist pending uplink receipt: %w", err)
 			}
+			at = accepted
 			receiptKey = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d", "default", id, exchange, accepted.UnixNano()))))
 		}
 		if err := effect(receiptKey); err != nil {
