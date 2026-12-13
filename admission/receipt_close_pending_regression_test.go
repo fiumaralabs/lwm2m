@@ -25,7 +25,7 @@ func TestReceiptRunCloseAfterPendingGapPublication(t *testing.T) {
 	if err := s.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := run.CloseRun(ctx); err != nil {
+	if err := run.CloseRunIfNoPending(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {
@@ -42,5 +42,32 @@ func TestReceiptRunCloseAfterPendingGapPublication(t *testing.T) {
 	gaps, err := s.ReceiptGaps(ctx, "default", at, at)
 	if err != nil || len(gaps) == 0 {
 		t.Fatalf("gap lost after check/close interleaving: gaps=%v err=%v", gaps, err)
+	}
+}
+
+func TestReceiptRunRejectsPublicationAfterCleanClose(t *testing.T) {
+	for _, path := range []string{":memory:", filepath.Join(t.TempDir(), "admission.db")} {
+		t.Run(path, func(t *testing.T) {
+			ctx := context.Background()
+			s, err := OpenSQLiteBindingStore(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			run, err := s.OpenRun(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := run.CloseRunIfNoPending(ctx); err != nil {
+				t.Fatal(err)
+			}
+			at := time.Now().UTC()
+			if err := s.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); err == nil {
+				t.Fatal("publication after clean close succeeded")
+			}
+			if err := s.AdvanceReceiptRun(ctx, at); err == nil {
+				t.Fatal("advance after clean close succeeded")
+			}
+		})
 	}
 }

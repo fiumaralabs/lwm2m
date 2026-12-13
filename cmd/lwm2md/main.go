@@ -730,8 +730,8 @@ func main() {
 		cleanShutdown = false
 		log.Print(err)
 	}
-	if receiptRun != nil && cleanShutdown && !hook.bindings.HasPendingReceiptGaps() {
-		if err := receiptRun.CloseRun(context.Background()); err != nil {
+	if receiptRun != nil && cleanShutdown {
+		if err := receiptRun.CloseRunIfNoPending(context.Background()); err != nil {
 			log.Printf("close receipt run: %v", err)
 		}
 	}

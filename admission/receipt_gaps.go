@@ -100,9 +100,15 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(ctx context.Context, tenant s
 	if tenant == "" || reason == "" || !validGapInterval(from, to) {
 		return errors.New("admission: invalid receipt gap")
 	}
-	s.addPendingGaps(map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}})
-	// Keep the gap visible even when the durable high-water cannot be advanced.
-	return s.AdvanceReceiptRun(ctx, to)
+	gap := map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}}
+	if err := lockPending(ctx, &s.mu); err != nil {
+		// Publication remains visible even if the bounded lock wait fails.
+		s.addPendingGaps(gap)
+		return err
+	}
+	defer s.mu.Unlock()
+	s.addPendingGaps(gap)
+	return s.advanceReceiptRun(ctx, to)
 }
 
 // AdvanceReceiptRun durably covers an accepted time before its effect can run.
@@ -110,6 +116,15 @@ func (s *SQLiteBindingStore) AdvanceReceiptRun(ctx context.Context, at time.Time
 	if !validGapInterval(at, at) {
 		return errors.New("admission: invalid receipt time")
 	}
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return err
+	}
+	defer s.mu.Unlock()
+	return s.advanceReceiptRun(ctx, at)
+}
+
+// advanceReceiptRun requires s.mu.
+func (s *SQLiteBindingStore) advanceReceiptRun(ctx context.Context, at time.Time) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET started_ns=MIN(started_ns,?), high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano(), at.UnixNano())
 	if err != nil {
 		return err

@@ -13,8 +13,9 @@ var receiptRunHighWaterMigration string
 // ReceiptRun identifies one store run. Only one process may own a database run
 // at a time; opening another run treats any previous open run as unclean.
 type ReceiptRun struct {
-	db *sql.DB
-	id int64
+	db    *sql.DB
+	id    int64
+	store *SQLiteBindingStore
 }
 
 func migrateReceiptRuns(db *sql.DB) error {
@@ -91,7 +92,20 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &ReceiptRun{db: s.db, id: id}, nil
+	return &ReceiptRun{db: s.db, id: id, store: s}, nil
+}
+
+// CloseRunIfNoPending leaves the run open for recovery if failures remain.
+// AdvanceReceiptRun uses the same lock, so a later publication fails closed.
+func (r *ReceiptRun) CloseRunIfNoPending(ctx context.Context) error {
+	if err := lockPending(ctx, &r.store.mu); err != nil {
+		return err
+	}
+	defer r.store.mu.Unlock()
+	if r.store.HasPendingReceiptGaps() {
+		return nil
+	}
+	return r.CloseRun(ctx)
 }
 
 // CloseRun marks this run clean. Repeated calls are harmless and cannot close a

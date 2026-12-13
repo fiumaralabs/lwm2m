@@ -1262,12 +1262,10 @@ window unless a gap is recorded. Reasons are
 string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
 lag the latest completed uplink. It survives restart and never moves backwards.
-Coverage reflects recorded gaps only. A gap published between the pending-gap
-check and clean-run close can be lost on restart; whether all daemon producers
-are quiescent before that check has not been established (see
-[#600](https://github.com/fiumaralabs/lwm2m/issues/600)). Notify with a MID,
-pending-receipt cleanup, ordinary-time lock timeout, and concurrent gap
-publication include restart interleavings not yet verified (see
+Coverage reflects recorded gaps only. A receipt-write failure can publish a
+pending gap outside the clean-close barrier; its shutdown interleaving is not
+verified. Notify with a MID, pending-receipt cleanup, ordinary-time lock
+timeout, and concurrent gap publication include restart interleavings not yet verified (see
 [#601](https://github.com/fiumaralabs/lwm2m/issues/601)). Coverage is not a
 standalone guarantee of complete accepted-effect coverage.
 
