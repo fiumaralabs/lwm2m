@@ -45,6 +45,53 @@ func assertRecoveredCoverageIncomplete(t *testing.T, receipts *admission.SQLiteB
 	}
 }
 
+func TestUplinkLockTimeoutAtMinimumTimestampRetainsGap(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hook.bindings.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	st := &admittingRegistrations{hook: hook}
+	for i := range st.uplinkLocks {
+		st.uplinkLocks[i].Lock()
+	}
+	defer func() {
+		for i := range st.uplinkLocks {
+			st.uplinkLocks[i].Unlock()
+		}
+	}()
+	at := time.Unix(0, -1<<63).UTC().Add(time.Second)
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	_, err, _ = st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "send", at, func() error { t.Error("effect ran"); return nil })
+	if err == nil {
+		t.Fatal("expected timeout")
+	}
+	min := time.Unix(0, -1<<63).UTC()
+	gaps, err := hook.bindings.ReceiptGaps(ctx, "default", min, min)
+	if err != nil || len(gaps) == 0 {
+		t.Fatalf("missing minimum pending gap: %v %v", gaps, err)
+	}
+	if err := hook.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := admission.OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := reopened.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gaps, err = reopened.ReceiptGaps(ctx, "default", min, min)
+	if err != nil || len(gaps) == 0 {
+		t.Fatalf("missing minimum recovered gap: %v %v", gaps, err)
+	}
+}
+
 func TestUplinkLookupFailureRejectsWhenGapCannotPersist(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")
