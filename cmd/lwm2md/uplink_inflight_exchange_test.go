@@ -42,6 +42,7 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					t.Fatal(err)
 				}
 				defer hook.Close()
+				openReceiptRunForTest(t, hook)
 				st := newAdmittingRegistrations(devices.Registrations(), hook)
 				srv := server.New(server.Config{Store: st})
 				defer srv.Close()

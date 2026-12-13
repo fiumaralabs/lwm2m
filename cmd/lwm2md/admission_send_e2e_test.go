@@ -42,6 +42,7 @@ func TestAdmissionSendDTLSStoresValueAndEvent(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer hook.Close()
+			openReceiptRunForTest(t, hook)
 			const apiToken = "lwm_test_admission_synthetic"
 			keys, err := apiv1.LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x admin", sha256.Sum256([]byte(apiToken)))))
 			if err != nil {
