@@ -12,14 +12,15 @@ import (
 
 // Counters are process-local and contain only bounded, non-identifying labels.
 type Counters struct {
-	mu              sync.Mutex
-	operations      map[[2]string]uint64
-	durations       map[[2]string]histogram
-	deliveries      map[string]uint64
-	backlog         int64
-	registrations   map[string]uint64
-	handshakes      uint64
-	receiptFailures uint64
+	mu                   sync.Mutex
+	operations           map[[2]string]uint64
+	durations            map[[2]string]histogram
+	deliveries           map[string]uint64
+	backlog              int64
+	registrations        map[string]uint64
+	handshakes           uint64
+	inboundCONDuplicates uint64
+	receiptFailures      uint64
 }
 
 var durationBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
@@ -32,6 +33,13 @@ type histogram struct {
 
 // Process is the daemon's process-local metric registry.
 var Process Counters
+
+// InboundCONDuplicate records one observed duplicate confirmable message.
+func (c *Counters) InboundCONDuplicate() {
+	c.mu.Lock()
+	c.inboundCONDuplicates++
+	c.mu.Unlock()
+}
 
 // ReceiptPersistFailure records one uplink receipt persistence failure.
 func (c *Counters) ReceiptPersistFailure() {
@@ -170,10 +178,12 @@ func (c *Counters) write(w io.Writer) {
 	}
 	backlog := c.backlog
 	handshakes := c.handshakes
+	inboundCONDuplicates := c.inboundCONDuplicates
 	receiptFailures := c.receiptFailures
 	c.mu.Unlock()
 	fmt.Fprintf(w, "# HELP lwm2m_admission_receipt_persist_failures_total Uplink receipt persistence failures.\n# TYPE lwm2m_admission_receipt_persist_failures_total counter\nlwm2m_admission_receipt_persist_failures_total %d\n", receiptFailures)
 	fmt.Fprintf(w, "# HELP lwm2m_dtls_handshakes_total Successful DTLS handshakes.\n# TYPE lwm2m_dtls_handshakes_total counter\nlwm2m_dtls_handshakes_total %d\n", handshakes)
+	fmt.Fprintf(w, "# HELP lwm2m_coap_retransmissions_total Server-observed duplicate inbound confirmable messages.\n# TYPE lwm2m_coap_retransmissions_total counter\nlwm2m_coap_retransmissions_total{direction=\"inbound\"} %d\n", inboundCONDuplicates)
 	fmt.Fprintf(w, "# HELP lwm2m_webhook_backlog Webhook deliveries awaiting a terminal state.\n# TYPE lwm2m_webhook_backlog gauge\nlwm2m_webhook_backlog %d\n", backlog)
 	fmt.Fprint(w, "# HELP lwm2m_registration_events_total Registration lifecycle events.\n# TYPE lwm2m_registration_events_total counter\n")
 	for _, kind := range []string{"register", "update", "deregister", "expired"} {

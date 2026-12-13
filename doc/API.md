@@ -1048,6 +1048,12 @@ Secrets never appear in `summary`. Successful recognized mutation paths are reco
 | `GET` | `/readyz` | none | Listeners are up and the stores are reachable |
 | `GET` | `/metrics` | configurable | Prometheus: registrations, handshakes, retransmissions, queue depth, operation latency, webhook backlog |
 
+`lwm2m_coap_retransmissions_total{direction="inbound"}` counts server-observed
+duplicate inbound UDP and DTLS CON message IDs per peer within the default
+247-second exchange lifetime. A bounded 65,536-entry LRU tracker can evict
+entries early, so this count can differ from go-coap's internal cache hits.
+Outbound retransmissions are not currently observable and are not exported.
+
 ```json
 {
   "version": "0.4.0",

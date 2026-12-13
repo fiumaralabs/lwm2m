@@ -236,10 +236,17 @@ type Binding struct {
 	block1          block1Assembler        // client Block1 reassembly (block1.go)
 	maxWSMessage    int64
 	onDTLSHandshake func()
+	onInboundCON    func(net.Addr, uint16)
 }
 
 // Option configures a Binding before its listeners are started.
 type Option func(*Binding)
+
+// WithInboundCONCallback observes inbound UDP and DTLS confirmable messages.
+// The callback may run concurrently and must not retain the message.
+func WithInboundCONCallback(fn func(net.Addr, uint16)) Option {
+	return func(b *Binding) { b.onInboundCON = fn }
+}
 
 // WithDTLSHandshakeCallback records successful handshakes without peer labels.
 // Configure the binding before starting its listeners.
@@ -649,6 +656,9 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	b.handlers.Add(1)
 	b.mu.Unlock()
 	defer b.handlers.Done()
+	if b.onInboundCON != nil && req.Type() == message.Confirmable && message.ValidateMID(req.MessageID()) {
+		b.onInboundCON(cc.RemoteAddr(), uint16(req.MessageID()))
+	}
 
 	if isResponseCode(req.Code()) && req.HasOption(message.Observe) && len(req.Token()) > 0 &&
 		!b.srv.KnownObservation(req.Token()) && (req.Type() == message.Confirmable || req.Type() == message.NonConfirmable) {
