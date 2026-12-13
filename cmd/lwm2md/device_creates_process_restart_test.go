@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/store"
-	"github.com/fiumaralabs/lwm2m/store/sqlite"
 )
 
 func TestDeviceCreateOutcomeSIGKILLRestart(t *testing.T) {
@@ -128,7 +127,7 @@ func TestDeviceCreateOutcomeSIGKILLRestart(t *testing.T) {
 		t.Fatalf("outcome changed after restart: %s vs %s", first, got)
 	}
 	request("GET", "/v1/devices/pump", "", http.StatusOK)
-	db, err := sqlite.Open(path)
+	db, err := openReceiptStore(path, time.Now().Add(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
