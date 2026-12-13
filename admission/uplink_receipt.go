@@ -73,6 +73,11 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	if tenant == "" || identity == "" || (operation != "send" && operation != "notify") {
 		return false, errors.New("admission: invalid uplink receipt")
 	}
+	done, err := s.BeginReceiptEffect()
+	if err != nil {
+		return false, err
+	}
+	defer done()
 	locked := false
 	defer func() {
 		if locked {

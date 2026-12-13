@@ -4,8 +4,26 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"time"
 )
+
+// ErrReceiptRunBusy means shutdown must leave the run open for recovery.
+var ErrReceiptRunBusy = errors.New("admission: receipt run has pending or in-flight work")
+
+// BeginReceiptEffect prevents clean shutdown until the caller has recorded the
+// receipt or published the failure. It must precede any effect or lock wait.
+func (s *SQLiteBindingStore) BeginReceiptEffect() (func(), error) {
+	for {
+		n := s.receiptEffects.Load()
+		if n < 0 {
+			return nil, errors.New("admission: receipt run closed")
+		}
+		if s.receiptEffects.CompareAndSwap(n, n+1) {
+			return func() { s.receiptEffects.Add(-1) }, nil
+		}
+	}
+}
 
 //go:embed 044_receipt_run_highwater.sql
 var receiptRunHighWaterMigration string
@@ -13,8 +31,9 @@ var receiptRunHighWaterMigration string
 // ReceiptRun identifies one store run. Only one process may own a database run
 // at a time; opening another run treats any previous open run as unclean.
 type ReceiptRun struct {
-	db *sql.DB
-	id int64
+	db    *sql.DB
+	id    int64
+	store *SQLiteBindingStore
 }
 
 func migrateReceiptRuns(db *sql.DB) error {
@@ -57,6 +76,20 @@ func migrateReceiptRuns(db *sql.DB) error {
 // Fail-open timestamps issued while the store could neither be read nor written
 // have no durable witness and are outside this recovery guarantee.
 func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+	previous := s.receiptEffects.Load()
+	if previous != -1 && (previous != 0 || !s.receiptEffects.CompareAndSwap(0, -1)) {
+		return nil, ErrReceiptRunBusy
+	}
+	opened := false
+	defer func() {
+		if !opened {
+			s.receiptEffects.Store(previous)
+		}
+	}()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -69,12 +102,12 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	now := time.Now().UTC().UnixNano()
 	// The empty tenant ID is reserved for run-wide gaps; public writes reject it.
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT '',started_ns-?,MAX(started_ns,?,high_water_ns), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, int64(ReceiptDedupWindow), now); err != nil {
+ SELECT '',CASE WHEN started_ns < (-9223372036854775807 - 1) + ? THEN (-9223372036854775807 - 1) ELSE started_ns - ? END,MAX(started_ns,?,high_water_ns), 'unclean_shutdown' FROM admission_receipt_runs WHERE closed=0`, int64(ReceiptDedupWindow), int64(ReceiptDedupWindow), now); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO admission_receipt_gaps(tenant_id,from_ns,to_ns,reason)
- SELECT t.tenant_id,r.started_ns-?,MAX(r.started_ns,?,r.high_water_ns), 'unclean_shutdown'
- FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, int64(ReceiptDedupWindow), now); err != nil {
+ SELECT t.tenant_id,CASE WHEN r.started_ns < (-9223372036854775807 - 1) + ? THEN (-9223372036854775807 - 1) ELSE r.started_ns - ? END,MAX(r.started_ns,?,r.high_water_ns), 'unclean_shutdown'
+ FROM admission_receipt_runs r JOIN admission_receipt_run_tenants t ON t.run_id=r.id WHERE r.closed=0`, int64(ReceiptDedupWindow), int64(ReceiptDedupWindow), now); err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE closed=0`); err != nil {
@@ -91,12 +124,38 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &ReceiptRun{db: s.db, id: id}, nil
+	s.receiptRunID = id
+	s.receiptEffects.Store(0)
+	opened = true
+	return &ReceiptRun{db: s.db, id: id, store: s}, nil
 }
 
-// CloseRun marks this run clean. Repeated calls are harmless and cannot close a
-// later run, including after this run was recovered by another store handle.
+// CloseRunIfNoPending leaves the run open for recovery if failures remain.
+// AdvanceReceiptRun uses the same lock, so a later publication fails closed.
+func (r *ReceiptRun) CloseRunIfNoPending(ctx context.Context) error {
+	return r.CloseRun(ctx)
+}
+
+// CloseRun marks this run clean only when no receipt work can be lost.
+// Repeated and stale calls cannot close a later run.
 func (r *ReceiptRun) CloseRun(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=?`, r.id)
-	return err
+	if err := lockPending(ctx, &r.store.mu); err != nil {
+		return err
+	}
+	defer r.store.mu.Unlock()
+	if r.id != r.store.receiptRunID || r.store.receiptEffects.Load() == -1 {
+		return nil
+	}
+	if !r.store.receiptEffects.CompareAndSwap(0, -1) {
+		return ErrReceiptRunBusy
+	}
+	if r.store.HasPendingReceiptGaps() {
+		r.store.receiptEffects.Store(0)
+		return ErrReceiptRunBusy
+	}
+	if _, err := r.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=?`, r.id); err != nil {
+		r.store.receiptEffects.Store(0)
+		return err
+	}
+	return nil
 }

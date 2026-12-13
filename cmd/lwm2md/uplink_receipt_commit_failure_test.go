@@ -132,4 +132,5 @@ func TestReceiptCoverageCompletedWriteFailureAfterClockRollback(t *testing.T) {
 	if len(gaps) == 0 {
 		t.Fatal("no recovered gap at clamped timestamp after receipt commit failure")
 	}
+	assertRecoveredCoverageIncomplete(t, reopened, at)
 }
