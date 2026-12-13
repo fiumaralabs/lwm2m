@@ -307,7 +307,15 @@ func (d *ObservationDelivery) notification(e server.Notification) error {
 		if d.events != nil {
 			body, err := json.Marshal(data)
 			if err == nil {
-				_, err = d.events.Append(d.tenant, "lwm2m.notification", v.Device, body)
+				if e.ReceiptKey == "" {
+					_, err = d.events.Append(d.tenant, "lwm2m.notification", v.Device, body)
+				} else if keyed, ok := d.events.(interface {
+					AppendKeyed(string, string, string, string, json.RawMessage) (store.Event, bool, error)
+				}); ok {
+					_, _, err = keyed.AppendKeyed(d.tenant, "lwm2m.notification", v.Device, e.ReceiptKey, body)
+				} else {
+					err = errors.New("event store does not support keyed notifications")
+				}
 			}
 			persistErr = errors.Join(persistErr, err)
 		}
