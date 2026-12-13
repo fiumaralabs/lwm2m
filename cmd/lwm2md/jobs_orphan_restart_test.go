@@ -94,7 +94,7 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	if ok, err := db.Jobs().StartJob("default", job.ID, devices, time.Now()); !ok || err != nil {
 		t.Fatalf("start job: %v %v", ok, err)
 	}
-	audit, err := sql.Open("sqlite", path)
+	audit, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -70,7 +70,7 @@ func TestHasUplinkFailurePublishesGap(t *testing.T) {
 	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestReceiptPollWaitsForSQLiteWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
-	writer, err := sql.Open("sqlite", path)
+	writer, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestReceiptPollOpenErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		store.Close()
-		db, err := sql.Open("sqlite", path)
+		db, err := sql.Open("sqlite", sqliteTestDSN(path))
 		if err != nil {
 			t.Fatal(err)
 		}

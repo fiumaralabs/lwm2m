@@ -86,7 +86,7 @@ func TestReceiptCoverageCompletedWriteFailureAfterClockRollback(t *testing.T) {
 	st := newAdmittingRegistrations(devices.Registrations(), hook)
 	reg, _ := st.ByID("r")
 	at := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	writer, err := sql.Open("sqlite", path)
+	writer, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

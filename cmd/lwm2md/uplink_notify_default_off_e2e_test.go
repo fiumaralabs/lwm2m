@@ -99,7 +99,7 @@ func TestNotifyDTLSReceiptsDefaultOff(t *testing.T) {
 			waitNotifyCompletion(t, ctx, completed, n.mid, "default_off")
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
