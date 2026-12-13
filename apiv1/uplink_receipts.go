@@ -80,6 +80,17 @@ func (o Options) uplinkReceipts(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if !known {
+				if upgrades, ok := o.UplinkReceipts.(interface {
+					UplinkUpgradeCursorKnown(context.Context, string, int64) (bool, error)
+				}); ok {
+					known, err = upgrades.UplinkUpgradeCursorKnown(r.Context(), c.Tenant, c.After)
+					if err != nil {
+						WriteProblem(w, 500, "internal_error", "Unable to validate uplink cursor")
+						return
+					}
+				}
+			}
+			if !known {
 				WriteProblem(w, 409, "cursor_reset", "Uplink receipt cursor is unknown")
 				return
 			}
