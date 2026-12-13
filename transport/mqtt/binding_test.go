@@ -341,6 +341,10 @@ func TestDeviceManagement(t *testing.T) {
 		ch := make(chan result, 1)
 		go func() { r, err := f(); ch <- result{r, err} }()
 		req := c.next()
+		if req.Operation != nil && *req.Operation == OpRead && req.URI != nil && *req.URI == "/1" {
+			c.reply(req, 404, nil, nil)
+			req = c.next()
+		}
 		check(req)
 		c.reply(req, result_, ct, payload)
 		res := <-ch
