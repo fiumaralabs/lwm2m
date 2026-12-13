@@ -35,6 +35,44 @@ func TestNotifyPostAppendFailureRetry(t *testing.T) {
 	testNotifyPersistenceRetry(t, true)
 }
 
+func TestNotifyPendingWriteFailureBeforeEffect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	devices, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer devices.Close()
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "UNSET_REQUEST_KEY", ResponseKeyRef: "UNSET_RESPONSE_KEY"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hook.Close()
+	openReceiptRunForTest(t, hook)
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	identity, err := admissionIdentity("e", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", []string{identity}); err != nil {
+		t.Fatal(err)
+	}
+	st := newAdmittingRegistrations(devices.Registrations(), hook)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TRIGGER reject_pending BEFORE INSERT ON notify_pending_receipts BEGIN SELECT RAISE(FAIL, 'injected pending failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	mid := uint16(42)
+	ran := false
+	_, err, outcome := st.ProcessUplinkKeyed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{MessageID: &mid}, "notify", time.Now(), func(string) error { ran = true; return nil })
+	if ran || err == nil || outcome != "error" {
+		t.Fatalf("effect=%v err=%v outcome=%q; want error before effect", ran, err, outcome)
+	}
+}
+
 func TestNotifyDelayedRetryDoesNotExtendMIDLifetime(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	devices, err := sqlite.Open(path)
