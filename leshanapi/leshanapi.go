@@ -679,12 +679,12 @@ func (a *API) serveSecurity(w http.ResponseWriter, r *http.Request) {
 		textError(w, http.StatusServiceUnavailable, "server not attached")
 		return
 	}
-	serveSecurity(w, r, srv.Security(), a.opts.Prefix)
+	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration)
 }
 
 // serveSecurity is Leshan's SecurityServlet over store, shared by the
 // server API (:8080) and the bootstrap API (:8081).
-func serveSecurity(w http.ResponseWriter, r *http.Request, store server.SecurityStore, prefix string) {
+func serveSecurity(w http.ResponseWriter, r *http.Request, store server.SecurityStore, prefix string, evict func(string) bool) {
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
@@ -714,9 +714,8 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, store server.Security
 		}
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodDelete && len(segs) >= 2 && segs[0] == "clients":
-		// ponytail: Leshan also evicts the endpoint's registration here
-		// (infosAreCompromised); the native API has no operator-remove.
-		_, ok, err := store.Remove(strings.Join(segs[1:], "/"))
+		ep := strings.Join(segs[1:], "/")
+		_, ok, err := store.Remove(ep)
 		if err != nil {
 			textError(w, http.StatusInternalServerError, "credential removal failed")
 			return
@@ -724,6 +723,9 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, store server.Security
 		if !ok {
 			writeJSON(w, map[string]string{"message": "not_found"})
 			return
+		}
+		if evict != nil {
+			evict(ep)
 		}
 		w.WriteHeader(http.StatusOK)
 	default:

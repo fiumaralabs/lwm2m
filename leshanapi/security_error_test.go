@@ -18,7 +18,14 @@ func (f failingSecurityStore) Remove(string) (server.SecurityInfo, bool, error) 
 func TestSecurityDeleteFailure(t *testing.T) {
 	store := failingSecurityStore{server.NewMemorySecurityStore()}
 	w := httptest.NewRecorder()
-	serveSecurity(w, httptest.NewRequest(http.MethodDelete, "/security/clients/device", nil), store, "")
+	evicted := false
+	serveSecurity(w, httptest.NewRequest(http.MethodDelete, "/security/clients/device", nil), store, "", func(string) bool {
+		evicted = true
+		return true
+	})
+	if evicted {
+		t.Fatal("registration evicted after credential removal failed")
+	}
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d", w.Code)
 	}
