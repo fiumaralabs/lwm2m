@@ -38,7 +38,7 @@ func TestReceiptCoverageUncleanRestartAfterClockRollback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("earlier uplink rejected: %v", err)
 	}
-	writer, err := sql.Open("sqlite", path)
+	writer, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

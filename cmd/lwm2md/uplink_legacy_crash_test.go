@@ -68,7 +68,7 @@ func TestLegacySendReceiptBeforeEffectRestart(t *testing.T) {
 	if resp.Code != codes.Changed || events != 1 {
 		t.Fatalf("restart retransmission response=%v events=%d", resp.Code, events)
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", sqliteTestDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}
