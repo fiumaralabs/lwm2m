@@ -7,5 +7,6 @@ import (
 )
 
 func newMetricsBinding(srv *server.Server) *coap.Binding {
-	return coap.New(srv, coap.WithDTLSHandshakeCallback(obs.Process.DTLSHandshake))
+	tracker := newCONTracker(65536)
+	return coap.New(srv, coap.WithDTLSHandshakeCallback(obs.Process.DTLSHandshake), coap.WithInboundCONCallback(tracker.observe))
 }
