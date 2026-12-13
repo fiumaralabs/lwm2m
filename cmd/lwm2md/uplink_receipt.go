@@ -53,8 +53,14 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 	defer cancel()
 	for {
 		if err := ctx.Err(); err != nil {
-			// An existing receipt may have an earlier acceptance time.
-			_ = s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at.Add(-247*time.Second), at, "receipt_lock_timeout")
+			// An existing receipt may have an earlier acceptance time. The lock
+			// deadline has expired, so use a separate bounded persistence budget.
+			gapCtx, gapCancel := context.WithTimeout(context.Background(), 5*time.Second)
+			gapErr := s.hook.bindings.MarkPendingReceiptGap(gapCtx, "default", at.Add(-247*time.Second), at, "receipt_lock_timeout")
+			gapCancel()
+			if gapErr != nil {
+				return false, fmt.Errorf("admission: receipt lock timeout; cannot advance gap recovery: %w", gapErr), "error"
+			}
 			return false, err, "error"
 		}
 		if lock.TryLock() {
