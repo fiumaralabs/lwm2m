@@ -49,10 +49,25 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 	key := sha256.Sum256([]byte(id + "/" + exchange))
 	shard := int(key[0]) % len(s.uplinkLocks)
 	lock := &s.uplinkLocks[shard]
-	lock.Lock()
-	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	for {
+		if err := ctx.Err(); err != nil {
+			// An existing receipt may have an earlier acceptance time.
+			_ = s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at.Add(-247*time.Second), at, "receipt_lock_timeout")
+			return false, err, "error"
+		}
+		if lock.TryLock() {
+			break
+		}
+		timer := time.NewTimer(time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+	defer lock.Unlock()
 	fresh := true
 	outcome := "recorded"
 	process := func() error {
