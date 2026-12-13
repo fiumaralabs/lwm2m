@@ -81,6 +81,9 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			if err := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
 				return fmt.Errorf("admission: cannot publish receipt lookup gap: %w", err)
 			}
+			if err := s.hook.bindings.RecordReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
+				return fmt.Errorf("admission: cannot persist receipt lookup gap: %w", err)
+			}
 		}
 		if lookupErr == nil && seen {
 			fresh = false
