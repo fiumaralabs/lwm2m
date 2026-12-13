@@ -99,6 +99,11 @@ func TestNotifyDelayedRetryDoesNotExtendMIDLifetime(t *testing.T) {
 	mid := uint16(42)
 	msg := &server.Message{MessageID: &mid}
 	at := time.Now()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
 	for _, tc := range []struct {
 		offset  time.Duration
 		outcome string
@@ -106,7 +111,15 @@ func TestNotifyDelayedRetryDoesNotExtendMIDLifetime(t *testing.T) {
 	}{
 		{0, "error", true}, {200 * time.Second, "recorded", false}, {247 * time.Second, "recorded", false},
 	} {
-		_, err, outcome := st.ProcessUplinkKeyed(reg, receiptPeer{id: id}, msg, "notify", at.Add(tc.offset), func(key string) error {
+		attempt := at.Add(tc.offset)
+		_, err, outcome := st.ProcessUplinkKeyed(reg, receiptPeer{id: id}, msg, "notify", attempt, func(key string) error {
+			var highWater int64
+			if err := db.QueryRow(`SELECT high_water_ns FROM admission_receipt_runs WHERE closed=0`).Scan(&highWater); err != nil {
+				t.Fatal(err)
+			}
+			if highWater != attempt.UnixNano() {
+				t.Errorf("AdvanceReceiptRun at %v: got %d want %d", tc.offset, highWater, attempt.UnixNano())
+			}
 			_, _, err := devices.Events().AppendKeyed("default", "lwm2m.notification", "e", key, json.RawMessage(`{}`))
 			if err != nil {
 				return err
@@ -119,12 +132,16 @@ func TestNotifyDelayedRetryDoesNotExtendMIDLifetime(t *testing.T) {
 		if err != nil || outcome != tc.outcome {
 			t.Fatalf("at %v: outcome %q want %q err %v", tc.offset, outcome, tc.outcome, err)
 		}
+		if tc.offset == 200*time.Second {
+			var accepted int64
+			if err := db.QueryRow(`SELECT accepted_at FROM admission_uplink_receipts WHERE kind='effect_completed'`).Scan(&accepted); err != nil {
+				t.Fatal(err)
+			}
+			if accepted != attempt.UnixNano() {
+				t.Errorf("completed accepted_at at %v: got %d want %d", tc.offset, accepted, attempt.UnixNano())
+			}
+		}
 	}
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM events WHERE type='lwm2m.notification'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("events=%d, want 2: %v", n, err)
