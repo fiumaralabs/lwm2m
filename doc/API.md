@@ -1188,9 +1188,13 @@ response, consumers must mark the affected history incomplete and restart their
 reconciliation. A new
 query starts after the floor. The floor defaults to zero and no automatic
 receipt pruning is implemented; any future pruner must advance it atomically
-with deletion. Receipt persistence can fail open, and legacy rows can be
-upgraded in place after a cursor passes them. Consequently, cursor continuity
-still does not prove complete accepted-effect coverage or settlement readiness.
+with deletion. When an `existing_admission` receipt is followed by a completed
+effect within the deduplication window, it moves to a new feed position as an
+`effect_completed` receipt with its original acceptance timestamp. A previous
+cursor remains valid, and polling it returns the completed record. Consumers
+may see both states if they read before and after the upgrade.
+Receipt persistence can fail open, so cursor continuity alone does not prove
+complete accepted-effect coverage or settlement readiness.
 
 A datagram MID (including zero) with a persisted receipt is deduplicated for
 247 seconds from its first acceptance, across restart, within its tenant,
