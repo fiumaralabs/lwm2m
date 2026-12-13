@@ -25,6 +25,42 @@ func TestUplinkReceiptCoverageEndpointExists(t *testing.T) {
 	}
 }
 
+func TestUplinkReceiptCoverageWaitsForDedupFinality(t *testing.T) {
+	ctx := context.Background()
+	s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	wm := &memory.UplinkWatermark{}
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	if err := wm.AdvanceUplinkWatermark(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := wm.AdvanceUplinkWatermark(ctx, end.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	h := New(Options{Keys: deviceKeys(), UplinkReceipts: s, UplinkWatermark: wm})
+	path := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", start.Format(time.RFC3339Nano), end.Format(time.RFC3339Nano))
+	check := func(complete bool, reason string) {
+		t.Helper()
+		w := deviceRequest(h, "GET", path, "")
+		var body struct {
+			Complete bool   `json:"complete"`
+			Reason   string `json:"reason"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || body.Complete != complete || body.Reason != reason {
+			t.Fatalf("coverage: %d %s", w.Code, w.Body.String())
+		}
+	}
+	check(false, "watermark_not_reached")
+	if err := wm.AdvanceUplinkWatermark(ctx, end.Add(247*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	check(true, "")
+}
+
 func TestUplinkReceiptCoverageBoundsAndTenant(t *testing.T) {
 	ctx := context.Background()
 	s, err := admission.OpenSQLiteBindingStore(filepath.Join(t.TempDir(), "db"))
@@ -37,7 +73,7 @@ func TestUplinkReceiptCoverageBoundsAndTenant(t *testing.T) {
 	if err := wm.AdvanceUplinkWatermark(ctx, start); err != nil {
 		t.Fatal(err)
 	}
-	if err := wm.AdvanceUplinkWatermark(ctx, start.Add(time.Hour)); err != nil {
+	if err := wm.AdvanceUplinkWatermark(ctx, start.Add(time.Hour+admission.ReceiptDedupWindow)); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.RecordReceiptGap(ctx, "default", start.Add(30*time.Minute), start.Add(30*time.Minute), "lost"); err != nil {

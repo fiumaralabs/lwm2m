@@ -126,7 +126,12 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: hook.bindings, UplinkWatermark: devices})
+				h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: hook.bindings, UplinkWatermark: devices, Server: srv})
+				// Simulate a watermark already persisted beyond this handler's
+				// possible upgrade time, as can happen before a retransmit.
+				if err := devices.AdvanceUplinkWatermark(context.Background(), watermark.Add(248*time.Second)); err != nil {
+					t.Fatal(err)
+				}
 				query := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", before.Add(-time.Second).UTC().Format(time.RFC3339Nano), watermark.Add(time.Nanosecond).UTC().Format(time.RFC3339Nano))
 				checkCoverage := func(want string) {
 					t.Helper()
@@ -169,7 +174,8 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					t.Errorf("watermark did not advance: %v -> %v", watermark, got)
 				}
 				if !fail {
-					if err := devices.AdvanceUplinkWatermark(context.Background(), srv.LowWatermark()); err != nil {
+					// The persisted watermark must also pass the dedup lifetime.
+					if err := devices.AdvanceUplinkWatermark(context.Background(), watermark.Add(248*time.Second)); err != nil {
 						t.Fatal(err)
 					}
 					checkCoverage("true")
