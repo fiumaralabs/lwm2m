@@ -30,12 +30,21 @@ func NewBootstrap(prefix string, configs BootstrapStore, security server.Securit
 	mux.HandleFunc(prefix+"/security/", func(w http.ResponseWriter, r *http.Request) {
 		serveSecurity(w, r, security, prefix)
 	})
-	mux.HandleFunc(prefix+"/bootstrap/", func(w http.ResponseWriter, r *http.Request) {
+	bootstrapHandler := func(w http.ResponseWriter, r *http.Request) {
 		ep := strings.Join(segments(strings.TrimPrefix(r.URL.Path, prefix+"/bootstrap")), "/")
 		switch {
 		case ep == "":
-			// ponytail: GET /bootstrap (list all, BS:71-79) is unused by the harness.
-			textError(w, http.StatusBadRequest, "path format must be /bootstrap/<endpoint>")
+			if r.Method != http.MethodGet {
+				textError(w, http.StatusMethodNotAllowed, "")
+				return
+			}
+			lister, ok := configs.(bootstrap.ConfigLister)
+			if !ok {
+				textError(w, http.StatusNotImplemented, "bootstrap config listing is not supported")
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(lister.List())
 		case r.Method == http.MethodPost:
 			var c bootstrap.BootstrapConfig
 			if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
@@ -56,6 +65,8 @@ func NewBootstrap(prefix string, configs BootstrapStore, security server.Securit
 		default:
 			textError(w, http.StatusMethodNotAllowed, "")
 		}
-	})
+	}
+	mux.HandleFunc(prefix+"/bootstrap", bootstrapHandler)
+	mux.HandleFunc(prefix+"/bootstrap/", bootstrapHandler)
 	return mux
 }

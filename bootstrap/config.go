@@ -593,6 +593,11 @@ type ConfigStore interface {
 	Get(ep string) (*BootstrapConfig, bool)
 }
 
+// ConfigLister provides a snapshot of endpoint configurations, when supported.
+type ConfigLister interface {
+	List() map[string]*BootstrapConfig
+}
+
 // ErrorConfigStore allows durable stores to report read and decode failures.
 // The server uses this optional interface when available.
 type ErrorConfigStore interface {
@@ -628,6 +633,17 @@ func (s *MemoryConfigStore) Get(ep string) (*BootstrapConfig, bool) {
 	defer s.mu.RUnlock()
 	c, ok := s.m[ep]
 	return c, ok
+}
+
+// List returns a snapshot of the endpoint-to-config mappings.
+func (s *MemoryConfigStore) List() map[string]*BootstrapConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	configs := make(map[string]*BootstrapConfig, len(s.m))
+	for ep, c := range s.m {
+		configs[ep] = c
+	}
+	return configs
 }
 
 // Delete removes the config of ep and reports whether it existed.
