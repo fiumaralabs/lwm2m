@@ -49,13 +49,14 @@ func TestReceiptCoverageEffectFailureMustLeaveGap(t *testing.T) {
 	}
 }
 
-func TestReceiptCoverageEffectFailureGapPublishError(t *testing.T) {
+func TestReceiptCoverageInvalidTimeRejectedBeforeEffect(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "db")
 	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "UNSET_REQUEST_KEY", ResponseKeyRef: "UNSET_RESPONSE_KEY"}, "sqlite:"+path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer hook.Close()
+	openReceiptRunForTest(t, hook)
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
 	st := &admittingRegistrations{hook: hook}
 	ran := false
@@ -63,7 +64,7 @@ func TestReceiptCoverageEffectFailureGapPublishError(t *testing.T) {
 		ran = true
 		return errors.New("effect failed")
 	})
-	if !ran || err == nil || outcome != "error" {
-		t.Fatalf("effect ran=%v, error=%v, outcome=%s; want gap publish error", ran, err, outcome)
+	if ran || err == nil || outcome != "error" {
+		t.Fatalf("effect ran=%v, error=%v, outcome=%s; want invalid time rejected before effect", ran, err, outcome)
 	}
 }

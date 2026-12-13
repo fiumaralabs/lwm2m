@@ -38,6 +38,7 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer hook.Close()
+	openReceiptRunForTest(t, hook)
 	const token = "lwm_test_notify_synthetic"
 	keys, err := apiv1.LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x admin", sha256.Sum256([]byte(token)))))
 	if err != nil {
@@ -123,8 +124,8 @@ func TestNotifyEventStoreFailureRetry(t *testing.T) {
 	var outcomes []string
 	srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
 	defer srv.SetUplinkCompletionHookForTest(nil)
-	if err := srv.AcceptNotification(peer, msg); err == nil {
-		t.Fatal("expected failed receipt gap persistence to reject notification")
+	if err := srv.AcceptNotification(peer, msg); err != nil {
+		t.Fatalf("publish effect failure gap: %v", err)
 	}
 	if len(outcomes) != 1 || outcomes[0] != "error" {
 		t.Fatalf("failed outcome: %v", outcomes)

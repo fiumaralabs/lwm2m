@@ -16,6 +16,13 @@ import (
 
 type receiptPeer struct{ id server.Identity }
 
+func openReceiptRunForTest(t *testing.T, hook *admissionHook) {
+	t.Helper()
+	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (p receiptPeer) Identity() server.Identity { return p.id }
 func (p receiptPeer) Binding() string           { return "U" }
 func (p receiptPeer) RemoteAddr() net.Addr {
@@ -100,6 +107,8 @@ func TestUplinkDetailedOutcomes(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	defer hook.Close()
+	openReceiptRunForTest(t, hook)
 	st := newAdmittingRegistrations(devices.Registrations(), hook)
 	reg := &server.Registration{Endpoint: "e", Identity: id}
 	identity, err := admissionIdentity("e", id)

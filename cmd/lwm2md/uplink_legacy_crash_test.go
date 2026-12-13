@@ -33,6 +33,7 @@ func TestLegacySendReceiptBeforeEffectRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		openReceiptRunForTest(t, hook)
 		st := newAdmittingRegistrations(devices.Registrations(), hook)
 		s := server.New(server.Config{Store: st, OnEvent: func(e server.Event) {
 			if _, ok := e.(server.SendReceived); ok {

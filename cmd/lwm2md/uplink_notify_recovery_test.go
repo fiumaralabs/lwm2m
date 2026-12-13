@@ -35,6 +35,7 @@ func testInterruptedEffectRestartAndConcurrentDuplicates(t *testing.T, operation
 		if err != nil {
 			t.Fatal(err)
 		}
+		openReceiptRunForTest(t, hook)
 		return newAdmittingRegistrations(devices.Registrations(), hook), func() { hook.Close(); devices.Close() }
 	}
 	st, stop := start()
