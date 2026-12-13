@@ -1262,10 +1262,12 @@ window unless a gap is recorded. Reasons are
 string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
 lag the latest completed uplink. It survives restart and never moves backwards.
-Coverage reflects recorded gaps only. Recovery of a gap published concurrently
-with clean shutdown has not been proven (see
-[#588](https://github.com/fiumaralabs/lwm2m/issues/588)); coverage is not a
-standalone guarantee for settlement.
+Coverage reflects recorded gaps only. A gap published between the pending-gap
+check and clean-run close can be lost on restart; whether all daemon producers
+are quiescent before that check has not been established (see
+[#588](https://github.com/fiumaralabs/lwm2m/issues/588)). Other failure and
+restart interleavings remain unverified. Coverage is not a standalone guarantee
+for settlement.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in

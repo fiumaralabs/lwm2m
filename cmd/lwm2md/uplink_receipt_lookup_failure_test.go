@@ -176,6 +176,13 @@ func TestUplinkLookupFailureGapSurvivesUncleanRestart(t *testing.T) {
 }
 
 func TestUplinkEffectFailureGapSurvivesEarlierTimestampRestart(t *testing.T) {
+	for _, operation := range []string{"send", "notify"} {
+		t.Run(operation, func(t *testing.T) { testUplinkEffectFailureGapSurvivesEarlierTimestampRestart(t, operation) })
+	}
+}
+
+func testUplinkEffectFailureGapSurvivesEarlierTimestampRestart(t *testing.T, operation string) {
+	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")
 	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite:"+path)
@@ -189,7 +196,7 @@ func TestUplinkEffectFailureGapSurvivesEarlierTimestampRestart(t *testing.T) {
 	st := &admittingRegistrations{hook: hook}
 	at := time.Now().Add(-time.Hour)
 	ran := false
-	_, err, outcome := st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "send", at, func() error { ran = true; return errors.New("partial effect") })
+	_, err, outcome := st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, operation, at, func() error { ran = true; return errors.New("partial effect") })
 	if !ran || err != nil || outcome != "error" {
 		t.Fatalf("ran=%v err=%v outcome=%s", ran, err, outcome)
 	}
