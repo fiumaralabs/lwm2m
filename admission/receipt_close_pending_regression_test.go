@@ -25,8 +25,8 @@ func TestReceiptRunCloseAfterPendingGapPublication(t *testing.T) {
 	if err := s.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); err != nil {
 		t.Fatal(err)
 	}
-	if err := run.CloseRunIfNoPending(ctx); err != nil {
-		t.Fatal(err)
+	if err := run.CloseRunIfNoPending(ctx); err != ErrReceiptRunBusy {
+		t.Fatalf("expected busy run, got %v", err)
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

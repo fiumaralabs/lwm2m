@@ -33,6 +33,11 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		}
 		return true, nil, "skipped"
 	}
+	done, err := s.hook.bindings.BeginReceiptEffect()
+	if err != nil {
+		return false, err, "error"
+	}
+	defer done()
 	id, err := admissionIdentity(reg.Endpoint, peer.Identity())
 	if err != nil {
 		return false, err, "error"

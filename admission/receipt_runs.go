@@ -4,8 +4,26 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"time"
 )
+
+// ErrReceiptRunBusy means shutdown must leave the run open for recovery.
+var ErrReceiptRunBusy = errors.New("admission: receipt run has pending or in-flight work")
+
+// BeginReceiptEffect prevents clean shutdown until the caller has recorded the
+// receipt or published the failure. It must precede any effect or lock wait.
+func (s *SQLiteBindingStore) BeginReceiptEffect() (func(), error) {
+	for {
+		n := s.receiptEffects.Load()
+		if n < 0 {
+			return nil, errors.New("admission: receipt run closed")
+		}
+		if s.receiptEffects.CompareAndSwap(n, n+1) {
+			return func() { s.receiptEffects.Add(-1) }, nil
+		}
+	}
+}
 
 //go:embed 044_receipt_run_highwater.sql
 var receiptRunHighWaterMigration string
@@ -102,10 +120,18 @@ func (r *ReceiptRun) CloseRunIfNoPending(ctx context.Context) error {
 		return err
 	}
 	defer r.store.mu.Unlock()
-	if r.store.HasPendingReceiptGaps() {
-		return nil
+	if !r.store.receiptEffects.CompareAndSwap(0, -1) {
+		return ErrReceiptRunBusy
 	}
-	return r.CloseRun(ctx)
+	if r.store.HasPendingReceiptGaps() {
+		r.store.receiptEffects.Store(0)
+		return ErrReceiptRunBusy
+	}
+	if err := r.CloseRun(ctx); err != nil {
+		r.store.receiptEffects.Store(0)
+		return err
+	}
+	return nil
 }
 
 // CloseRun marks this run clean. Repeated calls are harmless and cannot close a

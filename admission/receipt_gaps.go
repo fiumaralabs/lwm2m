@@ -101,6 +101,11 @@ func (s *SQLiteBindingStore) MarkPendingReceiptGap(ctx context.Context, tenant s
 		return errors.New("admission: invalid receipt gap")
 	}
 	gap := map[string]ReceiptGap{tenant: {From: from, To: to, Reason: reason}}
+	done, err := s.BeginReceiptEffect()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := lockPending(ctx, &s.mu); err != nil {
 		// Publication remains visible even if the bounded lock wait fails.
 		s.addPendingGaps(gap)
@@ -116,6 +121,11 @@ func (s *SQLiteBindingStore) AdvanceReceiptRun(ctx context.Context, at time.Time
 	if !validGapInterval(at, at) {
 		return errors.New("admission: invalid receipt time")
 	}
+	done, err := s.BeginReceiptEffect()
+	if err != nil {
+		return err
+	}
+	defer done()
 	if err := lockPending(ctx, &s.mu); err != nil {
 		return err
 	}
