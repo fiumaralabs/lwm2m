@@ -64,6 +64,26 @@ func TestBootstrapList(t *testing.T) {
 	}
 }
 
+func TestMountedBootstrapCollection(t *testing.T) {
+	store := bootstrap.NewMemoryConfigStore()
+	for _, prefix := range []string{"/api", "/custom"} {
+		handler := New(Options{Prefix: prefix, Bootstrap: NewBootstrap(prefix, store, nil)})
+		for _, path := range []string{prefix + "/bootstrap", prefix + "/bootstrap/"} {
+			for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, httptest.NewRequest(method, path, nil))
+				want := http.StatusMethodNotAllowed
+				if method == http.MethodGet {
+					want = http.StatusOK
+				}
+				if w.Code != want {
+					t.Errorf("%s %s: got %d want %d", method, path, w.Code, want)
+				}
+			}
+		}
+	}
+}
+
 func TestBootstrapListUnsupported(t *testing.T) {
 	store := bootstrap.NewMemoryConfigStore()
 	for _, tc := range []struct {

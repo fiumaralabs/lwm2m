@@ -88,6 +88,7 @@ func New(o Options) *API {
 	a.mux.HandleFunc(p+"/event", a.serveEvents)
 	a.mux.HandleFunc(p+"/event/", a.serveEvents)
 	if o.Bootstrap != nil {
+		a.mux.Handle(p+"/bootstrap", o.Bootstrap)
 		a.mux.Handle(p+"/bootstrap/", o.Bootstrap)
 	}
 	return a
