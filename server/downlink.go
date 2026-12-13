@@ -296,7 +296,29 @@ func (s *Server) Write(ctx context.Context, ep string, p lwm2m.Path, nodes []lwm
 	if o.Mode == PartialUpdate {
 		method = codes.POST
 	}
-	return s.writeWithFormat(ctx, reg, method, p, nodes, o.Format, o.Mode == PartialUpdate, o.Prefix)
+	r, err := s.writeWithFormat(ctx, reg, method, p, nodes, o.Format, o.Mode == PartialUpdate, o.Prefix)
+	if err != nil || r.Code != codes.Changed || o.Prefix != "" || p.Object() != 1 || !(p.IsInstance() || p.IsResource() && p.Resource() == 1) {
+		return r, err
+	}
+	// Use the latest registration and only infer ownership when unambiguous.
+	current, ok := s.store.ByEndpoint(ep)
+	if !ok || current.ID != reg.ID {
+		return r, nil
+	}
+	obj, ok := current.Object(1)
+	if !ok || len(obj.Instances) != 1 || obj.Instances[0] != p.Instance() {
+		return r, nil
+	}
+	lifetimePath := lwm2m.NewPath(1, p.Instance(), 1)
+	for _, n := range nodes {
+		if n.Kind == lwm2m.KindValue && n.Path == lifetimePath && n.Value.Type == lwm2m.TypeInteger && n.Value.Int >= 0 && n.Value.Int <= 1<<32-1 {
+			cp := *current
+			cp.Lifetime = seconds(uint32(n.Value.Int))
+			s.store.Update(&cp)
+			break
+		}
+	}
+	return r, nil
 }
 
 // CheckForcedWriteFormat checks protocol legality, not advertised preferences.
