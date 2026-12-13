@@ -204,6 +204,12 @@ func TestDeviceManagement(t *testing.T) {
 			ch <- r
 		}()
 		got := e.dev.next(t)
+		if want.method != "GET" && (want.path == "/1/0/1" || want.path == "/1/0") {
+			if got.method != "GET" || got.path != "/1" {
+				t.Errorf("ownership lookup got %+v", got)
+			}
+			got = e.dev.next(t)
+		}
 		if got != want {
 			t.Errorf("device got %+v, want %+v", got, want)
 		}

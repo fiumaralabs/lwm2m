@@ -37,6 +37,12 @@ func TestExecutorServerWrites(t *testing.T) {
 				t.Fatalf("status %s error %+v wait %v", gotOp.Status, gotOp.Error, err)
 			}
 			req := c.Requests()
+			if tc.kind == "set-lifetime" {
+				if len(req) != 3 || req[1].Code != codes.GET || req[1].Path != "/1" {
+					t.Fatalf("ownership lookup missing: %+v", req)
+				}
+				req = append(req[:1], req[2:]...)
+			}
 			if len(req) != 2 || req[0].Code != codes.GET || req[0].Path != "/1" || req[1].Path != tc.path || (req[1].Code != codes.PUT && req[1].Code != codes.POST) {
 				t.Fatalf("requests: %+v", req)
 			}

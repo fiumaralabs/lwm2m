@@ -63,8 +63,12 @@ func TestForcedWriteFormatValidation(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || calls.Load() != 1 {
-				t.Fatalf("err=%v calls=%d, want one exchange", err, calls.Load())
+			wantCalls := int32(1)
+			if tc.op == "write" {
+				wantCalls++ // ownership lookup precedes a lifetime write
+			}
+			if err != nil || calls.Load() != wantCalls {
+				t.Fatalf("err=%v calls=%d, want %d exchanges", err, calls.Load(), wantCalls)
 			}
 			req, ok := c.LastRequest()
 			if !ok || req.Format == nil || *req.Format != tc.format {

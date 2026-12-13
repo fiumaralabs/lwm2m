@@ -21,6 +21,7 @@ func TestRawWriteRegistrationLifetime(t *testing.T) {
 		{"instance", "/1/0", "/1/0/1", 40, false, 40 * time.Second},
 		{"zero", "/1/0/1", "/1/0/1", 0, false, 0},
 		{"rejected", "/1/0/1", "/1/0/1", 30, true, 600 * time.Second},
+		{"unreadable ownership", "/1/0/1", "/1/0/1", 30, false, 600 * time.Second},
 		{"other instance", "/1/1/1", "/1/1/1", 30, false, 600 * time.Second},
 		{"multiple instances", "/1/0/1", "/1/0/1", 30, false, 30 * time.Second},
 		{"single foreign instance", "/1/1/1", "/1/1/1", 30, false, 600 * time.Second},
@@ -48,6 +49,14 @@ func TestRawWriteRegistrationLifetime(t *testing.T) {
 			if tc.name == "other instance" {
 				c.Set(p("/1/1/0"), lwm2m.Integer(2))
 				c.Set(p("/1/1/1"), lwm2m.Integer(600))
+			}
+			if tc.name == "unreadable ownership" {
+				c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
+					if r.Code == codes.GET && r.Path == "/1" {
+						return codes.Forbidden, nil, nil, true
+					}
+					return 0, nil, nil, false
+				})
 			}
 			if tc.reject {
 				c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {

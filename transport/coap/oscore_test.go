@@ -264,8 +264,8 @@ func TestOSCOREDownlinkEchoRetry(t *testing.T) {
 	oscoreCode(t, r, err, "2.01", true)
 	resp, err := h.srv.Write(h.ctx, "urn:dev:w", p("/1/0/1"), []lwm2m.Node{lwm2m.ValueNode(p("/1/0/1"), lwm2m.Integer(120))}, server.WriteOptions{})
 	mustResp(t, resp, err, "2.04")
-	if n := len(c.Requests()); n != 2 {
-		t.Fatalf("%d requests, want the challenged one and the retry", n)
+	if n := len(c.Requests()); n != 3 {
+		t.Fatalf("%d requests, want the challenged ownership read, retry, and write", n)
 	}
 	if v, _ := c.Get(p("/1/0/1")); !v.Equal(lwm2m.Integer(120)) {
 		t.Fatalf("written %v", v)

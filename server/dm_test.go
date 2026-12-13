@@ -104,7 +104,7 @@ func TestConfirmableRequestsNONUplinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs := c.Requests()
-	if len(reqs) != 10 {
+	if len(reqs) != 11 {
 		t.Fatalf("%d requests", len(reqs))
 	}
 	for _, r := range reqs {
@@ -224,10 +224,11 @@ func TestWrite(t *testing.T) {
 		lwm2m.ValueNode(p("/1/0/2"), lwm2m.Integer(5)),
 		lwm2m.ValueNode(p("/1/0/3"), lwm2m.Integer(60)),
 	}
+	beforePartial := len(c.Requests())
 	expect(t, "2.04")(h.srv.Write(h.ctx, "w", p("/1/0"), nodes, server.WriteOptions{Mode: server.PartialUpdate}))
 	reqs := c.Requests()
 	var formats []lwm2m.ContentFormat
-	for _, r := range reqs[1:] {
+	for _, r := range reqs[beforePartial:] {
 		formats = append(formats, *r.Format)
 		if r.Code != codes.POST || r.Path != "/1/0" || !slices.Contains(postFormats, *r.Format) {
 			t.Fatalf("partial update sent %v %s in %v", r.Code, r.Path, *r.Format)
