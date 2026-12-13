@@ -55,7 +55,11 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			// An existing receipt may have an earlier acceptance time. The lock
 			// deadline has expired, so use a separate bounded persistence budget.
 			gapCtx, gapCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			gapErr := s.hook.bindings.MarkPendingReceiptGap(gapCtx, "default", at.Add(-247*time.Second), at, "receipt_lock_timeout")
+			from := at.Add(-247 * time.Second)
+			if min := time.Unix(0, -1<<63).UTC(); from.Before(min) {
+				from = min
+			}
+			gapErr := s.hook.bindings.MarkPendingReceiptGap(gapCtx, "default", from, at, "receipt_lock_timeout")
 			gapCancel()
 			if gapErr != nil {
 				return false, fmt.Errorf("admission: receipt lock timeout; cannot advance gap recovery: %w", gapErr), "error"
@@ -80,6 +84,9 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		if lookupErr != nil {
 			if err := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
 				return fmt.Errorf("admission: cannot publish receipt lookup gap: %w", err)
+			}
+			if err := s.hook.bindings.RecordReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
+				return fmt.Errorf("admission: cannot persist receipt lookup gap: %w", err)
 			}
 		}
 		if lookupErr == nil && seen {

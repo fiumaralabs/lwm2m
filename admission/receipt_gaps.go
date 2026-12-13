@@ -110,7 +110,7 @@ func (s *SQLiteBindingStore) AdvanceReceiptRun(ctx context.Context, at time.Time
 	if !validGapInterval(at, at) {
 		return errors.New("admission: invalid receipt time")
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano())
+	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET started_ns=MIN(started_ns,?), high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano(), at.UnixNano())
 	if err != nil {
 		return err
 	}
