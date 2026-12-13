@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"log"
@@ -11,14 +12,23 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 )
 
+type pendingUplink struct {
+	key string
+	at  time.Time
+}
+
 func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error) {
 	fresh, err, _ := s.ProcessUplinkDetailed(reg, peer, m, operation, at, effect)
 	return fresh, err
 }
 
 func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error, string) {
+	return s.ProcessUplinkKeyed(reg, peer, m, operation, at, func(string) error { return effect() })
+}
+
+func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func(string) error) (bool, error, string) {
 	if !peer.Identity().Secure() {
-		if err := effect(); err != nil {
+		if err := effect(""); err != nil {
 			log.Printf("uplink effect failed: %v", err)
 			return true, nil, "error"
 		}
@@ -37,7 +47,8 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 		exchange = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", peer.Binding(), addr, *m.MessageID))))
 	}
 	key := sha256.Sum256([]byte(id + "/" + exchange))
-	lock := &s.uplinkLocks[int(key[0])%len(s.uplinkLocks)]
+	shard := int(key[0]) % len(s.uplinkLocks)
+	lock := &s.uplinkLocks[shard]
 	lock.Lock()
 	defer lock.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -59,7 +70,30 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 		if err := s.hook.bindings.AdvanceReceiptRun(ctx, at); err != nil {
 			return fmt.Errorf("admission: cannot cover uplink effect: %w", err)
 		}
-		if err := effect(); err != nil {
+		receiptKey := ""
+		if exchange != "" && operation == "notify" {
+			pending := s.uplinkPending[shard]
+			if pending == nil {
+				pending = make(map[[32]byte]pendingUplink)
+				s.uplinkPending[shard] = pending
+			}
+			for k, v := range pending {
+				if at.Sub(v.at) >= 247*time.Second {
+					delete(pending, k)
+				}
+			}
+			entry, ok := pending[key]
+			if !ok {
+				var random [32]byte
+				if _, err := rand.Read(random[:]); err != nil {
+					return fmt.Errorf("admission: generate receipt key: %w", err)
+				}
+				entry = pendingUplink{key: fmt.Sprintf("%x", random), at: at}
+				pending[key] = entry
+			}
+			receiptKey = entry.key
+		}
+		if err := effect(receiptKey); err != nil {
 			outcome = "error"
 			log.Printf("uplink effect failed; receipt not recorded: %v", err)
 			if gapErr := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); gapErr != nil {
@@ -76,6 +110,9 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 			}
 			if !recorded {
 				outcome = "duplicate"
+			}
+			if exchange != "" && operation == "notify" {
+				delete(s.uplinkPending[shard], key)
 			}
 		}
 		if lookupErr != nil {

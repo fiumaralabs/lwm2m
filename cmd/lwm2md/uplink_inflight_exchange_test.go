@@ -105,7 +105,7 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					n := runtime.Stack(buf, true)
 					blocked := false
 					for _, stack := range strings.Split(string(buf[:n]), "\n\n") {
-						if strings.Contains(stack, "sync.Mutex.Lock") && strings.Contains(stack, "ProcessUplinkDetailed") {
+						if strings.Contains(stack, "sync.Mutex.Lock") && (strings.Contains(stack, "ProcessUplinkDetailed") || strings.Contains(stack, "ProcessUplinkKeyed")) {
 							blocked = true
 							break
 						}

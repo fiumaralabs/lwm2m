@@ -27,15 +27,26 @@ type ErrorAwareUplinkEffectRecorder interface {
 	ProcessUplink(*Registration, Peer, *Message, string, time.Time, func() error) (bool, error)
 }
 
+// KeyedUplinkEffectRecorder supplies an optional key stable across retries.
+type KeyedUplinkEffectRecorder interface {
+	ProcessUplinkKeyed(*Registration, Peer, *Message, string, time.Time, func(string) error) (bool, error, string)
+}
+
 func (s *Server) hasUplinkEffectRecorder() bool {
 	_, aware := s.store.(ErrorAwareUplinkEffectRecorder)
 	_, legacy := s.store.(UplinkEffectRecorder)
 	return aware || legacy
 }
 
-func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, peer Peer, m *Message, operation string, at time.Time, effect func() error) error {
+func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, peer Peer, m *Message, operation string, at time.Time, effect func(string) error) error {
+	if r, ok := s.store.(KeyedUplinkEffectRecorder); ok {
+		_, err, outcome := r.ProcessUplinkKeyed(reg, peer, m, operation, at, effect)
+		setCompletion(completion, outcome)
+		return err
+	}
+	legacyEffect := func() error { return effect("") }
 	if s.hasUplinkEffectRecorder() {
-		return s.completionProcess(completion, reg, peer, m, operation, at, effect)
+		return s.completionProcess(completion, reg, peer, m, operation, at, legacyEffect)
 	}
 	fresh, err := s.recordUplink(reg, peer, m, operation, at)
 	outcome := "recorded"
@@ -50,10 +61,10 @@ func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, 
 	setCompletion(completion, outcome)
 	if err != nil {
 		log.Printf("uplink receipt failed; applying effect: %v", err)
-		return effect()
+		return legacyEffect()
 	}
 	if fresh {
-		return effect()
+		return legacyEffect()
 	}
 	return nil
 }
