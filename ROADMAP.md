@@ -50,7 +50,6 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 **Device management and data model**
 - Leshan API ID-less Create reservations cover only concurrent requests through the same API instance, not explicit IDs or other writers.
-- A raw `Write` to `/1/x/1` updates the stored lifetime only when the registration lists exactly one Server Object instance; otherwise use `SetLifetime` or wait for the client's Update.
 - CoAP downlink block size is configured server-wide rather than per endpoint (`server/server.go:49`, `transport/coap/coap.go:299`).
 - `model` leaves numeric enumerations, multi-part ranges and prose as free text (`model/schema.go:83`).
 - `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds (`path.go:41`, `codec/omajson/omajson.go:234`).
