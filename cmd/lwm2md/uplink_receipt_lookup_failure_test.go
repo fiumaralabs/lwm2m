@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -57,5 +58,40 @@ func TestUplinkLookupFailureGapSurvivesUncleanRestart(t *testing.T) {
 	gaps, err := reopened.ReceiptGaps(ctx, "default", at, at)
 	if err != nil || len(gaps) == 0 {
 		t.Fatalf("lost lookup failure gap after unclean restart: gaps=%v err=%v", gaps, err)
+	}
+}
+
+func TestUplinkEffectFailureGapSurvivesEarlierTimestampRestart(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "db")
+	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hook.bindings.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
+	st := &admittingRegistrations{hook: hook}
+	at := time.Now().Add(-time.Hour)
+	ran := false
+	_, err, outcome := st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "send", at, func() error { ran = true; return errors.New("partial effect") })
+	if !ran || err != nil || outcome != "error" {
+		t.Fatalf("ran=%v err=%v outcome=%s", ran, err, outcome)
+	}
+	if err := hook.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := admission.OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if _, err := reopened.OpenRun(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gaps, err := reopened.ReceiptGaps(ctx, "default", at, at)
+	if err != nil || len(gaps) == 0 {
+		t.Fatalf("lost effect failure gap after restart: gaps=%v err=%v", gaps, err)
 	}
 }
