@@ -1199,8 +1199,9 @@ effect within the deduplication window, it moves to a new feed position as an
 `effect_completed` receipt with its original acceptance timestamp. A previous
 cursor remains valid, and polling it returns the completed record. Consumers
 may see both states if they read before and after the upgrade.
-Receipt and effect persistence are not atomic, so cursor continuity alone does
-not prove complete accepted-effect coverage or settlement readiness.
+Receipt and effect persistence are not atomic. A receipt lookup failure can
+allow an effect after a gap is recorded, so cursor continuity alone does not
+prove complete accepted-effect coverage or settlement readiness.
 
 A datagram MID (including zero) with a persisted receipt is deduplicated for
 247 seconds from its first acceptance, across restart, within its tenant,
@@ -1261,9 +1262,10 @@ window unless a gap is recorded. Reasons are
 string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
 lag the latest completed uplink. It survives restart and never moves backwards.
-Coverage reflects recorded gaps only. The producer-side gap recovery audit is
-not complete (see [#588](https://github.com/fiumaralabs/lwm2m/issues/588));
-until it is complete, coverage is not a standalone guarantee for settlement.
+Coverage reflects recorded gaps only. Recovery of a gap published concurrently
+with clean shutdown has not been proven (see
+[#588](https://github.com/fiumaralabs/lwm2m/issues/588)); coverage is not a
+standalone guarantee for settlement.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
