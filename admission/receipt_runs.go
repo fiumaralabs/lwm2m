@@ -76,6 +76,20 @@ func migrateReceiptRuns(db *sql.DB) error {
 // Fail-open timestamps issued while the store could neither be read nor written
 // have no durable witness and are outside this recovery guarantee.
 func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
+	if err := lockPending(ctx, &s.mu); err != nil {
+		return nil, err
+	}
+	defer s.mu.Unlock()
+	previous := s.receiptEffects.Load()
+	if previous != -1 && (previous != 0 || !s.receiptEffects.CompareAndSwap(0, -1)) {
+		return nil, ErrReceiptRunBusy
+	}
+	opened := false
+	defer func() {
+		if !opened {
+			s.receiptEffects.Store(previous)
+		}
+	}()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -110,16 +124,28 @@ func (s *SQLiteBindingStore) OpenRun(ctx context.Context) (*ReceiptRun, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.receiptRunID = id
+	s.receiptEffects.Store(0)
+	opened = true
 	return &ReceiptRun{db: s.db, id: id, store: s}, nil
 }
 
 // CloseRunIfNoPending leaves the run open for recovery if failures remain.
 // AdvanceReceiptRun uses the same lock, so a later publication fails closed.
 func (r *ReceiptRun) CloseRunIfNoPending(ctx context.Context) error {
+	return r.CloseRun(ctx)
+}
+
+// CloseRun marks this run clean only when no receipt work can be lost.
+// Repeated and stale calls cannot close a later run.
+func (r *ReceiptRun) CloseRun(ctx context.Context) error {
 	if err := lockPending(ctx, &r.store.mu); err != nil {
 		return err
 	}
 	defer r.store.mu.Unlock()
+	if r.id != r.store.receiptRunID || r.store.receiptEffects.Load() == -1 {
+		return nil
+	}
 	if !r.store.receiptEffects.CompareAndSwap(0, -1) {
 		return ErrReceiptRunBusy
 	}
@@ -127,16 +153,9 @@ func (r *ReceiptRun) CloseRunIfNoPending(ctx context.Context) error {
 		r.store.receiptEffects.Store(0)
 		return ErrReceiptRunBusy
 	}
-	if err := r.CloseRun(ctx); err != nil {
+	if _, err := r.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=?`, r.id); err != nil {
 		r.store.receiptEffects.Store(0)
 		return err
 	}
 	return nil
-}
-
-// CloseRun marks this run clean. Repeated calls are harmless and cannot close a
-// later run, including after this run was recovered by another store handle.
-func (r *ReceiptRun) CloseRun(ctx context.Context) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=?`, r.id)
-	return err
 }
