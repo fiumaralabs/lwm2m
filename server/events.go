@@ -43,6 +43,8 @@ type Notification struct {
 	Registration *Registration
 	Observation  *Observation
 	Response     *Response
+	// ReceiptKey identifies a logical uplink for idempotent persistence, if available.
+	ReceiptKey string
 }
 
 // SendReceived: a client Send to /dp was accepted (C §6.4.6).
