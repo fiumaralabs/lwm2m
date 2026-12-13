@@ -347,6 +347,9 @@ func (s *Devices) migrate() error {
 	if _, err = tx.Exec(credentialGenerationMigration); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS uplink_watermark (id INTEGER PRIMARY KEY CHECK(id=1), start_ns INTEGER NOT NULL, watermark_ns INTEGER NOT NULL)`); err != nil {
+		return err
+	}
 	if err = migrateEventReceiptKey(tx); err != nil {
 		return err
 	}
