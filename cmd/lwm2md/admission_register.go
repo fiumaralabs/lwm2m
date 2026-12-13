@@ -28,6 +28,7 @@ type admittingRegistrations struct {
 	hook             *admissionHook
 	mu               sync.Mutex
 	uplinkLocks      [64]sync.Mutex
+	uplinkPending    [64]map[[32]byte]pendingUplink
 	pending          map[[32]byte]pendingRegister
 	restoredNoSec    map[string]string
 	restoredFallback map[string]struct{}

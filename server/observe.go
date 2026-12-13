@@ -288,7 +288,8 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	if m.Observe != nil && resp.Success() && resp.DecodeErr == nil {
 		n := Notification{Registration: reg, Observation: ob, Response: resp}
 		unlocked := false
-		err := s.processUplink(completion, reg, peer, m, "notify", now, func() error {
+		err := s.processUplink(completion, reg, peer, m, "notify", now, func(key string) error {
+			n.ReceiptKey = key
 			var persistErr error
 			if s.cfg.OnNotificationPersist != nil {
 				persistErr = s.cfg.OnNotificationPersist(n)
