@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"log"
@@ -92,27 +91,14 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			return fmt.Errorf("admission: cannot cover uplink effect: %w", err)
 		}
 		receiptKey := ""
+		var accepted time.Time
 		if exchange != "" && operation == "notify" {
-			pending := s.uplinkPending[shard]
-			if pending == nil {
-				pending = make(map[[32]byte]pendingUplink)
-				s.uplinkPending[shard] = pending
+			var err error
+			accepted, err = s.Registrations.PendingUplink(ctx, "default", id, exchange, at)
+			if err != nil {
+				return fmt.Errorf("admission: persist pending uplink receipt: %w", err)
 			}
-			for k, v := range pending {
-				if at.Sub(v.at) >= 247*time.Second {
-					delete(pending, k)
-				}
-			}
-			entry, ok := pending[key]
-			if !ok {
-				var random [32]byte
-				if _, err := rand.Read(random[:]); err != nil {
-					return fmt.Errorf("admission: generate receipt key: %w", err)
-				}
-				entry = pendingUplink{key: fmt.Sprintf("%x", random), at: at}
-				pending[key] = entry
-			}
-			receiptKey = entry.key
+			receiptKey = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d", "default", id, exchange, accepted.UnixNano()))))
 		}
 		if err := effect(receiptKey); err != nil {
 			outcome = "error"
@@ -133,7 +119,9 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 				outcome = "duplicate"
 			}
 			if exchange != "" && operation == "notify" {
-				delete(s.uplinkPending[shard], key)
+				if err := s.Registrations.CompletePendingUplink(ctx, "default", id, exchange, accepted); err != nil {
+					return fmt.Errorf("admission: remove completed pending receipt: %w", err)
+				}
 			}
 		}
 		if lookupErr != nil {
