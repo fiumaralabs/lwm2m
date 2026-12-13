@@ -365,6 +365,9 @@ func (s *Devices) migrate() error {
 	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS notify_pending_receipts (tenant TEXT NOT NULL, endpoint TEXT NOT NULL, exchange TEXT NOT NULL, accepted_ns INTEGER NOT NULL, PRIMARY KEY (tenant, endpoint, exchange))`); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(`CREATE INDEX IF NOT EXISTS notify_pending_receipts_accepted ON notify_pending_receipts(accepted_ns)`); err != nil {
+		return err
+	}
 	if err = migrateEventReceiptKey(tx); err != nil {
 		return err
 	}

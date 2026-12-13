@@ -20,12 +20,23 @@ func (s *Registrations) LookupPendingUplink(ctx context.Context, tenant, endpoin
 // PendingUplink returns the original acceptance timestamp within the exchange
 // lifetime, durably recording it before the caller runs the notification effect.
 func (s *Registrations) PendingUplink(ctx context.Context, tenant, endpoint, exchange string, at time.Time) (time.Time, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `DELETE FROM notify_pending_receipts WHERE accepted_ns<=?`, at.Add(-247*time.Second).UnixNano()); err != nil {
+		return time.Time{}, err
+	}
 	var ns int64
-	err := s.db.QueryRowContext(ctx, `INSERT INTO notify_pending_receipts(tenant,endpoint,exchange,accepted_ns) VALUES(?,?,?,?)
+	err = tx.QueryRowContext(ctx, `INSERT INTO notify_pending_receipts(tenant,endpoint,exchange,accepted_ns) VALUES(?,?,?,?)
 		ON CONFLICT(tenant,endpoint,exchange) DO UPDATE SET accepted_ns =
 		CASE WHEN notify_pending_receipts.accepted_ns <= excluded.accepted_ns - ? THEN excluded.accepted_ns ELSE notify_pending_receipts.accepted_ns END
 		RETURNING accepted_ns`, tenant, endpoint, exchange, at.UnixNano(), int64(247*time.Second)).Scan(&ns)
 	if err != nil {
+		return time.Time{}, err
+	}
+	if err = tx.Commit(); err != nil {
 		return time.Time{}, err
 	}
 	return time.Unix(0, ns), nil

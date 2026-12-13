@@ -31,6 +31,7 @@ type Devices struct {
 	bootstrapConfigs        map[string]map[string]json.RawMessage
 	replayMu                sync.Mutex
 	replays                 map[deviceReplayKey]*deviceReplay
+	pendingUplinks          map[pendingUplinkKey]time.Time
 }
 
 var _ store.Devices = (*Devices)(nil)
