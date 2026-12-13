@@ -49,7 +49,7 @@ func TestAbandonedRunCoversFailedWritesAndFutureTenants(t *testing.T) {
 	}
 	for _, tenant := range []string{"b", "later"} {
 		gaps, err := s.ReceiptGaps(ctx, tenant, time.Unix(0, started), time.Now().Add(time.Hour))
-		if err != nil || len(gaps) != 1 || gaps[0].Reason != "unclean_shutdown" || gaps[0].From.UnixNano() != started {
+		if err != nil || len(gaps) != 1 || gaps[0].Reason != "unclean_shutdown" || gaps[0].From.UnixNano() != started-int64(ReceiptDedupWindow) {
 			t.Fatalf("%s: gaps=%+v err=%v", tenant, gaps, err)
 		}
 		after, err := s.ReceiptGaps(ctx, tenant, gaps[0].To.Add(time.Nanosecond), gaps[0].To.Add(time.Hour))

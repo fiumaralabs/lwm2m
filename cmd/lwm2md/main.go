@@ -514,7 +514,7 @@ func main() {
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
-			if err := durable.AdvanceUplinkWatermark(ctx, srv.LowWatermark()); err != nil && ctx.Err() == nil {
+			if err := durable.AdvanceUplinkWatermark(ctx, srv.ReceiptLowWatermark(admission.ReceiptDedupWindow)); err != nil && ctx.Err() == nil {
 				log.Printf("advance receipt watermark: %v", err)
 			}
 			select {

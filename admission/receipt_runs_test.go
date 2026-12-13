@@ -46,7 +46,7 @@ func TestReceiptRunCrashRecovery(t *testing.T) {
 	}
 	for _, tenant := range []string{"a", "b"} {
 		gaps, err := s.ReceiptGaps(ctx, tenant, start.Add(-time.Hour), time.Now().Add(time.Hour))
-		if err != nil || len(gaps) != 1 || gaps[0].Reason != "unclean_shutdown" || gaps[0].From.UnixNano() != startedNS || gaps[0].To.Before(start) {
+		if err != nil || len(gaps) != 1 || gaps[0].Reason != "unclean_shutdown" || gaps[0].From.UnixNano() != startedNS-int64(ReceiptDedupWindow) || gaps[0].To.Before(start) {
 			t.Fatalf("%s: gaps=%+v err=%v", tenant, gaps, err)
 		}
 	}
@@ -67,7 +67,7 @@ func TestReceiptRunCrashRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanGaps, err := s.ReceiptGaps(ctx, "clean", start.Add(-time.Hour), time.Now().Add(time.Hour))
-	if err != nil || len(cleanGaps) != 1 || cleanGaps[0].Reason != "unclean_shutdown" || cleanGaps[0].From.UnixNano() != startedNS {
+	if err != nil || len(cleanGaps) != 1 || cleanGaps[0].Reason != "unclean_shutdown" || cleanGaps[0].From.UnixNano() != startedNS-int64(ReceiptDedupWindow) {
 		t.Fatalf("historical run-wide gap=%+v err=%v", cleanGaps, err)
 	}
 	gaps, err := s.ReceiptGaps(ctx, "a", start.Add(-time.Hour), time.Now().Add(time.Hour))

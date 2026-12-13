@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// ReceiptDedupWindow bounds how long a retransmission may upgrade a receipt.
+const ReceiptDedupWindow = 247 * time.Second
+
 type gapSnapshot struct {
 	gaps map[string]ReceiptGap
 }
@@ -44,7 +47,7 @@ func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, ex
 		return false, nil
 	}
 	var count int
-	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='effect_completed'`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano()).Scan(&count)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='effect_completed'`, tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano()).Scan(&count)
 	return count != 0, err
 }
 
@@ -167,7 +170,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	}
 	if exchange != "" {
 		var count int
-		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind=?`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano(), kind).Scan(&count)
+		err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind=?`, tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano(), kind).Scan(&count)
 		if err != nil {
 			return false, err
 		}
@@ -179,7 +182,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS admission_receipt_upgrade_cursors (tenant_id TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (tenant_id,id))`); err != nil {
 				return false, err
 			}
-			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind) SELECT tenant_id,identity_id,exchange_key,operation,accepted_at,'effect_completed' FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, tenant, identity, exchange, at.Add(-247*time.Second).UnixNano())
+			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind) SELECT tenant_id,identity_id,exchange_key,operation,accepted_at,'effect_completed' FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano())
 			if err != nil {
 				return false, err
 			}
@@ -188,7 +191,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 				return false, err
 			}
 			if updated != 0 {
-				args := []any{tenant, identity, exchange, at.Add(-247 * time.Second).UnixNano()}
+				args := []any{tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano()}
 				if _, err := tx.ExecContext(ctx, `INSERT INTO admission_receipt_upgrade_cursors (tenant_id,id) SELECT tenant_id,id FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, args...); err != nil {
 					return false, err
 				}

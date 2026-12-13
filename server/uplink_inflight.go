@@ -36,6 +36,42 @@ func (s *Server) beginUplink() (time.Time, func()) {
 	}
 }
 
+// ReceiptLowWatermark conservatively includes potential in-place upgrades.
+func (s *Server) ReceiptLowWatermark(dedup time.Duration) time.Time {
+	uplinkInflight.Lock()
+	var oldest time.Time
+	found := false
+	for at := range uplinkInflight.active[s] {
+		if !found || at.Before(oldest) {
+			oldest, found = *at, true
+		}
+	}
+	if found {
+		uplinkInflight.Unlock()
+		return oldest.Add(-dedup)
+	}
+	at, steppedBack := s.uplinkNowLocked()
+	uplinkInflight.Unlock()
+	if steppedBack {
+		log.Print("uplink receipt clock moved backwards; clamping timestamps")
+	}
+	return at
+}
+
+// OldestInflightUplink returns the earliest active receipt acceptance time.
+func (s *Server) OldestInflightUplink() (time.Time, bool) {
+	uplinkInflight.Lock()
+	defer uplinkInflight.Unlock()
+	var oldest time.Time
+	found := false
+	for at := range uplinkInflight.active[s] {
+		if !found || at.Before(oldest) {
+			oldest, found = *at, true
+		}
+	}
+	return oldest, found
+}
+
 // LowWatermark returns the oldest in-flight uplink timestamp, or the current
 // server clock if none are in flight. It is not a durable coverage watermark.
 func (s *Server) LowWatermark() time.Time {

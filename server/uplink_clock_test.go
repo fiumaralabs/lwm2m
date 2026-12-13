@@ -45,6 +45,21 @@ func TestUplinkClockSeedStripsMonotonic(t *testing.T) {
 	}
 }
 
+func TestReceiptLowWatermarkPinsPotentialUpgrade(t *testing.T) {
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	s := New(Config{Now: func() time.Time { return now }})
+	defer s.Close()
+	at, finish := s.beginUplink()
+	defer finish()
+	watermark, ok := any(s).(interface{ ReceiptLowWatermark(time.Duration) time.Time })
+	if !ok {
+		t.Fatal("receipt-aware watermark unavailable")
+	}
+	if got := watermark.ReceiptLowWatermark(247 * time.Second); !got.Equal(at.Add(-247 * time.Second)) {
+		t.Fatalf("receipt watermark %v, want earliest upgrade %v", got, at.Add(-247*time.Second))
+	}
+}
+
 func TestUplinkClockClamp(t *testing.T) {
 	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 	s := New(Config{Now: func() time.Time { return now }})

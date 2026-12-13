@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/admission"
 )
 
 // UplinkWatermarkStore provides persisted receipt coverage bounds.
@@ -40,11 +42,19 @@ func (o Options) uplinkReceiptCoverage(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 500, "internal_error", "Unable to read receipt watermark")
 		return
 	}
+	inflightBeforeEnd := o.Server == nil
+	if o.Server != nil {
+		if at, ok := o.Server.OldestInflightUplink(); ok {
+			// An exchange accepted now may upgrade a receipt accepted up to
+			// one deduplication lifetime earlier.
+			inflightBeforeEnd = at.Add(-admission.ReceiptDedupWindow).Before(to)
+		}
+	}
 	complete, reason := false, ""
 	switch {
 	case start.IsZero() || from.Before(start):
 		reason = "before_coverage_start"
-	case to.After(mark):
+	case to.Add(admission.ReceiptDedupWindow).After(mark) || inflightBeforeEnd:
 		reason = "watermark_not_reached"
 	default:
 		found, err := gaps.ReceiptGaps(r.Context(), TenantFrom(r.Context()), from, to)

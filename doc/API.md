@@ -1248,8 +1248,15 @@ records a run-wide gap. An empty list does not prove receipt completeness.
 `devices:read`. It returns `from`, `to`, `complete`, `watermark`, and `reason`
 for the authenticated tenant. The window is `[from,to)`; receipt gaps have
 inclusive endpoints. Coverage is complete only when the interval starts at or
-later than the persisted coverage start, ends at or before the persisted
-watermark, and does not overlap a recorded gap. Reasons are
+later than the persisted coverage start, the persisted watermark reaches at
+least `to` plus the 247-second receipt deduplication window, no in-flight
+uplink can upgrade a receipt accepted before `to`, and no recorded gap overlaps
+the interval. Without the live server's in-flight state, coverage remains
+incomplete. The finality checks are evaluated at read time; persisted watermarks
+need no migration. Retransmissions after the deduplication window are new
+receipts, not back-dated upgrades. Subject to the gap limitation below, after
+coverage is complete no later receipt or upgrade has `accepted_at` inside the
+window unless a gap is recorded. Reasons are
 `before_coverage_start`, `watermark_not_reached`, `receipt_gap`, or an empty
 string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
