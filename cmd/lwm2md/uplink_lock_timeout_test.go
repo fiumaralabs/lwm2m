@@ -2,11 +2,17 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store/memory"
 )
 
 func TestUplinkLockTimeoutPublishesGap(t *testing.T) {
@@ -43,5 +49,27 @@ func TestUplinkLockTimeoutPublishesGap(t *testing.T) {
 	gaps, err := hook.bindings.ReceiptGaps(context.Background(), "default", at, at)
 	if err != nil || len(gaps) == 0 {
 		t.Fatalf("missing timeout gap: %v %v", gaps, err)
+	}
+	wm := &memory.UplinkWatermark{}
+	if err := wm.AdvanceUplinkWatermark(context.Background(), at.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := wm.AdvanceUplinkWatermark(context.Background(), at.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	keys, err := apiv1.LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x devices:read", sha256.Sum256([]byte("lwm_test_secret")))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: hook.bindings, UplinkWatermark: wm, Server: srv})
+	pathQuery := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", at.Add(-time.Second).Format(time.RFC3339Nano), at.Add(time.Second).Format(time.RFC3339Nano))
+	req := httptest.NewRequest("GET", pathQuery, nil)
+	req.Header.Set("Authorization", "Bearer lwm_test_secret")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"complete":false`) || !strings.Contains(w.Body.String(), `"reason":"receipt_gap"`) {
+		t.Fatalf("coverage after timeout: %d %s", w.Code, w.Body.String())
 	}
 }

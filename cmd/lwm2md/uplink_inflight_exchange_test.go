@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"path/filepath"
@@ -71,6 +72,59 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					seq := uint32(1)
 					msg = &server.Message{Code: codes.Content, Token: peer.token, MessageID: &mid, Observe: &seq, Format: &cf, Payload: []byte("value")}
 				}
+				var cursor string
+				var original time.Time
+				var feed func(string) struct {
+					Items []struct {
+						Kind       string    `json:"kind"`
+						AcceptedAt time.Time `json:"accepted_at"`
+					} `json:"items"`
+					Next string `json:"nextCursor"`
+				}
+				if operation == "send" && !fail {
+					identity, err := admissionIdentity("e", id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", []string{identity}); err != nil {
+						t.Fatal(err)
+					}
+					addr := ""
+					if peer.RemoteAddr() != nil {
+						addr = peer.RemoteAddr().Network() + ":" + peer.RemoteAddr().String()
+					}
+					exchange := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", peer.Binding(), addr, mid))))
+					original = time.Now().Add(-time.Second).UTC()
+					if _, err := hook.bindings.RecordUplink(context.Background(), "default", identity, exchange, "send", original); err != nil {
+						t.Fatal(err)
+					}
+					keys, err := apiv1.LoadKeys(strings.NewReader(fmt.Sprintf("key_test sha256:%x devices:read", sha256.Sum256([]byte("lwm_test_secret")))))
+					if err != nil {
+						t.Fatal(err)
+					}
+					h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: hook.bindings})
+					feed = func(path string) (page struct {
+						Items []struct {
+							Kind       string    `json:"kind"`
+							AcceptedAt time.Time `json:"accepted_at"`
+						} `json:"items"`
+						Next string `json:"nextCursor"`
+					}) {
+						req := httptest.NewRequest("GET", path, nil)
+						req.Header.Set("Authorization", "Bearer lwm_test_secret")
+						w := httptest.NewRecorder()
+						h.ServeHTTP(w, req)
+						if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil {
+							t.Fatalf("feed: %d %s", w.Code, w.Body.String())
+						}
+						return
+					}
+					p := feed("/v1/uplink-receipts")
+					if len(p.Items) != 1 || p.Items[0].Kind != "existing_admission" || p.Next == "" {
+						t.Fatalf("initial page: %+v", p)
+					}
+					cursor = p.Next
+				}
 				// Hold the real daemon lock stripe, not a recorder replacement.
 				for i := range st.uplinkLocks {
 					st.uplinkLocks[i].Lock()
@@ -84,7 +138,8 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 					}
 				}()
 				before := time.Now()
-				if err := devices.AdvanceUplinkWatermark(context.Background(), before.Add(-time.Second)); err != nil {
+				initialWatermark := before.Add(-2 * time.Second)
+				if err := devices.AdvanceUplinkWatermark(context.Background(), initialWatermark); err != nil {
 					t.Fatal(err)
 				}
 				done := make(chan struct{})
@@ -132,14 +187,18 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 				if err := devices.AdvanceUplinkWatermark(context.Background(), watermark.Add(248*time.Second)); err != nil {
 					t.Fatal(err)
 				}
-				query := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", before.Add(-time.Second).UTC().Format(time.RFC3339Nano), watermark.Add(time.Nanosecond).UTC().Format(time.RFC3339Nano))
+				from := before.Add(-time.Second)
+				if !original.IsZero() {
+					from = original.Add(-time.Nanosecond)
+				}
+				query := fmt.Sprintf("/v1/uplink-receipt-coverage?from=%s&to=%s", from.UTC().Format(time.RFC3339Nano), watermark.Add(time.Nanosecond).UTC().Format(time.RFC3339Nano))
 				checkCoverage := func(want string) {
 					t.Helper()
 					req := httptest.NewRequest("GET", query, nil)
 					req.Header.Set("Authorization", "Bearer lwm_test_secret")
 					w := httptest.NewRecorder()
 					h.ServeHTTP(w, req)
-					if w.Code != 200 || !strings.Contains(w.Body.String(), `"complete":`+want) {
+					if w.Code != 200 || !strings.Contains(w.Body.String(), `"complete":`+want) || (want == "false" && !strings.Contains(w.Body.String(), `"reason":"watermark_not_reached"`)) {
 						t.Fatalf("coverage: %d %s", w.Code, w.Body.String())
 					}
 				}
@@ -172,6 +231,12 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 				}
 				if got := srv.LowWatermark(); !got.After(watermark) {
 					t.Errorf("watermark did not advance: %v -> %v", watermark, got)
+				}
+				if cursor != "" {
+					p := feed("/v1/uplink-receipts?cursor=" + cursor)
+					if len(p.Items) != 1 || p.Items[0].Kind != "effect_completed" || !p.Items[0].AcceptedAt.Equal(original) {
+						t.Fatalf("upgraded page: %+v, original %v", p, original)
+					}
 				}
 				if !fail {
 					// The persisted watermark must also pass the dedup lifetime.

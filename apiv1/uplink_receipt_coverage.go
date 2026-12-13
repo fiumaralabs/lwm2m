@@ -42,7 +42,7 @@ func (o Options) uplinkReceiptCoverage(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 500, "internal_error", "Unable to read receipt watermark")
 		return
 	}
-	inflightBeforeEnd := false
+	inflightBeforeEnd := o.Server == nil
 	if o.Server != nil {
 		if at, ok := o.Server.OldestInflightUplink(); ok {
 			// An exchange accepted now may upgrade a receipt accepted up to
