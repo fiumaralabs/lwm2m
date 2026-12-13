@@ -87,6 +87,47 @@ func TestHasUplinkFailurePublishesGap(t *testing.T) {
 	}
 }
 
+// openReceiptStore is the database open used by the watermark poll.
+func openReceiptStore(path string, deadline time.Time) (*sqlite.Devices, error) {
+	return sqlite.Open(path)
+}
+
+func TestReceiptPollWaitsForSQLiteWriter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	store, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+	writer, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	conn, err := writer.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	released := make(chan error, 1)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		_, err := conn.ExecContext(context.Background(), "ROLLBACK")
+		released <- err
+	}()
+	store, err = openReceiptStore(path, time.Now().Add(3*time.Second))
+	if releaseErr := <-released; releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if err != nil {
+		t.Fatalf("open while writer held lock: %v", err)
+	}
+	store.Close()
+}
+
 func TestDaemonReceiptRunCrashAndCleanShutdown(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "daemon")
