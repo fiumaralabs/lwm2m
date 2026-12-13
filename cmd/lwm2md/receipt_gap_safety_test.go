@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,6 +21,8 @@ import (
 	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
+	modernsqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestPendingGapVisibleHTTP(t *testing.T) {
@@ -87,9 +90,21 @@ func TestHasUplinkFailurePublishesGap(t *testing.T) {
 	}
 }
 
-// openReceiptStore is the database open used by the watermark poll.
+func receiptBusy(err error) bool {
+	var sqliteErr *modernsqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_BUSY
+}
+
+// A schema migration can fail immediately on a read-to-write lock upgrade,
+// even with a busy timeout. Retry only SQLite contention within the poll budget.
 func openReceiptStore(path string, deadline time.Time) (*sqlite.Devices, error) {
-	return sqlite.Open(path)
+	for {
+		d, err := sqlite.Open(path)
+		if err == nil || !receiptBusy(err) || !time.Now().Before(deadline) {
+			return d, err
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 func TestReceiptPollWaitsForSQLiteWriter(t *testing.T) {
@@ -126,6 +141,36 @@ func TestReceiptPollWaitsForSQLiteWriter(t *testing.T) {
 		t.Fatalf("open while writer held lock: %v", err)
 	}
 	store.Close()
+}
+
+func TestReceiptPollOpenErrors(t *testing.T) {
+	t.Run("non-busy", func(t *testing.T) {
+		_, err := openReceiptStore(filepath.Join(t.TempDir(), "missing", "db"), time.Now().Add(time.Second))
+		if err == nil || receiptBusy(err) {
+			t.Fatalf("expected non-busy error, got %v", err)
+		}
+	})
+	t.Run("busy deadline", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "db")
+		store, err := sqlite.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store.Close()
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		if _, err = db.Exec("BEGIN IMMEDIATE"); err != nil {
+			t.Fatal(err)
+		}
+		defer db.Exec("ROLLBACK")
+		_, err = openReceiptStore(path, time.Now())
+		if !receiptBusy(err) {
+			t.Fatalf("expected busy error after deadline, got %v", err)
+		}
+	})
 }
 
 func TestDaemonReceiptRunCrashAndCleanShutdown(t *testing.T) {
@@ -170,13 +215,17 @@ func TestDaemonReceiptRunCrashAndCleanShutdown(t *testing.T) {
 	var saved time.Time
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		d, err := sqlite.Open(path)
+		d, err := openReceiptStore(path, deadline)
 		if err != nil {
 			t.Fatal(err)
 		}
 		_, saved, err = d.UplinkWatermark(context.Background())
 		d.Close()
 		if err != nil {
+			if receiptBusy(err) {
+				time.Sleep(20 * time.Millisecond)
+				continue
+			}
 			t.Fatal(err)
 		}
 		if !saved.IsZero() {
