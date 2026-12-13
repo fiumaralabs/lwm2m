@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -54,10 +55,17 @@ type Options struct {
 
 // API is the Leshan-compatible REST handler.
 type API struct {
-	opts Options
-	srv  atomic.Pointer[server.Server]
-	mux  *http.ServeMux
-	hub  hub
+	opts     Options
+	srv      atomic.Pointer[server.Server]
+	mux      *http.ServeMux
+	hub      hub
+	createMu sync.Mutex
+	creates  map[createKey]map[uint16]bool
+}
+
+type createKey struct {
+	endpoint string
+	object   uint16
 }
 
 // New returns an API with no server; call Attach before serving.
@@ -130,9 +138,10 @@ func segments(p string) []string {
 // call is one device operation: fn talks to the device, render fills the
 // type-specific fields of the response object.
 type call struct {
-	paths  []lwm2m.Path // targets, for the Security-object rule
-	fn     func(ctx context.Context) (*server.Response, error)
-	render func(resp *server.Response, j *responseJSON) error
+	paths   []lwm2m.Path // targets, for the Security-object rule
+	fn      func(ctx context.Context) (*server.Response, error)
+	render  func(resp *server.Response, j *responseJSON) error
+	cleanup func()
 }
 
 func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +267,9 @@ func reservedObject(paths []lwm2m.Path) bool {
 }
 
 func (a *API) run(w http.ResponseWriter, r *http.Request, c *call) {
+	if c.cleanup != nil {
+		defer c.cleanup()
+	}
 	if reservedObject(c.paths) {
 		writeJSON(w, newResponse(codes.Unauthorized, nil))
 		return
@@ -507,23 +519,56 @@ func (a *API) create(srv *server.Server, reg *server.Registration, r *http.Reque
 		return nil, fmt.Errorf("payload must contain an object instance")
 	}
 	iid, ok := j.id()
+	var cleanup func()
 	if !ok {
-		// Leshan lets the client pick the id; the native Create always
-		// carries it (C9), so pick the lowest one not registered.
-		// ponytail: races a concurrent create of the same object.
+		// Reserve against other in-flight ID-less Creates on this API.
+		key := createKey{reg.Endpoint, p.Object()}
+		a.createMu.Lock()
+		if a.creates == nil {
+			a.creates = make(map[createKey]map[uint16]bool)
+		}
+		if a.creates[key] == nil {
+			a.creates[key] = make(map[uint16]bool)
+		}
 		o, _ := reg.Object(p.Object())
-		for slices.Contains(o.Instances, iid) {
+		for iid < lwm2m.MaxID && (slices.Contains(o.Instances, iid) || a.creates[key][iid]) {
 			iid++
+		}
+		if iid == lwm2m.MaxID {
+			if len(a.creates[key]) == 0 {
+				delete(a.creates, key)
+			}
+			a.createMu.Unlock()
+			return nil, fmt.Errorf("no free instance ID")
+		}
+		a.creates[key][iid] = true
+		a.createMu.Unlock()
+		var once sync.Once
+		cleanup = func() {
+			once.Do(func() {
+				a.createMu.Lock()
+				defer a.createMu.Unlock()
+				delete(a.creates[key], iid)
+				if len(a.creates[key]) == 0 {
+					delete(a.creates, key)
+				}
+			})
 		}
 	}
 	inst := p.Append(iid)
 	nodes, err := j.nodes(inst)
 	if err != nil {
+		if cleanup != nil {
+			cleanup()
+		}
 		return nil, err
 	}
 	f := formatParam(r.URL.Query().Get("format"))
-	return &call{paths: []lwm2m.Path{p},
+	return &call{paths: []lwm2m.Path{p}, cleanup: cleanup,
 		fn: func(ctx context.Context) (*server.Response, error) {
+			if cleanup != nil {
+				defer cleanup()
+			}
 			return srv.CreateLeshanJSON(ctx, reg.Endpoint, p, nodes, f)
 		},
 		render: func(resp *server.Response, j *responseJSON) error {
