@@ -22,7 +22,9 @@ func TestRawWriteRegistrationLifetime(t *testing.T) {
 		{"zero", "/1/0/1", "/1/0/1", 0, false, 0},
 		{"rejected", "/1/0/1", "/1/0/1", 30, true, 600 * time.Second},
 		{"other instance", "/1/1/1", "/1/1/1", 30, false, 600 * time.Second},
-		{"multiple instances", "/1/0/1", "/1/0/1", 30, false, 600 * time.Second},
+		{"multiple instances", "/1/0/1", "/1/0/1", 30, false, 30 * time.Second},
+		{"single foreign instance", "/1/1/1", "/1/1/1", 30, false, 600 * time.Second},
+		{"multiple foreign instance", "/1/1/1", "/1/1/1", 30, false, 600 * time.Second},
 		{"no instances", "/1/0/1", "/1/0/1", 30, false, 600 * time.Second},
 		{"negative", "/1/0/1", "/1/0/1", -1, false, 600 * time.Second},
 		{"overflow", "/1/0/1", "/1/0/1", 1 << 32, false, 600 * time.Second},
@@ -30,12 +32,15 @@ func TestRawWriteRegistrationLifetime(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, func(c *server.Config) { c.ShortServerID = 1 })
 			c := h.device(testclient.Config{Endpoint: "raw-lifetime", Lifetime: 600})
-			if tc.name == "multiple instances" {
+			if tc.name == "multiple instances" || tc.name == "multiple foreign instance" || tc.name == "single foreign instance" {
 				c.Set(p("/1/1/0"), lwm2m.Integer(2))
 				c.Set(p("/1/1/1"), lwm2m.Integer(600))
 			}
 			if tc.name == "no instances" {
 				r, err := c.RegisterRaw(h.ctx, c.RegisterQuery(), []byte("</1>,</3/0>"), true)
+				mustCode(t, r, err, "2.01")
+			} else if tc.name == "single foreign instance" {
+				r, err := c.RegisterRaw(h.ctx, c.RegisterQuery(), []byte("</1/1>,</3/0>"), true)
 				mustCode(t, r, err, "2.01")
 			} else {
 				mustCode(mustRegister(h, c))
