@@ -118,4 +118,17 @@ func testReceiptCommitRace(t *testing.T, seed, failFlush bool) {
 	if err != nil || len(gaps) == 0 {
 		t.Fatalf("receipt committed after failure without carrying failure gap: %+v, %v", gaps, err)
 	}
+	// Verify the late gap is durable, not merely visible in the in-memory snapshot.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteBindingStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	gaps, err = reopened.ReceiptGaps(ctx, "b", failedAt, failedAt)
+	if err != nil || len(gaps) == 0 {
+		t.Fatalf("late gap lost after reopening: %+v, %v", gaps, err)
+	}
 }
