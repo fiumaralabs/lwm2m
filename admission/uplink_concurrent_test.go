@@ -3,11 +3,16 @@ package admission
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"net/url"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 func TestUplinkReceiptsConcurrentExternalWriter(t *testing.T) {
@@ -21,15 +26,13 @@ func TestUplinkReceiptsConcurrentExternalWriter(t *testing.T) {
 	if err := s.GrandfatherIdentities(ctx, "tenant", []string{"id"}); err != nil {
 		t.Fatal(err)
 	}
-	other, err := sql.Open("sqlite", path)
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout%285000%29"}
+	other, err := sql.Open("sqlite", dsn.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer other.Close()
 	other.SetMaxOpenConns(1)
-	if _, err := other.Exec(`PRAGMA busy_timeout=5000`); err != nil {
-		t.Fatal(err)
-	}
 	if _, err := other.Exec(`CREATE TABLE competing_writes (n INTEGER)`); err != nil {
 		t.Fatal(err)
 	}
@@ -41,9 +44,19 @@ func TestUplinkReceiptsConcurrentExternalWriter(t *testing.T) {
 		defer wg.Done()
 		<-start
 		for i := 0; i < 200; i++ {
-			if _, err := other.Exec(`INSERT INTO competing_writes VALUES (?)`, i); err != nil {
-				errs <- err
-				return
+			// Busy handlers are not fair. Give the simulated external process a
+			// bounded retry when the store repeatedly reacquires the write lock.
+			for attempt := 0; ; attempt++ {
+				_, err := other.Exec(`INSERT INTO competing_writes VALUES (?)`, i)
+				if err == nil {
+					break
+				}
+				var sqliteErr *sqlite.Error
+				if attempt >= 10 || !errors.As(err, &sqliteErr) || sqliteErr.Code()&0xff != sqlite3.SQLITE_BUSY {
+					errs <- fmt.Errorf("external writer i=%d: %w", i, err)
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
 		}
 	}()
@@ -53,11 +66,11 @@ func TestUplinkReceiptsConcurrentExternalWriter(t *testing.T) {
 		for i := 0; i < 200; i++ {
 			fresh, err := s.RecordCompletedUplink(ctx, "tenant", "id", fmt.Sprint(i), "notify", time.Now())
 			if err != nil {
-				errs <- err
+				errs <- fmt.Errorf("store RecordCompletedUplink i=%d: %w", i, err)
 				return
 			}
 			if !fresh {
-				errs <- fmt.Errorf("receipt %d not fresh", i)
+				errs <- fmt.Errorf("store RecordCompletedUplink i=%d: receipt not fresh", i)
 				return
 			}
 		}

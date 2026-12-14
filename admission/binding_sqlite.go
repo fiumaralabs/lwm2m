@@ -25,15 +25,20 @@ type SQLiteBindingStore struct {
 }
 
 func OpenSQLiteBindingStore(path string) (*SQLiteBindingStore, error) {
-	db, err := sql.Open("sqlite", path)
+	// The pragma must be applied on every new physical connection, not just
+	// the connection used while initializing the store.
+	separator := "?"
+	if strings.Contains(path, "?") {
+		separator = "&"
+	}
+	if path == "" {
+		path = "file:"
+	}
+	db, err := sql.Open("sqlite", path+separator+"_pragma=busy_timeout%285000%29")
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err = db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
-		db.Close()
-		return nil, err
-	}
 	s, err := NewSQLiteBindingStoreDB(db)
 	if err != nil {
 		db.Close()
