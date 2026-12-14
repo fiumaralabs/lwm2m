@@ -232,7 +232,7 @@ Legend:
 | 1.1-int-661 (6.6.4.7) | Extended Observation of Device | 1.1 | n/a | **Placeholder** | none | none | | no |
 | 1.1-int-670 (6.6.4.8) | Device: Create Multiple Resource Instances | 1.1 | n/a | **Placeholder** | none | none | | no |
 | 1.1-int-680 (6.6.4.9) | Device: Create Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `POST /3` (Create) | **4.05 Method Not Allowed** | DM-09, GEN-06 | TestETSDeviceCreateRejected (server exchange; scripted client) |
-| 1.1-int-685 (6.6.4.10) | Device: Delete Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `DELETE /3/0` | **4.05** | DM-10 | no |
+| 1.1-int-685 (6.6.4.10) | Device: Delete Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `DELETE /3/0` | **4.05** | DM-10 | TestETSDeviceDeleteRefusedLocally (server rejects locally; client 4.05 not exercised) |
 | 1.1-int-701 (6.6.5.1) | Conn. Monitoring: read | 1.1 (≥1.0) | S, C | C.5 | 1. `GET /4/0` | 2.05 with mandatory 0, 1, 2, 4 plus optional resources, values per TS | DM-02, OBJ (/4) | no |
 | 1.1-int-705 (6.6.5.2) | Conn. Monitoring: set writable | 1.1 | n/a | "There is no writable resources" | none | none | | no |
 | 1.1-int-710 (6.6.5.3) | Conn. Monitoring: basic observation | 1.1 (≥1.0) | S, C | C.5 | 1. WA `PUT /4/0?pmin=2&pmax=10`. 2. Observe `/4/0`. 3. Notify | WA received and 2.04. Observe 2.05 with initial values. Notifications per pmin/pmax with updated values | OBS-01, OBS-04, DM-07 | no |
