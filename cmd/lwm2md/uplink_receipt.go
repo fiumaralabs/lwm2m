@@ -5,15 +5,113 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/obs"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store/memory"
 )
+
+type memoryReceiptRegistrations struct {
+	server.Store
+	pending   memory.Devices
+	mu        sync.Mutex
+	completed map[[32]byte]time.Time
+	locks     [64]sync.Mutex
+}
+
+func newMemoryReceiptRegistrations(regs server.Store) *memoryReceiptRegistrations {
+	return &memoryReceiptRegistrations{Store: regs, completed: make(map[[32]byte]time.Time)}
+}
+
+func (s *memoryReceiptRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, op string, at time.Time, effect func() error) (bool, error) {
+	fresh, err, _ := s.ProcessUplinkKeyed(reg, peer, m, op, at, func(string) error { return effect() })
+	return fresh, err
+}
+
+func (s *memoryReceiptRegistrations) ProcessUplinkKeyed(reg *server.Registration, peer server.Peer, m *server.Message, op string, at time.Time, effect func(string) error) (bool, error, string) {
+	if !peer.Identity().Secure() {
+		if err := effect(""); err != nil {
+			return true, err, "error"
+		}
+		return true, nil, "skipped"
+	}
+	id, err := admissionIdentity(reg.Endpoint, peer.Identity())
+	if err != nil {
+		return false, err, "error"
+	}
+	exchange := ""
+	if m.MessageID != nil {
+		addr := ""
+		if peer.RemoteAddr() != nil {
+			addr = peer.RemoteAddr().Network() + ":" + peer.RemoteAddr().String()
+		}
+		exchange = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", peer.Binding(), addr, *m.MessageID))))
+	}
+	key := sha256.Sum256([]byte(id + "/" + exchange))
+	lock := &s.locks[int(key[0])%len(s.locks)]
+	lock.Lock()
+	defer lock.Unlock()
+	fresh, outcome := true, "recorded"
+	process := func() error {
+		s.mu.Lock()
+		for k, accepted := range s.completed {
+			if !accepted.After(at.Add(-247 * time.Second)) {
+				delete(s.completed, k)
+			}
+		}
+		_, seen := s.completed[key]
+		s.mu.Unlock()
+		if exchange != "" && seen {
+			fresh, outcome = false, "duplicate"
+			return nil
+		}
+		accepted := at
+		receiptKey := ""
+		if exchange != "" && op == "notify" {
+			var err error
+			accepted, err = s.pending.PendingUplink(context.Background(), "default", id, exchange, at)
+			if err != nil {
+				return err
+			}
+			receiptKey = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d", "default", id, exchange, accepted.UnixNano()))))
+		}
+		if err := effect(receiptKey); err != nil {
+			outcome = "error"
+			return err
+		}
+		if exchange != "" {
+			s.mu.Lock()
+			s.completed[key] = accepted
+			s.mu.Unlock()
+			if op == "notify" {
+				return s.pending.CompletePendingUplink(context.Background(), "default", id, exchange, accepted)
+			}
+		}
+		return nil
+	}
+	if guarded, ok := peer.(server.GuardedPeer); ok {
+		err = guarded.Guard(process)
+	} else {
+		err = process()
+	}
+	if err != nil {
+		outcome = "error"
+	}
+	return fresh, err, outcome
+}
 
 type pendingUplink struct {
 	key string
 	at  time.Time
+}
+
+func (s *admittingRegistrations) pendingReceiptStore() pendingReceiptStore {
+	if s.pendingReceipts != nil {
+		return s.pendingReceipts
+	}
+	return s.Registrations
 }
 
 func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error) {
@@ -106,7 +204,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		var accepted time.Time
 		if exchange != "" && operation == "notify" {
 			var err error
-			accepted, err = s.Registrations.PendingUplink(ctx, "default", id, exchange, at)
+			accepted, err = s.pendingReceiptStore().PendingUplink(ctx, "default", id, exchange, at)
 			if err != nil {
 				return fmt.Errorf("admission: persist pending uplink receipt: %w", err)
 			}
@@ -135,7 +233,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 				outcome = "duplicate"
 			}
 			if exchange != "" && operation == "notify" {
-				if err := s.Registrations.CompletePendingUplink(ctx, "default", id, exchange, accepted); err != nil {
+				if err := s.pendingReceiptStore().CompletePendingUplink(ctx, "default", id, exchange, accepted); err != nil {
 					return fmt.Errorf("admission: remove completed pending receipt: %w", err)
 				}
 			}

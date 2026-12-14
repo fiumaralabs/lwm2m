@@ -114,6 +114,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if len(stores) > 0 {
 		devices = stores[0]
 	}
+	if cfg.Store == nil {
+		cfg.Store = server.NewMemoryStore()
+	}
+	if _, memoryMode := devices.(*memory.Devices); memoryMode {
+		if registrations, ok := cfg.Store.(*server.MemoryStore); ok {
+			cfg.Store = newMemoryReceiptRegistrations(registrations)
+		}
+	}
 	if cfg.Security == nil {
 		switch d := devices.(type) {
 		case *memory.Devices:
@@ -185,7 +193,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	onEvent := cfg.OnEvent
 	var deviceEvents func(server.Event)
+	// The optional callback permits tests to inject persistence failures before effects.
+	beforeNotificationPersist := cfg.OnNotificationPersist
 	cfg.OnNotificationPersist = func(n server.Notification) error {
+		if beforeNotificationPersist != nil {
+			if err := beforeNotificationPersist(n); err != nil {
+				return err
+			}
+		}
 		return observations.PersistNotification(n)
 	}
 	cfg.OnSendPersist = func(sent server.SendReceived) error {
