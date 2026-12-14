@@ -1208,19 +1208,24 @@ A datagram MID (including zero) with a persisted receipt is deduplicated for
 identity and transport peer. Reuse after that boundary creates a new receipt;
 bindings without MIDs do not use this deduplication. The daemon's effect
 recorder checks for a receipt,
-runs the Send or Notify effect, then attempts to record the receipt. A receipt
-lookup or write failure is logged and increments the process-local
-`lwm2m_admission_receipt_persist_failures_total` counter; the effect still runs
-and the message can be accepted without a receipt. Receipts can therefore
-undercount accepted messages. A retry after an effect but before its receipt is
-committed can repeat the effect, including after a crash. Older
+runs the Send or Notify effect, then attempts to record the receipt. On a
+lookup failure, it permits the effect only after persisting a gap; failure to
+persist the gap rejects the operation before the effect. A completed-receipt
+write failure occurs after the effect and returns an error, so the effect can
+have run without a receipt. The process-local
+`lwm2m_admission_receipt_persist_failures_total` counter tracks persistence
+failures. Receipts can therefore undercount effects. A retry after an effect
+but before its receipt is committed can repeat the effect, including after a crash. Older
 `existing_admission` receipts do not prove an effect ran: a retransmission
 replays the effect and records an `effect_completed` receipt. This can repeat
 effects that had already run under the older ordering.
 
 The separate `RecordUplink` path retries receipt writes at most three times with
 a five-second SQLite context. On failure it rejects Send with Service Unavailable
-and allows Notify without a receipt. SQLite `RecordUplink` checks the context
+and allows Notify without a receipt. Recovery of a write-failure gap earlier
+than the run start minus the deduplication window, without a prior durable run
+advance, is not guaranteed ([#618](https://github.com/fiumaralabs/lwm2m/issues/618)).
+SQLite `RecordUplink` checks the context
 while waiting for its mutex and after acquiring it. Neither this context nor the
 effect recorder's context bounds the entire handler, including its earlier lock
 wait. Notify's CoAP acknowledgement may precede receipt persistence.
@@ -1262,11 +1267,15 @@ window unless a gap is recorded. Reasons are
 string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
 lag the latest completed uplink. It survives restart and never moves backwards.
-Coverage reflects recorded gaps only. A receipt-write failure can publish a
-pending gap outside the clean-close barrier; its shutdown interleaving is not
-verified. Notify with a MID, pending-receipt cleanup, ordinary-time lock
-timeout, and concurrent gap publication include restart interleavings not yet verified (see
-[#601](https://github.com/fiumaralabs/lwm2m/issues/601)). Coverage is not a
+Coverage reflects recorded gaps only. Close/reopen tests cover Notify with a
+MID for lookup, effect, completed-receipt write and pending-cleanup failures;
+they also cover ordinary-time lock timeout and gap publication before and after
+a concurrent commit snapshot. These tests are not exhaustive crash proofs.
+Receipt-write failure publication before clean close is tested with a previously
+advanced run, and a write started after clean close is rejected. Without that
+prior advance, a failure gap earlier than the run start minus the deduplication
+window can be lost on recovery ([#618](https://github.com/fiumaralabs/lwm2m/issues/618));
+the reachable producer paths are still under investigation. Coverage is not a
 standalone guarantee of complete accepted-effect coverage.
 
 The rest of this appendix describes the proposed contract, not a claim that
