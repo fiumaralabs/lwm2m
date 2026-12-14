@@ -11,6 +11,16 @@ import (
 )
 
 func TestUplinkTimeoutEarlierIntervalSurvivesUncleanRestart(t *testing.T) {
+	testUplinkTimeoutEarlierIntervalSurvivesUncleanRestart(t, "send", &server.Message{})
+}
+
+func TestNotifyMIDLockTimeoutEarlierIntervalSurvivesUncleanRestart(t *testing.T) {
+	mid := uint16(42)
+	testUplinkTimeoutEarlierIntervalSurvivesUncleanRestart(t, "notify", &server.Message{MessageID: &mid})
+}
+
+func testUplinkTimeoutEarlierIntervalSurvivesUncleanRestart(t *testing.T, operation string, message *server.Message) {
+	t.Helper()
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "db")
 	hook, err := buildAdmissionHook(admissionSettings{URL: "https://example.com/v1/admission-decisions", Timeout: time.Second, RequestKeyRef: "request", ResponseKeyRef: "response"}, "sqlite:"+path)
@@ -26,7 +36,7 @@ func TestUplinkTimeoutEarlierIntervalSurvivesUncleanRestart(t *testing.T) {
 	}
 	at := time.Now().UTC().Add(-time.Hour)
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
-	_, err, _ = st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{}, "send", at, func() error { t.Error("effect ran"); return nil })
+	_, err, _ = st.ProcessUplinkDetailed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, message, operation, at, func() error { t.Error("effect ran"); return nil })
 	for i := range st.uplinkLocks {
 		st.uplinkLocks[i].Unlock()
 	}

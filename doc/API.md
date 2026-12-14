@@ -1222,10 +1222,8 @@ effects that had already run under the older ordering.
 
 The separate `RecordUplink` path retries receipt writes at most three times with
 a five-second SQLite context. On failure it rejects Send with Service Unavailable
-and allows Notify without a receipt. Recovery of a write-failure gap earlier
-than the run start minus the deduplication window, without a prior durable run
-advance, is not guaranteed ([#618](https://github.com/fiumaralabs/lwm2m/issues/618)).
-SQLite `RecordUplink` checks the context
+and returns an error for Notify without applying its effect. Receipt writes
+before the recoverable run range are rejected. SQLite `RecordUplink` checks the context
 while waiting for its mutex and after acquiring it. Neither this context nor the
 effect recorder's context bounds the entire handler, including its earlier lock
 wait. Notify's CoAP acknowledgement may precede receipt persistence.
@@ -1268,18 +1266,20 @@ string when complete. The validation and 31-day limit match the gaps endpoint.
 Unsupported stores return 404. The watermark is persisted periodically and may
 lag the latest completed uplink. It survives restart and never moves backwards.
 Coverage reflects recorded gaps only. Close/reopen tests cover Notify with a
-MID for lookup, effect, completed-receipt write and pending-cleanup failures;
-they also cover ordinary-time lock timeout and gap publication before and after
-a concurrent commit snapshot. These tests are not exhaustive crash proofs.
+MID for lookup, effect, completed-receipt write, pending-cleanup failures and
+lock timeout; they also cover gap publication before and after a concurrent
+commit snapshot. These tests are not exhaustive crash proofs.
 Receipt-write failure publication before clean close is tested with a previously
 advanced run, and a write started after clean close is rejected. Receipt writes
 before the durable run start less the deduplication window are rejected when
 the run can be inspected; failure to acquire the store lock may still publish
 an in-memory gap alongside an error. Callers must not apply or acknowledge an
 effect on that error. The secure daemon advances its run before applying an
-effect, and legacy Notify rejects a recorder error. These tests are not a proof
-of every caller or crash ordering. Coverage is not a standalone guarantee of
-complete accepted-effect coverage.
+effect, and legacy Notify rejects a recorder error. A custom caller that applies
+an effect after a receipt-write lock error can lose its in-memory-only gap across
+an unclean restart. Such callers remain outside the coverage guarantee; see
+[#588](https://github.com/fiumaralabs/lwm2m/issues/588). These tests do not prove
+every crash ordering.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
