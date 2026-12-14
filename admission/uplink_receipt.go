@@ -208,7 +208,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS admission_receipt_upgrade_cursors (tenant_id TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (tenant_id,id))`); err != nil {
 				return false, err
 			}
-			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at) SELECT tenant_id,identity_id,exchange_key,operation,CASE WHEN ? THEN ? ELSE accepted_at END,'effect_completed',CASE WHEN ? THEN ? ELSE NULL END FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, separateFirst, at.UnixNano(), separateFirst, firstAccepted.UnixNano(), tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano())
+			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id) SELECT tenant_id,identity_id,exchange_key,operation,CASE WHEN ? THEN ? ELSE accepted_at END,'effect_completed',CASE WHEN ? THEN ? ELSE NULL END,receipt_id FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, separateFirst, at.UnixNano(), separateFirst, firstAccepted.UnixNano(), tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano())
 			if err != nil {
 				return false, err
 			}
@@ -228,7 +228,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at) VALUES (?,?,?,?,?,?,?)`, tenant, identity, exchange, operation, at.UnixNano(), kind, firstAccepted.UnixNano())
+	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id) VALUES (?,?,?,?,?,?,?,lower(hex(randomblob(16))))`, tenant, identity, exchange, operation, at.UnixNano(), kind, firstAccepted.UnixNano())
 	if err != nil {
 		return false, err
 	}
