@@ -1208,12 +1208,14 @@ A datagram MID (including zero) with a persisted receipt is deduplicated for
 identity and transport peer. Reuse after that boundary creates a new receipt;
 bindings without MIDs do not use this deduplication. The daemon's effect
 recorder checks for a receipt,
-runs the Send or Notify effect, then attempts to record the receipt. A receipt
-lookup or write failure is logged and increments the process-local
-`lwm2m_admission_receipt_persist_failures_total` counter; the effect still runs
-and the message can be accepted without a receipt. Receipts can therefore
-undercount accepted messages. A retry after an effect but before its receipt is
-committed can repeat the effect, including after a crash. Older
+runs the Send or Notify effect, then attempts to record the receipt. On a
+lookup failure, it permits the effect only after persisting a gap; failure to
+persist the gap rejects the operation before the effect. A completed-receipt
+write failure occurs after the effect and returns an error, so the effect can
+have run without a receipt. The process-local
+`lwm2m_admission_receipt_persist_failures_total` counter tracks persistence
+failures. Receipts can therefore undercount effects. A retry after an effect
+but before its receipt is committed can repeat the effect, including after a crash. Older
 `existing_admission` receipts do not prove an effect ran: a retransmission
 replays the effect and records an `effect_completed` receipt. This can repeat
 effects that had already run under the older ordering.
