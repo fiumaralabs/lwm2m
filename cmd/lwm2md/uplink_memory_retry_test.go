@@ -7,8 +7,11 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
+	"github.com/fiumaralabs/lwm2m/apiv1"
+	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/link"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store/memory"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
@@ -17,17 +20,18 @@ func TestMemoryNotifyFailureRetryAndExpiry(t *testing.T) {
 	id := server.Identity{Mode: server.ModePSK, PSKIdentity: "test-id"}
 	regs := server.NewMemoryStore()
 	regs.Add(&server.Registration{ID: "r", Endpoint: "e", Version: "1.1", Identity: id, LastUpdate: now, Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
-	wrapped := newMemoryReceiptRegistrations(regs)
 	var keys []string
 	fail := true
-	srv := server.New(server.Config{Store: wrapped, Now: func() time.Time { return now }, OnNotificationPersist: func(n server.Notification) error {
+	srv, _, executor, dispatcher := newDaemon(server.Config{Store: regs, Now: func() time.Time { return now }, OnNotificationPersist: func(n server.Notification) error {
 		keys = append(keys, n.ReceiptKey)
 		if fail {
 			return errors.New("injected persistence failure")
 		}
 		return nil
-	}})
+	}}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, &memory.Devices{})
 	defer srv.Close()
+	defer executor.Close()
+	defer dispatcher.Close()
 	peer := &observeRecoveryPeer{receiptPeer: receiptPeer{id: id}}
 	resp, after := srv.HandleUplink(peer, &server.Message{Code: codes.POST, Path: "/rd/r", Query: []string{"lt=3600"}})
 	if after != nil {

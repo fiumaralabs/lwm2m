@@ -193,7 +193,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	onEvent := cfg.OnEvent
 	var deviceEvents func(server.Event)
+	// The optional callback permits tests to inject persistence failures before effects.
+	beforeNotificationPersist := cfg.OnNotificationPersist
 	cfg.OnNotificationPersist = func(n server.Notification) error {
+		if beforeNotificationPersist != nil {
+			if err := beforeNotificationPersist(n); err != nil {
+				return err
+			}
+		}
 		return observations.PersistNotification(n)
 	}
 	cfg.OnSendPersist = func(sent server.SendReceived) error {
