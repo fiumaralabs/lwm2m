@@ -114,6 +114,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if len(stores) > 0 {
 		devices = stores[0]
 	}
+	if cfg.Store == nil {
+		cfg.Store = server.NewMemoryStore()
+	}
+	if _, memoryMode := devices.(*memory.Devices); memoryMode {
+		if registrations, ok := cfg.Store.(*server.MemoryStore); ok {
+			cfg.Store = newMemoryReceiptRegistrations(registrations)
+		}
+	}
 	if cfg.Security == nil {
 		switch d := devices.(type) {
 		case *memory.Devices:
