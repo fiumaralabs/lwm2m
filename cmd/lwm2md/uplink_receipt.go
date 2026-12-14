@@ -16,6 +16,13 @@ type pendingUplink struct {
 	at  time.Time
 }
 
+func (s *admittingRegistrations) pendingReceiptStore() pendingReceiptStore {
+	if s.pendingReceipts != nil {
+		return s.pendingReceipts
+	}
+	return s.Registrations
+}
+
 func (s *admittingRegistrations) ProcessUplink(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func() error) (bool, error) {
 	fresh, err, _ := s.ProcessUplinkDetailed(reg, peer, m, operation, at, effect)
 	return fresh, err
@@ -106,7 +113,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		var accepted time.Time
 		if exchange != "" && operation == "notify" {
 			var err error
-			accepted, err = s.Registrations.PendingUplink(ctx, "default", id, exchange, at)
+			accepted, err = s.pendingReceiptStore().PendingUplink(ctx, "default", id, exchange, at)
 			if err != nil {
 				return fmt.Errorf("admission: persist pending uplink receipt: %w", err)
 			}
@@ -135,7 +142,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 				outcome = "duplicate"
 			}
 			if exchange != "" && operation == "notify" {
-				if err := s.Registrations.CompletePendingUplink(ctx, "default", id, exchange, accepted); err != nil {
+				if err := s.pendingReceiptStore().CompletePendingUplink(ctx, "default", id, exchange, accepted); err != nil {
 					return fmt.Errorf("admission: remove completed pending receipt: %w", err)
 				}
 			}
