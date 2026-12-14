@@ -1222,7 +1222,10 @@ effects that had already run under the older ordering.
 
 The separate `RecordUplink` path retries receipt writes at most three times with
 a five-second SQLite context. On failure it rejects Send with Service Unavailable
-and allows Notify without a receipt. SQLite `RecordUplink` checks the context
+and allows Notify without a receipt. Recovery of a write-failure gap earlier
+than the run start minus the deduplication window, without a prior durable run
+advance, is not guaranteed ([#618](https://github.com/fiumaralabs/lwm2m/issues/618)).
+SQLite `RecordUplink` checks the context
 while waiting for its mutex and after acquiring it. Neither this context nor the
 effect recorder's context bounds the entire handler, including its earlier lock
 wait. Notify's CoAP acknowledgement may precede receipt persistence.
@@ -1268,9 +1271,11 @@ Coverage reflects recorded gaps only. Close/reopen tests cover Notify with a
 MID for lookup, effect, completed-receipt write and pending-cleanup failures;
 they also cover ordinary-time lock timeout and gap publication before and after
 a concurrent commit snapshot. These tests are not exhaustive crash proofs.
-Receipt-write failure can publish a pending gap outside the clean-close barrier;
-shutdown orderings beyond the tested in-flight close refusal remain unverified
-([#601](https://github.com/fiumaralabs/lwm2m/issues/601)). Coverage is not a
+Receipt-write failure publication before clean close is tested with a previously
+advanced run, and a write started after clean close is rejected. Without that
+prior advance, a failure gap earlier than the run start minus the deduplication
+window can be lost on recovery ([#618](https://github.com/fiumaralabs/lwm2m/issues/618));
+the reachable producer paths are still under investigation. Coverage is not a
 standalone guarantee of complete accepted-effect coverage.
 
 The rest of this appendix describes the proposed contract, not a claim that
