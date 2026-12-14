@@ -1279,7 +1279,8 @@ effect, and legacy Notify rejects a recorder error. A custom caller that applies
 an effect after a receipt-write lock error can lose its in-memory-only gap across
 an unclean restart. Such callers remain outside the coverage guarantee; see
 [#588](https://github.com/fiumaralabs/lwm2m/issues/588). These tests do not prove
-every crash ordering.
+every crash ordering; coverage is not a standalone guarantee of complete
+accepted-effect coverage.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in
