@@ -65,7 +65,6 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - EST's router mounts only the default `/.well-known/est` routes (no ArbitraryLabel routing, no `/.well-known/core` discovery); the handler itself accepts a label (`security/est/est.go:156`, `security/est/est.go:348`).
 - Leshan API:
   - Registration `objectLinks` are rebuilt from the parsed list instead of echoed (`leshanapi/json.go:467`).
-  - Deleting security info does not evict the registration (use `Server.RevokeSecurity`, `leshanapi/leshanapi.go:670`).
   - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:650`).
   - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
 
