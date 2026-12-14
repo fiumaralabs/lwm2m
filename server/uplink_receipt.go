@@ -1,9 +1,6 @@
 package server
 
-import (
-	"log"
-	"time"
-)
+import "time"
 
 // UplinkRecorder is optional: ordinary stores do not enable receipt accounting.
 // A false result means an already durably accepted datagram retransmission.
@@ -60,8 +57,7 @@ func (s *Server) processUplink(completion *UplinkCompletion, reg *Registration, 
 	}
 	setCompletion(completion, outcome)
 	if err != nil {
-		log.Printf("uplink receipt failed; applying effect: %v", err)
-		return legacyEffect()
+		return err
 	}
 	if fresh {
 		return legacyEffect()
