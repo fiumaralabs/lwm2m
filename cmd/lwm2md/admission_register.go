@@ -23,8 +23,14 @@ type pendingRegister struct {
 	at time.Time
 }
 
+type pendingReceiptStore interface {
+	PendingUplink(context.Context, string, string, string, time.Time) (time.Time, error)
+	CompletePendingUplink(context.Context, string, string, string, time.Time) error
+}
+
 type admittingRegistrations struct {
 	*sqlite.Registrations
+	pendingReceipts  pendingReceiptStore
 	hook             *admissionHook
 	mu               sync.Mutex
 	uplinkLocks      [64]sync.Mutex
@@ -46,7 +52,7 @@ func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admiss
 			identities = append(identities, id)
 		}
 	}
-	s := &admittingRegistrations{Registrations: registrations, hook: hook, restoredNoSec: nosec}
+	s := &admittingRegistrations{Registrations: registrations, pendingReceipts: registrations, hook: hook, restoredNoSec: nosec}
 	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", identities); err != nil {
 		log.Printf("admission: could not persist restored identities: %v", err)
 		s.restoredFallback = make(map[string]struct{}, len(identities))
