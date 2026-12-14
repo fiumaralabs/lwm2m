@@ -224,14 +224,14 @@ Legend:
 | 1.1-int-566 (6.6.2.6) | Delete Object Instance (/1) | 1.1 | n/a | **Placeholder** | none | none | | no |
 | (6.6.3) | Access Control Object [600-649] | | | **No cases** | | | | |
 | 1.1-int-651 (6.6.4.1) | Device: Check Access to Resources | 1.1 (≥1.0) | S, C | C.6. S saved initial `/3/0` | 1. `POST /3/0` TLV 651-SetOfValues: `C4 0D 51 82 42 8F` (/3/0/13=1367491215), `C6 0E 2B 30 32 3A 30 30` (/3/0/14="+02:00"), `C8 0F 0C 45 75 72 6F 70 65 2F 50 61 72 69 73` (/3/0/15="Europe/Paris"; the JSON form says "[Europe/Paris]"). 2. `GET /3/0`. 3. `PUT /3/0` with the saved values. 4. `GET /3/0` | 2.04, 2.05, 2.04, 2.05. Values match 651 ("step 3"), then the initial values ("step 7, C.3", **[ETS erratum]**) | DM-05, FMT-04, DT-01 | no |
-| 1.1-int-652 (6.6.4.2) | Query firmware version | 1.1 (≥1.0) | S, C | C.6 | 1. `GET /3/0/3` | 2.05, client-preferred format | DM-02 | no |
+| 1.1-int-652 (6.6.4.2) | Query firmware version | 1.1 (≥1.0) | S, C | C.6 | 1. `GET /3/0/3` | 2.05, client-preferred format | DM-02 | TestETSDeviceFirmwareRead (server exchange; test client) |
 | 1.1-int-655 (6.6.4.3) | Reboot capability | 1.1 | n/a | **Delegated** = int-241 | none | none | | (int_241) |
 | 1.1-int-656 (6.6.4.4) | Factory Reset | 1.1 | n/a | **Placeholder** (only if the client can bootstrap, Core §5.2.3) | none | none | | no |
 | 1.1-int-657 (6.6.4.5) | Error Code functionality | 1.1 | n/a | **Placeholder** | none | none | | no |
 | 1.1-int-660 (6.6.4.6) | Basic Observation of Device | 1.1 | n/a | **Delegated** = int-301 | none | none | | (int_301) |
 | 1.1-int-661 (6.6.4.7) | Extended Observation of Device | 1.1 | n/a | **Placeholder** | none | none | | no |
 | 1.1-int-670 (6.6.4.8) | Device: Create Multiple Resource Instances | 1.1 | n/a | **Placeholder** | none | none | | no |
-| 1.1-int-680 (6.6.4.9) | Device: Create Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `POST /3` (Create) | **4.05 Method Not Allowed** | DM-09, GEN-06 | no |
+| 1.1-int-680 (6.6.4.9) | Device: Create Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `POST /3` (Create) | **4.05 Method Not Allowed** | DM-09, GEN-06 | TestETSDeviceCreateRejected (server exchange; scripted client) |
 | 1.1-int-685 (6.6.4.10) | Device: Delete Object Instance | 1.1 (≥1.0) | C, S | C.1 | 1. `DELETE /3/0` | **4.05** | DM-10 | no |
 | 1.1-int-701 (6.6.5.1) | Conn. Monitoring: read | 1.1 (≥1.0) | S, C | C.5 | 1. `GET /4/0` | 2.05 with mandatory 0, 1, 2, 4 plus optional resources, values per TS | DM-02, OBJ (/4) | no |
 | 1.1-int-705 (6.6.5.2) | Conn. Monitoring: set writable | 1.1 | n/a | "There is no writable resources" | none | none | | no |
