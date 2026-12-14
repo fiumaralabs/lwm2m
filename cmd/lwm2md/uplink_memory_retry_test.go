@@ -49,8 +49,8 @@ func TestMemoryNotifyFailureRetryAndExpiry(t *testing.T) {
 	var outcomes []string
 	srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
 	defer srv.SetUplinkCompletionHookForTest(nil)
-	if err := srv.AcceptNotification(peer, msg); err != nil {
-		t.Fatal(err)
+	if err := srv.AcceptNotification(peer, msg); err == nil {
+		t.Fatal("expected persistence failure")
 	}
 	fail = false
 	now = now.Add(time.Second)
@@ -80,8 +80,8 @@ func TestMemoryNotifyFailureRetryAndExpiry(t *testing.T) {
 	mid++
 	seq++
 	fail = true
-	if err := srv.AcceptNotification(peer, msg); err != nil {
-		t.Fatal(err)
+	if err := srv.AcceptNotification(peer, msg); err == nil {
+		t.Fatal("expected persistence failure")
 	}
 	staleKey := keys[len(keys)-1]
 	now = now.Add(247 * time.Second)

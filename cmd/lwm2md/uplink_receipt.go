@@ -33,7 +33,7 @@ func (s *memoryReceiptRegistrations) ProcessUplink(reg *server.Registration, pee
 func (s *memoryReceiptRegistrations) ProcessUplinkKeyed(reg *server.Registration, peer server.Peer, m *server.Message, op string, at time.Time, effect func(string) error) (bool, error, string) {
 	if !peer.Identity().Secure() {
 		if err := effect(""); err != nil {
-			return true, nil, "error"
+			return true, err, "error"
 		}
 		return true, nil, "skipped"
 	}
@@ -79,7 +79,7 @@ func (s *memoryReceiptRegistrations) ProcessUplinkKeyed(reg *server.Registration
 		}
 		if err := effect(receiptKey); err != nil {
 			outcome = "error"
-			return nil
+			return err
 		}
 		if exchange != "" {
 			s.mu.Lock()
