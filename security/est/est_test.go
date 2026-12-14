@@ -81,7 +81,7 @@ type fixture struct {
 // TLS_ECDHE_ECDSA_WITH_AES_128_CCM_8 on P-256 (RFC 9148 §3), client
 // certificates required, and 64-byte blocks to exercise Block1/Block2
 // (RFC 9148 §4.6).
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T, labels ...string) *fixture {
 	t.Helper()
 	ca, err := est.NewTestCA("EST CA")
 	if err != nil {
@@ -107,7 +107,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	r := mux.NewRouter()
-	s := &est.Server{CA: ca, Authorize: func(id est.Identity, c *x509.CertificateRequest) error {
+	s := &est.Server{CA: ca, Labels: labels, Authorize: func(id est.Identity, c *x509.CertificateRequest) error {
 		if id.Cert == nil || id.Cert.Subject.CommonName != c.Subject.CommonName {
 			return est.ErrForbidden // enroll only the identity the IDevID names
 		}
@@ -181,6 +181,39 @@ func want(t *testing.T, r reply, code codes.Code, cf int) {
 	t.Helper()
 	if r.code != code || r.cf != cf {
 		t.Fatalf("got %v cf %d, want %v cf %d (%q)", r.code, r.cf, code, cf, r.body)
+	}
+}
+
+func TestLabeledRoutes(t *testing.T) {
+	f := newFixture(t, "tenant-a")
+	cc := f.dial(t, f.idevid)
+	for _, path := range []string{"/.well-known/est/tenant-a/crts", "/.well-known/est/crts"} {
+		t.Run(path, func(t *testing.T) {
+			r := do(t, cc, codes.GET, path, -1, -1, nil)
+			want(t, r, codes.Content, 281)
+			cas, err := est.ParseCertsOnly(r.body)
+			if err != nil || len(cas) != 1 || !bytes.Equal(cas[0].Raw, f.ca.Cert.Raw) {
+				t.Fatalf("CA certificates: %v, %v", cas, err)
+			}
+		})
+	}
+	want(t, do(t, cc, codes.GET, "/.well-known/est/unknown/crts", -1, -1, nil), codes.NotFound, -1)
+	for _, name := range []string{"sen", "sren"} {
+		want(t, do(t, cc, codes.GET, "/.well-known/est/tenant-a/"+name, -1, -1, nil), codes.MethodNotAllowed, -1)
+	}
+	for _, name := range []string{"skg", "skc", "att"} {
+		want(t, do(t, cc, codes.GET, "/.well-known/est/tenant-a/"+name, -1, -1, nil), codes.NotFound, -1)
+	}
+}
+
+func TestMountRejectsInvalidLabels(t *testing.T) {
+	for _, label := range []string{"", ".", "..", "a/b", "{any}", "a?b", "a%2fb"} {
+		t.Run(label, func(t *testing.T) {
+			s := &est.Server{Labels: []string{label}}
+			if err := s.Mount(mux.NewRouter()); err == nil {
+				t.Fatalf("Mount accepted invalid label %q", label)
+			}
+		})
 	}
 }
 

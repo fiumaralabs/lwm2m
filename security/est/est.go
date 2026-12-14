@@ -127,6 +127,9 @@ var ErrForbidden = errors.New("est: enrollment not allowed")
 // Server serves the EST-coaps functions.
 type Server struct {
 	CA *CA
+	// Labels lists optional literal URI path segments mounted under Root.
+	// Each label must contain only URI unreserved ASCII characters.
+	Labels []string
 	// Authorize decides whether an authenticated client may enroll with
 	// csr (/sen), e.g. that the CSR's Common Name is the LwM2M endpoint the
 	// bootstrap credential belongs to. nil allows every authenticated
@@ -345,11 +348,16 @@ func ParseCertsOnly(der []byte) ([]*x509.Certificate, error) {
 	return x509.ParseCertificates(sd.Certificates.Bytes)
 }
 
-// Mount serves the EST-coaps resources under the default root (no
-// ArbitraryLabel routes) on a go-coap router; the client
+// Mount serves the default EST-coaps resources and the optional Labels
+// on a go-coap router; the client
 // identity comes from the DTLS session (RFC 9148 §3: client certificate,
 // or the PSK of the bootstrap credential).
 func (s *Server) Mount(r *mux.Router) error {
+	for _, label := range s.Labels {
+		if label == "" || label == "." || label == ".." || strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~") != "" {
+			return fmt.Errorf("est: invalid label %q", label)
+		}
+	}
 	h := mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
 		req := Request{Code: m.Code()}
 		p, _ := m.Options().Path()
@@ -381,9 +389,15 @@ func (s *Server) Mount(r *mux.Router) error {
 			w.Message().SetContentFormat(message.MediaType(*resp.Format))
 		}
 	})
-	for _, name := range []string{"crts", "sen", "sren", "skg", "skc", "att"} {
-		if err := r.Handle(Root+"/"+name, h); err != nil {
-			return err
+	roots := []string{Root}
+	for _, label := range s.Labels {
+		roots = append(roots, Root+"/"+label)
+	}
+	for _, root := range roots {
+		for _, name := range []string{"crts", "sen", "sren", "skg", "skc", "att"} {
+			if err := r.Handle(root+"/"+name, h); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
