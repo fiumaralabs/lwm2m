@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/internal/receipttesthook"
 )
 
 // ReceiptDedupWindow bounds how long a retransmission may upgrade a receipt.
@@ -151,6 +153,9 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		}
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+		if receipttesthook.AfterReceiptCommit != nil {
+			receipttesthook.AfterReceiptCommit()
 		}
 		if snapshot != nil {
 			s.pendingGaps.CompareAndSwap(snapshot, nil)
