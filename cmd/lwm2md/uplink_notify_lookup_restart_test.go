@@ -40,6 +40,11 @@ func TestNotifyMIDLookupFailureCoverageAfterUncleanRestart(t *testing.T) {
 	ran := false
 	_, processErr, _ := st.ProcessUplinkKeyed(&server.Registration{Endpoint: "e", Identity: id}, receiptPeer{id: id}, &server.Message{MessageID: &mid}, "notify", at, func(key string) error {
 		ran = true
+		var count int
+		err := db.QueryRow(`SELECT count(*) FROM admission_receipt_gaps WHERE tenant_id=? AND from_ns=? AND to_ns=? AND reason='receipt_lookup_failed'`, "default", at.UnixNano(), at.UnixNano()).Scan(&count)
+		if err != nil || count != 1 {
+			t.Errorf("durable gap before effect: count=%d err=%v", count, err)
+		}
 		if key == "" {
 			t.Error("missing key")
 		}
