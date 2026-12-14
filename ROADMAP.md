@@ -62,7 +62,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - Bootstrap-Write over HTTP writes whole instances; Tbl 7.1.2-1 shows per-resource writes (`bootstrap/config.go:526`).
 
 **EST and Leshan API**
-- EST's router supports explicitly configured ArbitraryLabel routes but does not implement `/.well-known/core` discovery (`security/est/est.go`).
+- EST's router supports explicitly configured ArbitraryLabel routes and opt-in `/.well-known/core` discovery (`security/est/est.go`).
 - Leshan API:
   - Registration `objectLinks` are rebuilt from the parsed list instead of echoed (`leshanapi/json.go:467`).
   - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:650`).

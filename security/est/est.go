@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -130,6 +131,9 @@ type Server struct {
 	// Labels lists optional literal URI path segments mounted under Root.
 	// Each label must contain only URI unreserved ASCII characters.
 	Labels []string
+	// Discovery enables EST resource discovery at /.well-known/core. This
+	// owns that router path, so callers must not register another handler there.
+	Discovery bool
 	// Authorize decides whether an authenticated client may enroll with
 	// csr (/sen), e.g. that the CSR's Common Name is the LwM2M endpoint the
 	// bootstrap credential belongs to. nil allows every authenticated
@@ -393,6 +397,11 @@ func (s *Server) Mount(r *mux.Router) error {
 	for _, label := range s.Labels {
 		roots = append(roots, Root+"/"+label)
 	}
+	if s.Discovery {
+		if err := r.Handle("/.well-known/core", discoveryHandler(roots)); err != nil {
+			return err
+		}
+	}
 	for _, root := range roots {
 		for _, name := range []string{"crts", "sen", "sren", "skg", "skc", "att"} {
 			if err := r.Handle(root+"/"+name, h); err != nil {
@@ -401,6 +410,60 @@ func (s *Server) Mount(r *mux.Router) error {
 		}
 	}
 	return nil
+}
+
+// discoveryHandler advertises implemented functions, not the mounted 4.04
+// placeholders for optional EST functions. ct describes response formats.
+func discoveryHandler(roots []string) mux.HandlerFunc {
+	return func(w mux.ResponseWriter, m *mux.Message) {
+		if !identityOf(w.Conn()).authenticated() {
+			_ = w.SetResponse(codes.Unauthorized, message.TextPlain, nil)
+			w.Message().Remove(message.ContentFormat)
+			return
+		}
+		if m.Code() != codes.GET {
+			_ = w.SetResponse(codes.MethodNotAllowed, message.TextPlain, nil)
+			w.Message().Remove(message.ContentFormat)
+			return
+		}
+		if accept, err := m.Options().Accept(); err == nil && accept != message.AppLinkFormat {
+			_ = w.SetResponse(codes.NotAcceptable, message.TextPlain, nil)
+			w.Message().Remove(message.ContentFormat)
+			return
+		}
+		queries, _ := m.Queries()
+		var links []string
+		for _, root := range roots {
+			for _, name := range []string{"crts", "sen", "sren"} {
+				path, rt := root+"/"+name, "ace.est."+name
+				match := true
+				for _, query := range queries {
+					key, value, ok := strings.Cut(query, "=")
+					value, err := url.PathUnescape(value)
+					if err != nil {
+						match = false
+						break
+					}
+					var target string
+					switch key {
+					case "rt":
+						target = rt
+					case "href":
+						target = path
+					default:
+						ok = false
+					}
+					if !ok || (strings.HasSuffix(value, "*") && !strings.HasPrefix(target, strings.TrimSuffix(value, "*"))) || (!strings.HasSuffix(value, "*") && target != value) {
+						match = false
+					}
+				}
+				if match {
+					links = append(links, fmt.Sprintf("<%s>;rt=\"%s\";ct=\"281 287\"", path, rt))
+				}
+			}
+		}
+		_ = w.SetResponse(codes.Content, message.AppLinkFormat, strings.NewReader(strings.Join(links, ",")))
+	}
 }
 
 func identityOf(c mux.Conn) Identity {

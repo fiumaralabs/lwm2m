@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"io"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
+	"github.com/fiumaralabs/lwm2m/link"
 	"github.com/fiumaralabs/lwm2m/security/est"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/testclient"
@@ -82,6 +84,10 @@ type fixture struct {
 // certificates required, and 64-byte blocks to exercise Block1/Block2
 // (RFC 9148 §4.6).
 func newFixture(t *testing.T, labels ...string) *fixture {
+	return newDiscoveryFixture(t, false, labels...)
+}
+
+func newDiscoveryFixture(t *testing.T, discovery bool, labels ...string) *fixture {
 	t.Helper()
 	ca, err := est.NewTestCA("EST CA")
 	if err != nil {
@@ -113,6 +119,7 @@ func newFixture(t *testing.T, labels ...string) *fixture {
 		}
 		return nil
 	}}
+	s.Discovery = discovery
 	if err := s.Mount(r); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +147,7 @@ type reply struct {
 	body []byte
 }
 
-func do(t *testing.T, cc *client.Conn, code codes.Code, path string, cf, accept int, body []byte) reply {
+func do(t *testing.T, cc *client.Conn, code codes.Code, path string, cf, accept int, body []byte, queries ...string) reply {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -150,6 +157,9 @@ func do(t *testing.T, cc *client.Conn, code codes.Code, path string, cf, accept 
 	m.SetType(message.Confirmable)
 	if err := m.SetPath(path); err != nil {
 		t.Fatal(err)
+	}
+	for _, query := range queries {
+		m.AddOptionString(message.URIQuery, query)
 	}
 	tok, _ := message.GetToken()
 	m.SetToken(tok)
@@ -181,6 +191,66 @@ func want(t *testing.T, r reply, code codes.Code, cf int) {
 	t.Helper()
 	if r.code != code || r.cf != cf {
 		t.Fatalf("got %v cf %d, want %v cf %d (%q)", r.code, r.cf, code, cf, r.body)
+	}
+}
+
+func TestDiscovery(t *testing.T) {
+	f := newDiscoveryFixture(t, true, "tenant-a")
+	cc := f.dial(t, f.idevid)
+	for _, tc := range []struct {
+		name    string
+		queries []string
+		paths   []string
+	}{
+		{"all", nil, []string{"crts", "sen", "sren", "tenant-a/crts", "tenant-a/sen", "tenant-a/sren"}},
+		{"exact rt", []string{"rt=ace.est.sen"}, []string{"sen", "tenant-a/sen"}},
+		{"encoded href", []string{"href=%2F.well-known%2Fest%2Fsen"}, []string{"sen"}},
+		{"wildcard rt", []string{"rt=ace.est*"}, []string{"crts", "sen", "sren", "tenant-a/crts", "tenant-a/sen", "tenant-a/sren"}},
+		{"href prefix", []string{"href=/.well-known/est/tenant-a/*"}, []string{"tenant-a/crts", "tenant-a/sen", "tenant-a/sren"}},
+		{"combined", []string{"rt=ace.est.sen", "href=/.well-known/est/tenant-a/*"}, []string{"tenant-a/sen"}},
+		{"no match", []string{"rt=ace.est.skg"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := do(t, cc, codes.GET, "/.well-known/core", -1, -1, nil, tc.queries...)
+			want(t, r, codes.Content, 40)
+			links, err := link.Parse(string(r.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantPaths := make(map[string]bool)
+			for _, p := range tc.paths {
+				wantPaths[est.Root+"/"+p] = true
+			}
+			for _, entry := range links {
+				if !wantPaths[entry.URI] {
+					t.Fatalf("unexpected or duplicate link %q", entry.URI)
+				}
+				delete(wantPaths, entry.URI)
+				name := entry.URI[strings.LastIndex(entry.URI, "/")+1:]
+				rt, ok := entry.Param("rt")
+				if !ok || rt.Value != "ace.est."+name {
+					t.Fatalf("bad rt: %+v", entry)
+				}
+				ct, ok := entry.Param("ct")
+				if !ok || ct.Value != "281 287" {
+					t.Fatalf("bad ct: %+v", entry)
+				}
+			}
+			if len(wantPaths) != 0 {
+				t.Fatalf("missing links: %v", wantPaths)
+			}
+		})
+	}
+	want(t, do(t, cc, codes.POST, "/.well-known/core", -1, -1, nil), codes.MethodNotAllowed, -1)
+	want(t, do(t, cc, codes.GET, "/.well-known/core", -1, 50, nil), codes.NotAcceptable, -1)
+}
+
+func TestDiscoveryDisabled(t *testing.T) {
+	f := newFixture(t)
+	cc := f.dial(t, f.idevid)
+	r := do(t, cc, codes.GET, "/.well-known/core", -1, -1, nil)
+	if r.code != codes.NotFound {
+		t.Fatalf("got %v, want 4.04", r.code)
 	}
 }
 
