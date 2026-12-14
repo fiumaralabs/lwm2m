@@ -49,16 +49,27 @@ func TestReceiptStableID(t *testing.T) {
 			read := func() []struct {
 				ID   string `json:"id"`
 				Kind string `json:"kind"`
-			} { t.Helper(); h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: s}); r := httptest.NewRequest("GET", "/v1/uplink-receipts", nil); r.Header.Set("Authorization", "Bearer lwm_test_secret"); w := httptest.NewRecorder(); h.ServeHTTP(w, r); var page struct {
-				Items []struct {
-					ID   string `json:"id"`
-					Kind string `json:"kind"`
-				} `json:"items"`
-			}; if w.Code != 200 {
-				t.Fatalf("status %d: %s", w.Code, w.Body.String())
-			}; if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
-				t.Fatal(err)
-			}; return page.Items }
+			} {
+				t.Helper()
+				h := apiv1.New(apiv1.Options{Keys: keys, UplinkReceipts: s})
+				r := httptest.NewRequest("GET", "/v1/uplink-receipts", nil)
+				r.Header.Set("Authorization", "Bearer lwm_test_secret")
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, r)
+				var page struct {
+					Items []struct {
+						ID   string `json:"id"`
+						Kind string `json:"kind"`
+					} `json:"items"`
+				}
+				if w.Code != 200 {
+					t.Fatalf("status %d: %s", w.Code, w.Body.String())
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil {
+					t.Fatal(err)
+				}
+				return page.Items
+			}
 			first := read()
 			if len(first) != 2 || first[0].ID == "" || first[1].ID == "" || first[0].ID == first[1].ID {
 				t.Fatalf("distinct ids: %+v", first)
