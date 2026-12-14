@@ -203,6 +203,15 @@ CREATE INDEX admission_uplink_exchange ON admission_uplink_receipts(tenant_id,id
 			return nil, err
 		}
 	}
+	var receiptIDColumn int
+	if err = tx.QueryRow(`SELECT count(*) FROM pragma_table_info('admission_uplink_receipts') WHERE name='receipt_id'`).Scan(&receiptIDColumn); err != nil {
+		return nil, err
+	}
+	if receiptIDColumn == 0 {
+		if _, err = tx.Exec(`ALTER TABLE admission_uplink_receipts ADD COLUMN receipt_id TEXT NOT NULL DEFAULT ''; UPDATE admission_uplink_receipts SET receipt_id=lower(hex(randomblob(16))) WHERE receipt_id=''`); err != nil {
+			return nil, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
