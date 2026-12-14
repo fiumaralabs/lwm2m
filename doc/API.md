@@ -1272,11 +1272,14 @@ MID for lookup, effect, completed-receipt write and pending-cleanup failures;
 they also cover ordinary-time lock timeout and gap publication before and after
 a concurrent commit snapshot. These tests are not exhaustive crash proofs.
 Receipt-write failure publication before clean close is tested with a previously
-advanced run, and a write started after clean close is rejected. Without that
-prior advance, a failure gap earlier than the run start minus the deduplication
-window can be lost on recovery ([#618](https://github.com/fiumaralabs/lwm2m/issues/618));
-the reachable producer paths are still under investigation. Coverage is not a
-standalone guarantee of complete accepted-effect coverage.
+advanced run, and a write started after clean close is rejected. Receipt writes
+before the durable run start less the deduplication window are rejected when
+the run can be inspected; failure to acquire the store lock may still publish
+an in-memory gap alongside an error. Callers must not apply or acknowledge an
+effect on that error. The secure daemon advances its run before applying an
+effect, and legacy Notify rejects a recorder error. These tests are not a proof
+of every caller or crash ordering. Coverage is not a standalone guarantee of
+complete accepted-effect coverage.
 
 The rest of this appendix describes the proposed contract, not a claim that
 all paths or capabilities are implemented. The fixtures in

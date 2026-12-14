@@ -81,11 +81,12 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	}
 	defer done()
 	locked := false
+	rejectedPreRun := false
 	defer func() {
 		if locked {
 			defer s.mu.Unlock()
 		}
-		if resultErr != nil && validGapInterval(at, at) {
+		if resultErr != nil && !rejectedPreRun && validGapInterval(at, at) {
 			s.addPendingGaps(map[string]ReceiptGap{tenant: {From: at, To: at, Reason: "receipt_write_failed"}})
 		}
 	}()
@@ -101,6 +102,16 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	locked = true
 	if err := ctx.Err(); err != nil {
 		return false, err
+	}
+	// Recovery covers an open run from its durable start less the dedup
+	// window. Older writes must first advance the run, before any effect.
+	var start sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(started_ns) FROM admission_receipt_runs WHERE closed=0`).Scan(&start); err != nil {
+		return false, err
+	}
+	if start.Valid && at.Before(time.Unix(0, start.Int64).Add(-ReceiptDedupWindow)) {
+		rejectedPreRun = true
+		return false, errors.New("admission: receipt predates durable run coverage")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
