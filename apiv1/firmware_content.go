@@ -63,7 +63,7 @@ func (s *memoryFirmwareStore) GetFirmwareContent(tenant, id string) ([]byte, boo
 	}
 	return append([]byte{}, data...), true
 }
-func serveFirmwareContent(metadata FirmwareStore, w http.ResponseWriter, r *http.Request, id string) {
+func serveFirmwareContent(metadata FirmwareStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPut && r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET, PUT")
 		WriteProblem(w, 405, "method_not_allowed", "Method not allowed")
@@ -91,7 +91,8 @@ func serveFirmwareContent(metadata FirmwareStore, w http.ResponseWriter, r *http
 				return
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
-			_, _ = w.Write(data)
+			n, _ := w.Write(data)
+			usage.add(tenant, int64(n))
 			return
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
