@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -132,6 +134,17 @@ func runReceiptFixture() error {
 	}
 	defer hook.Close()
 	if _, err := hook.bindings.OpenRun(context.Background()); err != nil {
+		return err
+	}
+	// Retain the restored identity's endpoint before the registration wrapper
+	// grandfathers identities without endpoint metadata.
+	identity, err := admissionIdentity("fixture", id)
+	if err != nil {
+		return err
+	}
+	binding := admission.Binding{ExchangeID: "fixture-admission", TenantID: "default", IdentityID: identity, Endpoint: "fixture", DecisionDigest: "fixture"}
+	receipt := admission.Receipt{DecisionDigest: "fixture", ExpiresAt: time.Now().Add(time.Hour)}
+	if err := hook.bindings.CommitAdmitted(context.Background(), binding, receipt, func(*sql.Tx) error { return nil }); err != nil {
 		return err
 	}
 	regs := &fixtureRegistrations{admittingRegistrations: newAdmittingRegistrations(devices.Registrations(), hook), release: make(chan struct{}), at: fixtureAt}
