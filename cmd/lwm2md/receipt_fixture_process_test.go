@@ -127,8 +127,30 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	if done.ID != seeded.ID {
 		t.Fatalf("receipt id changed: %+v %+v", seeded, done)
 	}
-	next := get("/v1/uplink-receipts?cursor=" + url.QueryEscape(first.Next))
-	if len(next.Items) != 1 || next.Items[0].ID != seeded.ID || next.Items[0].Kind != "effect_completed" || !next.Items[0].AcceptedAt.Equal(first.Items[0].AcceptedAt) {
-		t.Fatalf("next page %+v", next)
+	nextPath := "/v1/uplink-receipts?cursor=" + url.QueryEscape(first.Next)
+	var next page
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		next = get(nextPath)
+		if len(next.Items) > 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if len(next.Items) <= 1 {
+		t.Fatalf("periodic sender did not produce an additional receipt: %+v", next)
+	}
+	matches := 0
+	for _, item := range next.Items {
+		if item.ID != seeded.ID {
+			continue
+		}
+		matches++
+		if item.Kind != "effect_completed" || !item.AcceptedAt.Equal(first.Items[0].AcceptedAt) {
+			t.Fatalf("upgraded receipt %+v", item)
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("expected one upgraded receipt for %s, got %d: %+v", seeded.ID, matches, next)
 	}
 }
