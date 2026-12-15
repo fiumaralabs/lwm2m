@@ -42,6 +42,9 @@ func TestLegacyIdentityEndpointMigration(t *testing.T) {
 	if v, ok := item["endpoint"]; !ok || v != nil {
 		t.Fatalf("legacy endpoint = %s", b)
 	}
+	if item["payload_bytes"] != float64(0) {
+		t.Fatalf("legacy payload bytes = %s", b)
+	}
 }
 
 func TestMemoryAdmissionRetainsEndpoint(t *testing.T) {
