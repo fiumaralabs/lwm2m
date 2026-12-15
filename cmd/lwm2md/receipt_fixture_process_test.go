@@ -92,6 +92,7 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	type page struct {
 		Items []struct {
 			ID, Kind   string
+			Endpoint   *string
 			AcceptedAt time.Time `json:"accepted_at"`
 		}
 		Next string `json:"nextCursor"`
@@ -116,7 +117,7 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 		return p
 	}
 	first := get("/v1/uplink-receipts")
-	if len(first.Items) != 1 || first.Items[0].ID == "" || first.Items[0].ID != seeded.ID || first.Items[0].Kind != "existing_admission" || first.Next == "" {
+	if len(first.Items) != 1 || first.Items[0].ID == "" || first.Items[0].ID != seeded.ID || first.Items[0].Kind != "existing_admission" || first.Items[0].Endpoint == nil || *first.Items[0].Endpoint != "fixture" || first.Next == "" {
 		t.Fatalf("first page %+v seeded %+v", first, seeded)
 	}
 	if !first.Items[0].AcceptedAt.Equal(accepted.Add(-time.Second)) {
@@ -146,7 +147,7 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 			continue
 		}
 		matches++
-		if item.Kind != "effect_completed" || !item.AcceptedAt.Equal(first.Items[0].AcceptedAt) {
+		if item.Kind != "effect_completed" || !item.AcceptedAt.Equal(first.Items[0].AcceptedAt) || item.Endpoint == nil || *item.Endpoint != "fixture" {
 			t.Fatalf("upgraded receipt %+v", item)
 		}
 	}
