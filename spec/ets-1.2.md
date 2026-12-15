@@ -281,8 +281,8 @@ Legend:
 | 1.1-int-1635 (6.7.5.7) | Delete all Portfolio Instances | 1.1 (≥1.0) | S, C | C.12 | 1. Discover `/16/0`. 2. `DELETE` each `/16/x`. 3. Discover `/16` | 1. At least `</16/0>,</16/0/0/>;dim=4`. 2. "2.04 Deleted" (sic, 2.02) each. 3. `</16>` only (object present, no instances) | DM-10, DM-04 | portfolio::int_1635 |
 | 1.1-int-1900 (6.7.6.1) | BinaryAppData /19 observe | 1.1 | S, C | C.15 | 1. Discover `/19`. 2. WA `/19/0/0?pmin=300&pmax=3600`. 3. Observe `/19/0/0`. 4. Notify | 1. `</19>;ver="1.1",</19/0>,</19/0/0>` (Object 19 latest is 1.0 in the registry, standards.md §4, **[ETS erratum]**). 2. 2.04. 3. 2.05 initial. 4. Regular notifications | OBS-01, DM-07, VER-01 | no |
 | 1.1-int-1901 (6.7.6.2) | /19 write Data | 1.1 | S, C | C.15 | 1. `PUT /19/1/0`. 2. `GET /19/1/0` | 2.04. 2.05 with the same value | DM-05, FMT-01 (opaque) | no |
-| 1.1-int-2000 (6.7.7.1) | Event Log: LogStart | 1.1 | S, C | C.16 | 1. `PUT /20/0/4011`. 2. `GET /20/0/4011` | 2.04. 2.05 with the same value | DM-05 | no |
-| 1.1-int-2001 (6.7.7.2) | Event Log: read | 1.1 | S, C | C.16 | 1. `GET /20/0` TLV (description copy-pasted from FW, **[ETS erratum]**) | 2.05 TLV consistent with C.16 (4013, 4010, 4014) | DM-02, FMT-04 | no |
+| 1.1-int-2000 (6.7.7.1) | Event Log: LogStart | 1.1 | S, C | C.16 | 1. `PUT /20/0/4011`. 2. `GET /20/0/4011` (**[ETS erratum]**: Object 20 registry defines 4011 as Execute-only) | 2.04. 2.05 with the same value | DM-05 | `server.TestETSEventLogStart` (POST Execute instead; simulated client, no log state effects) |
+| 1.1-int-2001 (6.7.7.2) | Event Log: read | 1.1 | S, C | C.16 | 1. `GET /20/0` TLV (description copy-pasted from FW, **[ETS erratum]**) | 2.05 TLV consistent with C.16 (4013, 4010, 4014) | DM-02, FMT-04 | `server.TestETSEventLogRead` |
 
 ---
 
