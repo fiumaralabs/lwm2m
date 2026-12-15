@@ -59,7 +59,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - When a client rejects Bootstrap-Finish with 4.06, the server reports it but does not correct the config and retry (`bootstrap/session.go:146`).
 - LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented (`bootstrap/server.go:311`).
 - If Bootstrap-Discover is unsupported, ACL account checks against existing client accounts are skipped with a warning (`bootstrap/session.go:98`).
-- Bootstrap-Write over HTTP writes whole instances; Tbl 7.1.2-1 shows per-resource writes (`bootstrap/config.go:526`).
+- Typed Bootstrap configuration is planned as whole-instance writes, including over HTTP; raw writes can target a resource (`bootstrap/config.go:175`, `bootstrap/config.go:526`). Tbl 7.1.2-1 shows per-resource writes.
 
 **EST and Leshan API**
 - EST's router supports explicitly configured ArbitraryLabel routes and opt-in `/.well-known/core` discovery (`security/est/est.go`).
