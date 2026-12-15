@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
 )
@@ -233,6 +234,28 @@ func (s *Registrations) ByID(id string) (*server.Registration, bool) {
 }
 func (s *Registrations) ByEndpoint(ep string) (*server.Registration, bool) {
 	return s.lookup("SELECT payload FROM registrations WHERE endpoint=?", ep)
+}
+func (s *Registrations) BySMS(n string) []*server.Registration {
+	if server.NormalizeSMS(n) != n || n == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows, err := s.db.Query("SELECT payload FROM registrations WHERE replace(replace(replace(json_extract(CAST(payload AS TEXT), '$.Registration.SMS'), '+', ''), ' ', ''), '-', '') = ?", n)
+	must(err)
+	defer rows.Close()
+	var matches []*server.Registration
+	for rows.Next() {
+		var payload []byte
+		must(rows.Scan(&payload))
+		r, token, err := decodeRegistration(payload)
+		must(err)
+		if !r.Expired(time.Now()) {
+			matches = append(matches, s.cached(r, token))
+		}
+	}
+	must(rows.Err())
+	return matches
 }
 func (s *Registrations) Update(r *server.Registration) bool {
 	s.mu.Lock()

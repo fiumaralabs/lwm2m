@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,83 @@ func registrationConformance(t *testing.T, s server.Store) {
 	}
 	if s.Update(&b) {
 		t.Fatal("updated missing record")
+	}
+}
+
+func smsConformance(t *testing.T, s server.Store) {
+	t.Helper()
+	lookup, ok := s.(server.SMSLookup)
+	if !ok {
+		t.Fatal("missing SMSLookup")
+	}
+	check := func(n, id string) {
+		t.Helper()
+		matches := lookup.BySMS(n)
+		if (id == "" && len(matches) != 0) || (id != "" && (len(matches) != 1 || matches[0].ID != id)) {
+			t.Fatalf("BySMS(%q) = %v; want %q", n, matches, id)
+		}
+	}
+	r := &server.Registration{ID: "1", Endpoint: "one", SMS: "+31 6-1234"}
+	s.Add(r)
+	check("3161234", "1")
+	changed := *r
+	changed.SMS = "3169999"
+	s.Update(&changed)
+	check("3161234", "")
+	check("3169999", "1")
+	expired := changed
+	expired.Lifetime, expired.LastUpdate = time.Second, time.Now().Add(-2*time.Second)
+	s.Update(&expired)
+	check("3169999", "")
+	s.Update(&changed)
+	s.Remove("1")
+	check("3169999", "")
+	s.Add(r)
+	replacement := *r
+	replacement.ID, replacement.SMS = "2", "12345"
+	s.Add(&replacement)
+	check("3161234", "")
+	check("12345", "2")
+}
+
+func TestSMSRegistrationConformance(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { smsConformance(t, server.NewMemoryStore()) })
+	t.Run("sqlite", func(t *testing.T) {
+		d, err := Open(filepath.Join(t.TempDir(), "sms.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		smsConformance(t, d.Registrations())
+	})
+}
+
+func TestSMSIndexOnExistingDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "existing.db")
+	d, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Registrations().Add(&server.Registration{ID: "1", Endpoint: "one", SMS: "+31 6-1234"})
+	if _, err := d.db.Exec("DROP INDEX registrations_sms_idx"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Close(); err != nil {
+		t.Fatal(err)
+	}
+	d, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if got := d.Registrations().BySMS("3161234"); len(got) != 1 || got[0].ID != "1" {
+		t.Fatalf("existing registration: %v", got)
+	}
+	var id, parent, unused int
+	var detail string
+	err = d.db.QueryRow("EXPLAIN QUERY PLAN SELECT payload FROM registrations WHERE replace(replace(replace(json_extract(CAST(payload AS TEXT), '$.Registration.SMS'), '+', ''), ' ', ''), '-', '') = ?", "3161234").Scan(&id, &parent, &unused, &detail)
+	if err != nil || !strings.Contains(detail, "registrations_sms_idx") {
+		t.Fatalf("query plan %q: %v", detail, err)
 	}
 }
 

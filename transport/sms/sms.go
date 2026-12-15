@@ -431,6 +431,21 @@ func (b *Binding) oscoreContext(msisdn string) (*oscore.Context, bool) {
 		return nil, false
 	}
 	store := b.cfg.Server.Store()
+	if indexed, ok := store.(server.SMSLookup); ok {
+		for _, reg := range indexed.BySMS(msisdn) {
+			if reg == nil {
+				continue
+			}
+			current, ok := store.ByEndpoint(reg.Endpoint)
+			if !ok || current == nil || current.ID != reg.ID || current.Expired(time.Now()) || server.NormalizeSMS(current.SMS) != msisdn {
+				continue
+			}
+			if ctx, ok := b.cfg.OSCORE.Context(current.Endpoint); ok {
+				return ctx, true
+			}
+		}
+		return nil, false
+	}
 	b.hintMu.Lock()
 	ep := b.hints[msisdn]
 	b.hintMu.Unlock()

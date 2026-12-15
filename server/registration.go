@@ -151,18 +151,71 @@ type replayEntry struct {
 	at           time.Time
 }
 
+// SMSLookup optionally resolves a normalized SMS number without scanning all registrations.
+// Expired registrations are excluded.
+type SMSLookup interface {
+	BySMS(number string) []*Registration
+}
+
+// NormalizeSMS strips separators and returns an empty string for invalid numbers.
+func NormalizeSMS(number string) string {
+	number = strings.NewReplacer("+", "", " ", "", "-", "").Replace(number)
+	if len(number) == 0 || len(number) > 15 || strings.Trim(number, "0123456789") != "" {
+		return ""
+	}
+	return number
+}
+
 // MemoryStore is an in-memory Store.
 type MemoryStore struct {
 	mu          sync.RWMutex
 	byID        map[string]*Registration
 	byEP        map[string]string
+	bySMS       map[string]map[string]struct{}
 	replays     map[[32]byte]replayEntry
 	replayTTL   time.Duration
 	replayTimer *time.Timer
 }
 
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{byID: map[string]*Registration{}, byEP: map[string]string{}}
+	return &MemoryStore{byID: map[string]*Registration{}, byEP: map[string]string{}, bySMS: map[string]map[string]struct{}{}}
+}
+
+func (s *MemoryStore) unindexSMS(r *Registration) {
+	if r == nil {
+		return
+	}
+	n := NormalizeSMS(r.SMS)
+	delete(s.bySMS[n], r.ID)
+	if len(s.bySMS[n]) == 0 {
+		delete(s.bySMS, n)
+	}
+}
+
+func (s *MemoryStore) indexSMS(r *Registration) {
+	n := NormalizeSMS(r.SMS)
+	if n == "" {
+		return
+	}
+	if s.bySMS == nil {
+		s.bySMS = make(map[string]map[string]struct{})
+	}
+	if s.bySMS[n] == nil {
+		s.bySMS[n] = make(map[string]struct{})
+	}
+	s.bySMS[n][r.ID] = struct{}{}
+}
+
+func (s *MemoryStore) BySMS(n string) []*Registration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var matches []*Registration
+	for id := range s.bySMS[n] {
+		if r := s.byID[id]; r != nil && !r.Expired(time.Now()) {
+			matches = append(matches, r)
+		}
+	}
+	return matches
 }
 
 // Add stores r and returns the previous registration of the same endpoint,
@@ -177,10 +230,13 @@ func (s *MemoryStore) addLocked(r *Registration) *Registration {
 	var old *Registration
 	if id, ok := s.byEP[r.Endpoint]; ok {
 		old = s.byID[id]
+		s.unindexSMS(old)
 		delete(s.byID, id)
 	}
+	s.unindexSMS(s.byID[r.ID])
 	s.byID[r.ID] = r
 	s.byEP[r.Endpoint] = r.ID
+	s.indexSMS(r)
 	return old
 }
 
@@ -272,10 +328,13 @@ func (s *MemoryStore) expireReplays(ttl time.Duration) {
 func (s *MemoryStore) Update(r *Registration) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.byID[r.ID]; !ok {
+	old, ok := s.byID[r.ID]
+	if !ok {
 		return false
 	}
+	s.unindexSMS(old)
 	s.byID[r.ID] = r
+	s.indexSMS(r)
 	return true
 }
 
@@ -301,6 +360,7 @@ func (s *MemoryStore) Remove(id string) (*Registration, bool) {
 	defer s.mu.Unlock()
 	r, ok := s.byID[id]
 	if ok {
+		s.unindexSMS(r)
 		delete(s.byID, id)
 		if s.byEP[r.Endpoint] == id {
 			delete(s.byEP, r.Endpoint)
