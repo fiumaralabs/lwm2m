@@ -1179,7 +1179,11 @@ authenticated tenant's receipts in insertion order, oldest first. `limit`
 defaults to 50 and accepts 1 through 500. The response has `items` and an
 opaque `nextCursor`; pass that cursor as `cursor` to continue or poll, even
 after an empty page. Each item contains an opaque `id`, `identity_id`, `endpoint`,
-`operation`, `accepted_at`, and `kind`. The receipt ID remains the same when a
+`operation`, `accepted_at`, `kind`, and `payload_bytes`. The latter is the
+length in bytes of the accepted Send or Notify application payload, excluding
+CoAP headers and transport overhead. Retransmissions do not add another receipt.
+Older receipts have `payload_bytes: 0`; this does not establish that their
+original payload was empty. Firmware transfer blocks are not counted. The receipt ID remains the same when a
 pending receipt is upgraded and across store restarts. The endpoint is retained
 after device deletion; it is null for identities whose endpoint was not recorded. A cursor is
 tenant-bound. Invalid cursors and

@@ -57,22 +57,32 @@ func (s *SQLiteBindingStore) HasUplink(ctx context.Context, tenant, identity, ex
 // to the authenticated peer and MID, never a payload or credential. Empty keys
 // denote bindings without MIDs and are intentionally not deduplicated.
 func (s *SQLiteBindingStore) RecordUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time) (bool, error) {
-	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, at, "existing_admission", false)
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, at, "existing_admission", false, 0)
 }
 
 // RecordCompletedUplink records an effect that has already run. Older rows do
 // not prove completion and must not suppress a retransmission.
 func (s *SQLiteBindingStore) RecordCompletedUplink(ctx context.Context, tenant, identity, exchange, operation string, at time.Time) (bool, error) {
-	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, at, "effect_completed", false)
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, at, "effect_completed", false, 0)
 }
 
 // RecordCompletedUplinkAtFirstAcceptance keeps dedup expiry independent of coverage time.
 func (s *SQLiteBindingStore) RecordCompletedUplinkAtFirstAcceptance(ctx context.Context, tenant, identity, exchange, operation string, at, firstAccepted time.Time) (bool, error) {
-	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, firstAccepted, "effect_completed", true)
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, firstAccepted, "effect_completed", true, 0)
 }
 
-func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at, firstAccepted time.Time, kind string, separateFirst bool) (fresh bool, resultErr error) {
-	if tenant == "" || identity == "" || (operation != "send" && operation != "notify") {
+// RecordCompletedUplinkBytes records the accepted application payload length.
+// A zero firstAccepted uses the ordinary acceptance timestamp.
+func (s *SQLiteBindingStore) RecordCompletedUplinkBytes(ctx context.Context, tenant, identity, exchange, operation string, at, firstAccepted time.Time, payloadBytes int) (bool, error) {
+	separate := !firstAccepted.IsZero()
+	if !separate {
+		firstAccepted = at
+	}
+	return s.recordUplink(ctx, tenant, identity, exchange, operation, at, firstAccepted, "effect_completed", separate, payloadBytes)
+}
+
+func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at, firstAccepted time.Time, kind string, separateFirst bool, payloadBytes int) (fresh bool, resultErr error) {
+	if tenant == "" || identity == "" || payloadBytes < 0 || (operation != "send" && operation != "notify") {
 		return false, errors.New("admission: invalid uplink receipt")
 	}
 	done, err := s.BeginReceiptEffect()
@@ -208,7 +218,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS admission_receipt_upgrade_cursors (tenant_id TEXT NOT NULL, id INTEGER NOT NULL, PRIMARY KEY (tenant_id,id))`); err != nil {
 				return false, err
 			}
-			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id) SELECT tenant_id,identity_id,exchange_key,operation,CASE WHEN ? THEN ? ELSE accepted_at END,'effect_completed',CASE WHEN ? THEN ? ELSE NULL END,receipt_id FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, separateFirst, at.UnixNano(), separateFirst, firstAccepted.UnixNano(), tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano())
+			result, err := tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id,payload_bytes) SELECT tenant_id,identity_id,exchange_key,operation,CASE WHEN ? THEN ? ELSE accepted_at END,'effect_completed',CASE WHEN ? THEN ? ELSE NULL END,receipt_id,? FROM admission_uplink_receipts WHERE tenant_id=? AND identity_id=? AND exchange_key=? AND accepted_at>? AND kind='existing_admission' ORDER BY accepted_at DESC, id DESC LIMIT 1`, separateFirst, at.UnixNano(), separateFirst, firstAccepted.UnixNano(), payloadBytes, tenant, identity, exchange, at.Add(-ReceiptDedupWindow).UnixNano())
 			if err != nil {
 				return false, err
 			}
@@ -228,7 +238,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id) VALUES (?,?,?,?,?,?,?,lower(hex(randomblob(16))))`, tenant, identity, exchange, operation, at.UnixNano(), kind, firstAccepted.UnixNano())
+	_, err = tx.ExecContext(ctx, `INSERT INTO admission_uplink_receipts (tenant_id,identity_id,exchange_key,operation,accepted_at,kind,first_accepted_at,receipt_id,payload_bytes) VALUES (?,?,?,?,?,?,?,lower(hex(randomblob(16))),?)`, tenant, identity, exchange, operation, at.UnixNano(), kind, firstAccepted.UnixNano(), payloadBytes)
 	if err != nil {
 		return false, err
 	}

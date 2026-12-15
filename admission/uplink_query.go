@@ -22,13 +22,14 @@ func (s *SQLiteBindingStore) LatestUplinkReceiptTime(ctx context.Context) (time.
 
 // UplinkReceipt is an acceptance record in insertion order. ID is a store-local sequence.
 type UplinkReceipt struct {
-	ID         int64     `json:"-"`
-	ReceiptID  string    `json:"id"`
-	IdentityID string    `json:"identity_id"`
-	Endpoint   *string   `json:"endpoint"`
-	Operation  string    `json:"operation"`
-	AcceptedAt time.Time `json:"accepted_at"`
-	Kind       string    `json:"kind"`
+	ID           int64     `json:"-"`
+	ReceiptID    string    `json:"id"`
+	IdentityID   string    `json:"identity_id"`
+	Endpoint     *string   `json:"endpoint"`
+	Operation    string    `json:"operation"`
+	AcceptedAt   time.Time `json:"accepted_at"`
+	Kind         string    `json:"kind"`
+	PayloadBytes int64     `json:"payload_bytes"`
 }
 
 // UplinkStreamEpoch identifies the lifetime of the receipt store.
@@ -112,7 +113,7 @@ func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant stri
 	if tenant == "" || after < 0 || limit < 1 || limit > 1000 {
 		return nil, errors.New("admission: invalid receipt query")
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id,r.receipt_id,r.identity_id,s.endpoint,r.operation,r.accepted_at,r.kind FROM admission_uplink_receipts r LEFT JOIN admission_stable_identities s ON s.tenant_id=r.tenant_id AND s.identity_id=r.identity_id WHERE r.tenant_id=? AND r.id>? ORDER BY r.id LIMIT ?`, tenant, after, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id,r.receipt_id,r.identity_id,s.endpoint,r.operation,r.accepted_at,r.kind,r.payload_bytes FROM admission_uplink_receipts r LEFT JOIN admission_stable_identities s ON s.tenant_id=r.tenant_id AND s.identity_id=r.identity_id WHERE r.tenant_id=? AND r.id>? ORDER BY r.id LIMIT ?`, tenant, after, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +122,7 @@ func (s *SQLiteBindingStore) ListUplinkReceipts(ctx context.Context, tenant stri
 	for rows.Next() {
 		var receipt UplinkReceipt
 		var nanos int64
-		if err := rows.Scan(&receipt.ID, &receipt.ReceiptID, &receipt.IdentityID, &receipt.Endpoint, &receipt.Operation, &nanos, &receipt.Kind); err != nil {
+		if err := rows.Scan(&receipt.ID, &receipt.ReceiptID, &receipt.IdentityID, &receipt.Endpoint, &receipt.Operation, &nanos, &receipt.Kind, &receipt.PayloadBytes); err != nil {
 			return nil, err
 		}
 		receipt.AcceptedAt = time.Unix(0, nanos).UTC()

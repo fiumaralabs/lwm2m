@@ -221,9 +221,9 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		if lookupErr == nil {
 			var recorded bool
 			if exchange != "" && operation == "notify" {
-				recorded, lookupErr = s.hook.bindings.RecordCompletedUplinkAtFirstAcceptance(ctx, "default", id, exchange, operation, at, accepted)
+				recorded, lookupErr = s.hook.bindings.RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, accepted, len(m.Payload))
 			} else {
-				recorded, lookupErr = s.hook.bindings.RecordCompletedUplink(ctx, "default", id, exchange, operation, at)
+				recorded, lookupErr = s.hook.bindings.RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, time.Time{}, len(m.Payload))
 			}
 			if lookupErr != nil {
 				obs.Process.ReceiptPersistFailure()
