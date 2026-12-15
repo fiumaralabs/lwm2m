@@ -92,6 +92,7 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	type page struct {
 		Items []struct {
 			ID, Kind   string
+			Endpoint   *string
 			AcceptedAt time.Time `json:"accepted_at"`
 		}
 		Next string `json:"nextCursor"`
@@ -146,7 +147,7 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 			continue
 		}
 		matches++
-		if item.Kind != "effect_completed" || !item.AcceptedAt.Equal(first.Items[0].AcceptedAt) {
+		if item.Kind != "effect_completed" || !item.AcceptedAt.Equal(first.Items[0].AcceptedAt) || item.Endpoint == nil || *item.Endpoint != "fixture" {
 			t.Fatalf("upgraded receipt %+v", item)
 		}
 	}
