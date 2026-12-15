@@ -37,6 +37,43 @@ func indexedFixture(tb testing.TB) (*countingRegistrations, *Binding) {
 	return store, New(Config{Server: srv, OSCORE: o})
 }
 
+func TestOSCOREContextColdLookupNeverScans(t *testing.T) {
+	store, binding := indexedFixture(t)
+	r := &server.Registration{ID: "1", Endpoint: "one", SMS: "+31 6-1234"}
+	store.Add(r)
+	check := func(number string, want bool) {
+		t.Helper()
+		binding.hints = nil
+		_, ok := binding.oscoreContext(number)
+		if ok != want {
+			t.Errorf("lookup %s: got %v, want %v", number, ok, want)
+		}
+		if n := store.calls.Load(); n != 0 {
+			t.Errorf("lookup %s called All %d times", number, n)
+			store.calls.Store(0)
+		}
+	}
+	check("3161234", true)
+	changed := *r
+	changed.SMS = "3169999"
+	store.Update(&changed)
+	check("3161234", false)
+	check("3169999", true)
+	store.Remove("1")
+	check("3169999", false)
+}
+
+func TestOSCOREContextDuplicateNumberFindsContext(t *testing.T) {
+	store, binding := indexedFixture(t)
+	store.Add(&server.Registration{ID: "1", Endpoint: "no-context", SMS: "12345"})
+	store.Add(&server.Registration{ID: "2", Endpoint: "one", SMS: "12345"})
+	for i := 0; i < 100; i++ {
+		if _, ok := binding.oscoreContext("12345"); !ok {
+			t.Fatal("registered context missed for duplicate number")
+		}
+	}
+}
+
 func TestOSCOREContextHintAvoidsScan(t *testing.T) {
 	store, binding := indexedFixture(t)
 	store.Add(&server.Registration{ID: "1", Endpoint: "one", SMS: "+31 6-1234"})
