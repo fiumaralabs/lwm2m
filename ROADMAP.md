@@ -65,21 +65,21 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - EST's router supports explicitly configured ArbitraryLabel routes and opt-in `/.well-known/core` discovery (`security/est/est.go`).
 - Leshan API:
   - Registration `objectLinks` are rebuilt from the parsed list instead of echoed (`leshanapi/json.go:467`).
-  - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:650`).
+  - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:697`).
   - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
 
 ## 4. Production readiness (P1)
 
-- **Persistence.** Add durable storage for remaining in-memory state, including DTLS sessions. OSCORE credentials and sender sequence reservations can use SQLite in `lwm2md`; in-memory configurations remain non-durable.
+- **Persistence.** Add durable storage for remaining in-memory state, including DTLS sessions. OSCORE credentials and sender sequence reservations can use SQLite in `lwm2md` (#424, #440); in-memory configurations remain non-durable. DTLS resumption remains off by default; the PSK-enabled listener disables it, while certificate-only configuration can opt in (#474, #523).
 - **Scale-out.** Routing by Connection ID across nodes, sharing DTLS session state, and node restarts without forcing every device to re-handshake (the original M10 milestone). Also leader-free expiry, and fan-out of observations and events.
 - **Native northbound API.** Continue implementing and validating the contract in [doc/API.md](doc/API.md), including queued commands, events, webhooks, tenancy and authorisation. The native API exists; `leshanapi` remains available for compatibility.
-- **Operations.** Extend metrics to cover remaining operational needs (such as retransmissions), and improve structured logs, tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1).
+- **Operations.** Extend metrics to cover remaining operational needs and improve structured logs, tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1). Server-observed inbound confirmable duplicates are counted by `lwm2m_coap_retransmissions_total` (#582).
 - **Hardening.**
-  - Fuzz every codec and parser (TLV, SenML, LwM2M CBOR, link-format, attributes, CoAP framing, SMS packets).
+  - Expand fuzzing of parsers and protocols beyond the existing codec targets and fuzz smoke runner (#553).
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
-- **Resource bounds.** Index observations and SMS numbers instead of linear scans (`transport/coap/oscore.go`, `transport/sms/sms.go:383`). Bound the event buffers (`leshanapi/events.go:39`).
+- **Resource bounds.** Index OSCORE observations instead of sweeping on registration (`transport/coap/oscore.go:475`). SMS lookup has bounded hints (#475) but still falls back to a scan (`transport/sms/sms.go:446`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
 
 ## 5. Spec work (P2)
 
