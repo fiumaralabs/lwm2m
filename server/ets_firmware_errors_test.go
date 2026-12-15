@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -62,16 +63,26 @@ func TestETSFirmwareErrorResults(t *testing.T) {
 			var releaseOnce sync.Once
 			unblock := func() { releaseOnce.Do(func() { close(release) }) }
 			t.Cleanup(unblock)
+			var interrupted chan error
 			if tc.pull == "" {
 				etsFirmwarePush(t, h, c, endpoint, []byte("test firmware"))
 			} else {
 				uri := "://invalid"
 				if tc.pull == "disconnect" {
+					interrupted = make(chan error, 1)
 					pkg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-						conn, _, e := w.(http.Hijacker).Hijack()
-						if e == nil {
-							_ = conn.Close()
+						w.Header().Set("Content-Length", "64")
+						if n, err := w.Write([]byte("partial firmware")); err != nil || n != len("partial firmware") {
+							interrupted <- fmt.Errorf("write partial firmware: n=%d err=%v", n, err)
+							return
 						}
+						w.(http.Flusher).Flush()
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							interrupted <- err
+							return
+						}
+						interrupted <- conn.Close()
 					}))
 					t.Cleanup(pkg.Close)
 					uri = pkg.URL + "/firmware"
@@ -101,6 +112,16 @@ func TestETSFirmwareErrorResults(t *testing.T) {
 				c.Set(p("/5/0/5"), lwm2m.Integer(tc.result))
 			} else {
 				unblock()
+			}
+			if interrupted != nil {
+				select {
+				case err := <-interrupted:
+					if err != nil {
+						t.Fatalf("interrupt firmware download: %v", err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("firmware response was not interrupted")
+				}
 			}
 			deadline := time.Now().Add(5 * time.Second)
 			for {
