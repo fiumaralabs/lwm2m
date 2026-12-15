@@ -67,6 +67,10 @@ cb.ListenDTLS(":5684", coap.DTLSConfig{})
 resp, err := srv.Read(ctx, "urn:imei:123", lwm2m.MustParsePath("/3/0"), server.ReadOptions{})
 ```
 
+## Receipt upgrade test fixture
+
+For local integration tests only, build `go build -tags fixture -o /path/to/receipt-fixture ./cmd/lwm2md` and start it with `LWM2M_RECEIPT_FIXTURE=1 LWM2M_FIXTURE_TIME=2026-01-15T12:00:00Z /path/to/receipt-fixture`. Keep stdin open. The fixture prints JSON lines: `ready` contains loopback `coaps` and `http` addresses. Start the stock client with `lwm2m-client -server coaps://<coaps> -ep fixture -psk 30313233343536373839616263646566 -send 100ms`. After `seeded` reports an ID, fetch `/v1/uplink-receipts` using bearer `lwm_test_fixture` and retain `nextCursor`. Write `release\n` to stdin. `completed` reports the ID after the upgrade, which is available by fetching the feed with that cursor. Closing stdin stops the fixture. The time is the exchange time; the seeded acceptance is one second earlier. Omit `LWM2M_FIXTURE_TIME` to use the current time. These credentials and loopback listeners are fixture-only, not production settings.
+
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). Third-party test data and object definitions are attributed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
