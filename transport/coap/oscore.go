@@ -2,6 +2,7 @@ package coap
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"errors"
 	"fmt"
@@ -47,10 +48,12 @@ type OSCORE struct {
 	generations        map[*oscore.Entry][16]byte // protected by peerMu
 	commitBarrier      sync.RWMutex
 
-	mu     sync.Mutex
-	obs    map[string]*oscoreObs // token of an Observe registration
-	peers  sync.Map              // oscorePeerKey -> *oscorePeer
-	peerMu sync.Mutex            // serializes context changes and peer insertion
+	mu               sync.Mutex
+	obs              map[string]*oscoreObs // token of an Observe registration
+	obsQueue         list.List             // round-robin cleanup, protected by mu
+	knownObservation func([]byte) bool
+	peers            sync.Map   // oscorePeerKey -> *oscorePeer
+	peerMu           sync.Mutex // serializes context changes and peer insertion
 }
 
 // Lock and Unlock implement store.CredentialCommitBarrier. Configure the
@@ -62,8 +65,9 @@ func (o *OSCORE) Lock()   { o.commitBarrier.Lock() }
 func (o *OSCORE) Unlock() { o.commitBarrier.Unlock() }
 
 type oscoreObs struct {
-	e *oscore.Entry
-	x *oscore.Exchange
+	e     *oscore.Entry
+	x     *oscore.Exchange
+	queue *list.Element
 }
 
 // OSCOREIdentity identifies a peer by the server context's ID Context and
@@ -75,7 +79,7 @@ func OSCOREIdentity(p oscore.Params) server.Identity {
 // EnableOSCORE turns the OSCORE layer on and returns it. Calling it again
 // returns the same layer.
 func (b *Binding) EnableOSCORE() *OSCORE {
-	o := &OSCORE{Responder: &oscore.Responder{EchoLifetime: time.Minute, Now: b.srv.Config().Now}, b: b, obs: map[string]*oscoreObs{}}
+	o := &OSCORE{Responder: &oscore.Responder{EchoLifetime: time.Minute, Now: b.srv.Config().Now}, b: b, obs: map[string]*oscoreObs{}, knownObservation: b.srv.KnownObservation}
 	if !b.oscore.CompareAndSwap(nil, o) {
 		return b.oscore.Load()
 	}
@@ -431,7 +435,7 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	}
 	if !o.b.srv.KnownObservation(in.Token) {
 		o.mu.Lock()
-		delete(o.obs, tok)
+		o.forgetObservation(tok, b)
 		o.mu.Unlock()
 		return nop, nil
 	}
@@ -444,7 +448,7 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 		if !current {
 			o.b.srv.ForgetObservation(in.Token)
 			o.mu.Lock()
-			delete(o.obs, tok)
+			o.forgetObservation(tok, b)
 			o.mu.Unlock()
 			return nil
 		}
@@ -467,18 +471,31 @@ func (o *OSCORE) notification(in message.Message, peerOf func(*oscore.Entry) *os
 	return after, acceptErr
 }
 
-// bindObservation keeps the request binding of an Observe registration
-// for its notifications (RFC 8613 §8) and forgets ended observations.
+// forgetObservation requires mu and only removes the binding inspected by the caller.
+func (o *OSCORE) forgetObservation(tok string, b *oscoreObs) {
+	if o.obs[tok] == b && b != nil {
+		delete(o.obs, tok)
+		o.obsQueue.Remove(b.queue)
+	}
+}
+
+// bindObservation keeps the request binding for notifications (RFC 8613 §8).
+// A bounded round-robin cleanup amortizes removal of ended observations.
 func (o *OSCORE) bindObservation(tok []byte, e *oscore.Entry, x *oscore.Exchange) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	// ponytail: O(n) sweep per Observe registration; index by registration if fleets observe heavily.
-	for t := range o.obs {
-		if !o.b.srv.KnownObservation([]byte(t)) {
-			delete(o.obs, t)
+	for i := 0; i < 2 && o.obsQueue.Len() > 0; i++ {
+		item := o.obsQueue.Front()
+		t := item.Value.(string)
+		if o.knownObservation([]byte(t)) {
+			o.obsQueue.MoveToBack(item)
+		} else {
+			o.forgetObservation(t, o.obs[t])
 		}
 	}
-	o.obs[string(tok)] = &oscoreObs{e: e, x: x}
+	t := string(tok)
+	o.forgetObservation(t, o.obs[t])
+	o.obs[t] = &oscoreObs{e: e, x: x, queue: o.obsQueue.PushBack(t)}
 }
 
 type oscorePeerKey struct {
