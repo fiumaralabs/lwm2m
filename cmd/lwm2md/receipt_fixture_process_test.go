@@ -52,7 +52,8 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, fixture)
-	cmd.Env = append(os.Environ(), "LWM2M_RECEIPT_FIXTURE=1")
+	accepted := time.Now().UTC().AddDate(0, -1, 0).Truncate(time.Second)
+	cmd.Env = append(os.Environ(), "LWM2M_RECEIPT_FIXTURE=1", "LWM2M_FIXTURE_TIME="+accepted.Format(time.RFC3339Nano))
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -89,8 +90,11 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	t.Cleanup(func() { _ = c.Process.Kill(); _ = c.Wait() })
 	seeded := read("seeded")
 	type page struct {
-		Items []struct{ ID, Kind string }
-		Next  string `json:"nextCursor"`
+		Items []struct {
+			ID, Kind   string
+			AcceptedAt time.Time `json:"accepted_at"`
+		}
+		Next string `json:"nextCursor"`
 	}
 	get := func(path string) page {
 		t.Helper()
@@ -115,13 +119,16 @@ func TestReceiptUpgradeFixtureProcess(t *testing.T) {
 	if len(first.Items) != 1 || first.Items[0].ID == "" || first.Items[0].ID != seeded.ID || first.Items[0].Kind != "existing_admission" || first.Next == "" {
 		t.Fatalf("first page %+v seeded %+v", first, seeded)
 	}
+	if !first.Items[0].AcceptedAt.Equal(accepted.Add(-time.Second)) {
+		t.Fatalf("unexpected first acceptance: %s", first.Items[0].AcceptedAt)
+	}
 	fmt.Fprintln(in, "release")
 	done := read("completed")
 	if done.ID != seeded.ID {
 		t.Fatalf("receipt id changed: %+v %+v", seeded, done)
 	}
 	next := get("/v1/uplink-receipts?cursor=" + url.QueryEscape(first.Next))
-	if len(next.Items) != 1 || next.Items[0].ID != seeded.ID || next.Items[0].Kind != "effect_completed" {
+	if len(next.Items) != 1 || next.Items[0].ID != seeded.ID || next.Items[0].Kind != "effect_completed" || !next.Items[0].AcceptedAt.Equal(first.Items[0].AcceptedAt) {
 		t.Fatalf("next page %+v", next)
 	}
 }

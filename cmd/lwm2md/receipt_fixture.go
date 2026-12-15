@@ -67,6 +67,10 @@ func (s *fixtureRegistrations) ProcessUplinkKeyed(reg *server.Registration, peer
 			addr = peer.RemoteAddr().Network() + ":" + peer.RemoteAddr().String()
 		}
 		exchange := fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%d", peer.Binding(), addr, *m.MessageID))))
+		if err = s.hook.bindings.AdvanceReceiptRun(context.Background(), at.Add(-time.Second)); err != nil {
+			failed = err
+			return
+		}
 		if _, err = s.hook.bindings.RecordUplink(context.Background(), "default", id, exchange, op, at.Add(-time.Second)); err != nil {
 			failed = err
 			return
