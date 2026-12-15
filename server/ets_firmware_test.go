@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -39,6 +40,84 @@ func etsFirmwareHas(t *testing.T, r *server.Response, path string, v lwm2m.Value
 	if !slices.ContainsFunc(r.Nodes, func(n lwm2m.Node) bool { return n.Path == p(path) && n.Value.Equal(v) }) {
 		t.Fatalf("missing %s = %v in %s", path, v, lwm2m.FormatNodes(r.Nodes))
 	}
+}
+
+func etsFirmwarePushClient(t *testing.T, h *harness, endpoint string) (*testclient.Client, *testclient.Firmware) {
+	t.Helper()
+	c := h.device(testclient.Config{Endpoint: endpoint, Version: "1.1"})
+	f := testclient.NewFirmware(c, testclient.FirmwareConfig{Version: "1.1", Delivery: 1})
+	r, err := f.Register(h.ctx)
+	mustCode(t, r, err, "2.01")
+	return c, f
+}
+
+func etsFirmwarePush(t *testing.T, h *harness, c *testclient.Client, endpoint string, image []byte) {
+	t.Helper()
+	path := p("/5/0/0")
+	r, err := h.srv.Write(h.ctx, endpoint, path, []lwm2m.Node{lwm2m.ValueNode(path, lwm2m.Opaque(image))}, server.WriteOptions{})
+	mustResp(t, r, err, "2.04")
+	req, ok := c.LastRequest()
+	if !ok || req.Code != codes.PUT || req.Path != "/5/0/0" || !bytes.Equal(req.Body, image) {
+		t.Fatalf("wire package write = %+v", req)
+	}
+}
+
+func TestETSFirmwarePush(t *testing.T) {
+	h := newHarness(t)
+	c, f := etsFirmwarePushClient(t, h, "ets-755")
+	etsFirmwarePush(t, h, c, "ets-755", []byte{0})
+	r := etsFirmwareRead(t, h, "ets-755")
+	etsFirmwareHas(t, r, "/5/0/3", lwm2m.Integer(0))
+	etsFirmwareHas(t, r, "/5/0/5", lwm2m.Integer(0))
+	// Exceeds the client's Block1 size so go-coap reassembles a multi-block write.
+	image := bytes.Repeat([]byte("firmware image"), 300)
+	etsFirmwarePush(t, h, c, "ets-755", image)
+	if !bytes.Equal(f.Package(), image) {
+		t.Fatal("reassembled firmware differs from the pushed image")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		r = etsFirmwareRead(t, h, "ets-755")
+		if slices.ContainsFunc(r.Nodes, func(n lwm2m.Node) bool { return n.Path == p("/5/0/3") && n.Value.Equal(lwm2m.Integer(2)) }) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("push did not finish: %s", lwm2m.FormatNodes(r.Nodes))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	etsFirmwareHas(t, r, "/5/0/5", lwm2m.Integer(0))
+}
+
+func TestETSFirmwareStateObserve(t *testing.T) {
+	h := newHarness(t)
+	c, _ := etsFirmwarePushClient(t, h, "ets-760")
+	attrs := []string{"pmin=2", "pmax=10"}
+	r, err := h.srv.WriteAttributes(h.ctx, "ets-760", p("/5/0"), attrs)
+	mustResp(t, r, err, "2.04")
+	req, ok := c.LastRequest()
+	if !ok || req.Code != codes.PUT || req.Path != "/5/0" || !slices.Equal(req.Queries, attrs) || len(req.Body) != 0 || req.Format != nil {
+		t.Fatalf("wire attributes = %+v", req)
+	}
+	if got := c.Attributes(p("/5/0")); !slices.Equal(got, attrs) {
+		t.Fatalf("client attributes = %v, want %v", got, attrs)
+	}
+	ob, initial, err := h.srv.Observe(h.ctx, "ets-760", p("/5/0/3"), server.ObserveOptions{})
+	mustResp(t, initial, err, "2.05")
+	if ob == nil {
+		t.Fatal("missing observation")
+	}
+	req, ok = c.LastRequest()
+	if !ok || req.Code != codes.GET || req.Path != "/5/0/3" || req.Observe == nil || *req.Observe != 0 {
+		t.Fatalf("wire observe = %+v", req)
+	}
+	etsFirmwareHas(t, initial, "/5/0/3", lwm2m.Integer(0))
+	etsFirmwarePush(t, h, c, "ets-760", []byte("valid test firmware"))
+	n, ok := waitNotification(h, ob, 5*time.Second)
+	if !ok || n.Response.Code != codes.Content {
+		t.Fatalf("missing content notification: %+v", n)
+	}
+	etsFirmwareHas(t, n.Response, "/5/0/3", lwm2m.Integer(2))
 }
 
 func TestETSFirmwareRead(t *testing.T) {
