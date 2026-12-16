@@ -197,9 +197,13 @@ type BootstrapConfig struct {
 	ACLs                    map[uint16]ACLConfig      `json:"acls"`
 	OSCORE                  map[uint16]OSCOREConfig   `json:"oscore"`
 
-	Writes   []Write  `json:"-"` // sent after the typed instances
-	Discover bool     `json:"-"` // Bootstrap-Discover "/" before the deletes (BS-05)
-	Read     []string `json:"-"` // Bootstrap-Read after the writes: /1, /1/i, /2, /2/i only (BS-06)
+	Writes   []Write `json:"-"` // sent after the typed instances
+	Discover bool    `json:"-"` // Bootstrap-Discover "/" before the deletes (BS-05)
+	// DiscoverAfterWrites sends an additional Discover after writes, before reads
+	// and Finish. It also writes typed OSCORE instances before Server instances.
+	// ACL validation and automatic Security IDs may still require an earlier Discover.
+	DiscoverAfterWrites bool     `json:"-"`
+	Read                []string `json:"-"` // Bootstrap-Read after the writes: /1, /1/i, /2, /2/i only (BS-06)
 	// RefusePack answers Bootstrap-Pack-Request with 4.05 so the client
 	// falls back to Bootstrap-Request (BS-12).
 	RefusePack bool `json:"-"`
@@ -519,8 +523,9 @@ func (o OSCOREConfig) nodes(p lwm2m.Path) []lwm2m.Node {
 	return ns
 }
 
-// plan returns the Bootstrap-Deletes and Bootstrap-Writes, in order: /0,
-// /1, /2, /21 instances, then the raw writes. For a Pack (pack=true) the
+// plan returns Bootstrap-Deletes and typed Bootstrap-Writes. Normally their
+// order is /0, /1, /2, /21; DiscoverAfterWrites moves /21 before /1 in a
+// session. Raw writes follow. For a Pack (pack=true) the
 // BS account instance and its /21 instance are left out: the client keeps
 // its own (BS-15).
 func (c *BootstrapConfig) plan(bsIDs []uint16, pack bool) (deletes []lwm2m.Path, writes []Write) {
@@ -540,6 +545,12 @@ func (c *BootstrapConfig) plan(bsIDs []uint16, pack bool) (deletes []lwm2m.Path,
 		p := lwm2m.NewPath(0, ids[id])
 		writes = append(writes, Write{p, s.nodes(p)})
 	}
+	if c.DiscoverAfterWrites && !pack {
+		for _, id := range sortedKeys(c.OSCORE) {
+			p := lwm2m.NewPath(21, id)
+			writes = append(writes, Write{p, c.OSCORE[id].nodes(p)})
+		}
+	}
 	for _, id := range sortedKeys(c.Servers) {
 		p := lwm2m.NewPath(1, id)
 		writes = append(writes, Write{p, c.Servers[id].nodes(p)})
@@ -549,7 +560,7 @@ func (c *BootstrapConfig) plan(bsIDs []uint16, pack bool) (deletes []lwm2m.Path,
 		writes = append(writes, Write{p, c.ACLs[id].nodes(p)})
 	}
 	for _, id := range sortedKeys(c.OSCORE) {
-		if bsOSCORE[id] {
+		if bsOSCORE[id] || (c.DiscoverAfterWrites && !pack) {
 			continue
 		}
 		p := lwm2m.NewPath(21, id)

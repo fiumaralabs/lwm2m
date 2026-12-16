@@ -86,7 +86,7 @@ var schema = model.Default().Schema(map[uint16]model.Version{
 	0: model.DefaultVersion("1.2", 0), 1: model.DefaultVersion("1.2", 1), 2: model.DefaultVersion("1.2", 2),
 })
 
-// run drives the state machine: [Discover] → Delete* → Write* → Read* →
+// run drives the state machine: [Discover] → Delete* → Write* → [Discover] → Read* →
 // Finish (C §6.1.3.3, BS-03..07). A Delete, Write or Read error does not
 // end the session: the client decides on Finish whether the result is
 // consistent (BS-07). A transport failure, cancellation or the session
@@ -136,6 +136,18 @@ func (ss *session) run() {
 	for _, w := range writes {
 		if err := ss.write(w); err != nil {
 			return
+		}
+	}
+	if ss.cfg.DiscoverAfterWrites {
+		lf := lwm2m.FormatLinkFormat
+		r, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
+		if err != nil {
+			return
+		}
+		if r.Code == codes.Content {
+			if links, err := link.Parse(string(r.Payload)); err == nil {
+				ss.res.Discover, _ = link.ParseDiscover(links, "")
+			}
 		}
 	}
 	for _, rp := range ss.cfg.Read {

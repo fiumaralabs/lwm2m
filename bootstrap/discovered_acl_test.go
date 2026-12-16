@@ -27,7 +27,7 @@ func TestDiscoveredACLAccounts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := NewMemoryConfigStore()
-			cfg := &BootstrapConfig{ACLs: map[uint16]ACLConfig{0: {ObjectID: 3, ObjectInstanceID: 0, Owner: tc.owner, ACLs: map[uint16]uint16{tc.ssid: 1}}}}
+			cfg := &BootstrapConfig{DiscoverAfterWrites: true, ACLs: map[uint16]ACLConfig{0: {ObjectID: 3, ObjectInstanceID: 0, Owner: tc.owner, ACLs: map[uint16]uint16{tc.ssid: 1}}}}
 			if err := store.Put("ep", cfg); err != nil {
 				t.Fatal(err)
 			}
