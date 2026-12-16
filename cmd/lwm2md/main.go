@@ -308,7 +308,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	// Bootstrap transport does not use the native bootstrap credential store.
 	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{UplinkWatermark: watermark, UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
 		LwM2MVersions: []string{"1.0", "1.1", "1.2"}, Capabilities: map[string]bool{"est": info.est, "oscore": info.oscore},
-		Endpoints: info.endpoints, ServerCertificate: info.certificate})
+		Endpoints: info.endpoints, ServerCertificate: info.certificate, FirmwareBaseURIs: info.firmwareBaseURIs})
 	deviceEvents = eventsAdapter
 	return srv, native, executor, webhooks.New("default", events, hooks, devices, webhooks.Options{Deliveries: deliveries})
 }
@@ -390,6 +390,8 @@ func main() {
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
 	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address; enabled with -fw-dir or explicit address")
 	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs); enabled with -fw-dir or explicit address")
+	advertiseFWCoap := flag.String("advertise-fw-coap", "", "public firmware CoAP origin")
+	advertiseFWCoaps := flag.String("advertise-fw-coaps", "", "public firmware CoAPS origin")
 	verbose := flag.Bool("v", false, "log registration, notification and bootstrap events")
 	configPath := flag.String("config", "", "load settings from a JSON file")
 	flag.Parse()
@@ -412,6 +414,19 @@ func main() {
 		log.Fatal(err)
 	}
 	info.est = *coaps != ""
+	fwUDPEnabled, fwDTLSEnabled := *fwDir != "", *fwDir != ""
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "fw-coap" {
+			fwUDPEnabled = true
+		}
+		if f.Name == "fw-coaps" {
+			fwDTLSEnabled = true
+		}
+	})
+	info.firmwareBaseURIs, err = firmwareOrigins(fwUDPEnabled, fwDTLSEnabled, *fwCoap, *fwCoaps, *advertiseFWCoap, *advertiseFWCoaps)
+	if err != nil {
+		log.Fatal(err)
+	}
 	hook, err := buildAdmissionHook(admissionSettings{URL: *admissionURL, Timeout: *admissionTimeout, RequestKeyRef: *admissionRequestKeyRef, ResponseKeyRef: *admissionResponseKeyRef}, *storeFlag)
 	if err != nil {
 		log.Fatal(err)
@@ -641,15 +656,6 @@ func main() {
 	})
 	listen("coap+tcp", *tcp, func(a string) (net.Addr, error) { return cb.ListenTCP(a) })
 
-	fwUDPEnabled, fwDTLSEnabled := *fwDir != "", *fwDir != ""
-	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "fw-coap" {
-			fwUDPEnabled = true
-		}
-		if f.Name == "fw-coaps" {
-			fwDTLSEnabled = true
-		}
-	})
 	if fwUDPEnabled || fwDTLSEnabled {
 		fs := fota.NewFileServer()
 		defer fs.Close()

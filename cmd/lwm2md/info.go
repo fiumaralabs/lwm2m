@@ -15,11 +15,43 @@ import (
 
 type daemonInfo struct {
 	firmware         apiv1.FirmwareStore
+	firmwareBaseURIs map[string]string
 	endpoints        map[string]map[string]string
 	certificate      string
 	est              bool
 	oscore           bool
 	invalidateOSCORE func(string)
+}
+
+func firmwareOrigins(udpEnabled, dtlsEnabled bool, udpBind, dtlsBind, udpURI, dtlsURI string) (map[string]string, error) {
+	origins := make(map[string]string)
+	for _, ep := range []struct {
+		scheme, bind, uri string
+		enabled           bool
+	}{
+		{"coap", udpBind, udpURI, udpEnabled}, {"coaps", dtlsBind, dtlsURI, dtlsEnabled},
+	} {
+		if ep.uri == "" {
+			host, port, err := net.SplitHostPort(ep.bind)
+			if err == nil && host != "" && port != "0" && port != "" {
+				ip := net.ParseIP(host)
+				if ip == nil || !ip.IsUnspecified() {
+					ep.uri = ep.scheme + "://" + ep.bind
+				}
+			}
+		}
+		if ep.uri == "" {
+			continue
+		}
+		u, err := url.Parse(ep.uri)
+		if err != nil || u.Scheme != ep.scheme || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || strings.Contains(u.Host, "*") || (net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).IsUnspecified()) {
+			return nil, fmt.Errorf("invalid advertise-fw-%s URI", ep.scheme)
+		}
+		if ep.enabled && ep.bind != "" {
+			origins[ep.scheme] = ep.uri
+		}
+	}
+	return origins, nil
 }
 
 func advertisedInfo(coapBind, coapsBind, coapURI, coapsURI, certificatePath string) (daemonInfo, error) {

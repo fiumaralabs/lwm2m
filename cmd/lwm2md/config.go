@@ -42,6 +42,8 @@ type fileConfig struct {
 	FWDir                   *string `json:"fw-dir"`
 	FWCoAP                  *string `json:"fw-coap"`
 	FWCoAPS                 *string `json:"fw-coaps"`
+	AdvertiseFWCoAP         *string `json:"advertise-fw-coap"`
+	AdvertiseFWCoAPS        *string `json:"advertise-fw-coaps"`
 	Verbose                 *bool   `json:"v"`
 }
 

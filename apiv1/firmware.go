@@ -20,6 +20,7 @@ type Firmware struct {
 	Status      string            `json:"status"`
 	Size        int64             `json:"size"`
 	SHA256      string            `json:"sha256,omitempty"`
+	URIs        map[string]string `json:"uris,omitempty"`
 	CreatedAt   time.Time         `json:"createdAt"`
 }
 
@@ -145,7 +146,17 @@ func (s *memoryFirmwareStore) Delete(tenant, id string) (bool, bool) {
 	return ok, false
 }
 
-func serveFirmware(s FirmwareStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request) {
+func serveFirmware(s FirmwareStore, usage *firmwareDeliveryUsage, bases map[string]string, w http.ResponseWriter, r *http.Request) {
+	project := func(f Firmware) Firmware {
+		f.URIs = nil
+		if f.Status == "ready" && len(bases) > 0 {
+			f.URIs = make(map[string]string, len(bases))
+			for scheme, base := range bases {
+				f.URIs[scheme] = strings.TrimRight(base, "/") + "/fw/" + f.ID
+			}
+		}
+		return f
+	}
 	collection := r.URL.Path == "/v1/firmware"
 	id := strings.TrimPrefix(r.URL.Path, "/v1/firmware/")
 	if !collection && strings.HasSuffix(id, "/content") {
@@ -203,9 +214,13 @@ func serveFirmware(s FirmwareStore, usage *firmwareDeliveryUsage, w http.Respons
 			deviceJSON(w, 201, f)
 		case http.MethodGet:
 			if collection {
+				items := s.List(tenant)
+				for i := range items {
+					items[i] = project(items[i])
+				}
 				deviceJSON(w, 200, struct {
 					Items []Firmware `json:"items"`
-				}{s.List(tenant)})
+				}{items})
 				return
 			}
 			f, ok := s.Get(tenant, id)
@@ -213,7 +228,7 @@ func serveFirmware(s FirmwareStore, usage *firmwareDeliveryUsage, w http.Respons
 				WriteProblem(w, 404, "not_found", "Unknown firmware artifact")
 				return
 			}
-			deviceJSON(w, 200, f)
+			deviceJSON(w, 200, project(f))
 		case http.MethodPatch:
 			if _, ok := s.Get(tenant, id); !ok {
 				WriteProblem(w, 404, "not_found", "Unknown firmware artifact")

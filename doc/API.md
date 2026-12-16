@@ -731,7 +731,7 @@ An optional `warnings` array contains machine-readable warning codes. `acl_valid
  "createdAt": "2026-10-01T12:00:00Z"}
 ```
 
-`uris` are the pull URIs the server's firmware repository serves the image on (FW-02).
+`uris` are the pull URIs the server's firmware repository serves the image on (FW-02). In `lwm2md`, ready artifacts advertise enabled CoAP listeners using their explicit bind address, or `-advertise-fw-coap` and `-advertise-fw-coaps` for public origins (including when binding a wildcard address). Wildcard binds without an advertised origin are omitted, as are disabled listeners and non-ready artifacts. The firmware repository path is `/fw/{id}`. The daemon does not currently serve firmware over HTTPS.
 
 ### 11.2 Updates
 
