@@ -45,6 +45,7 @@ type memoryFirmwareStore struct {
 	items      map[string]map[string]Firmware
 	content    map[string]map[string][]byte
 	maxContent int64
+	delivery   map[string]map[string]int64
 }
 
 // NewMemoryFirmwareStore returns an ephemeral tenant-scoped firmware store.

@@ -42,6 +42,7 @@ type FileServer struct {
 	CertificateOnlySessionResumption bool
 
 	mu      sync.Mutex
+	meter   *deliveryMeter
 	files   map[string]file
 	stops   []func()
 	closers []func() error
@@ -56,6 +57,17 @@ type file struct {
 // NewFileServer returns an empty repository.
 func NewFileServer() *FileServer {
 	return &FileServer{MaxSZX: blockwise.SZX1024, files: map[string]file{}}
+}
+
+// SetDeliveryMeter enables tenant-scoped CoAP delivery accounting. Configure it
+// before starting listeners. The callback receives UTC day and delivered bytes.
+// A positive optional idle timeout overrides the default of ten minutes.
+func (f *FileServer) SetDeliveryMeter(owners any, add func(tenant, day string, bytes int64), idle ...time.Duration) {
+	timeout := 10 * time.Minute
+	if len(idle) > 0 && idle[0] > 0 {
+		timeout = idle[0]
+	}
+	f.meter = newDeliveryMeter(owners, add, time.Now, timeout)
 }
 
 // Add publishes data at path ("/fw/app-1.2.bin"). The URI given to a
@@ -172,7 +184,12 @@ func (f *FileServer) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	end := min(off+size, total)
-	_ = w.SetResponse(codes.Content, message.AppOctets, bytes.NewReader(img.data[off:end]))
+	if err := w.SetResponse(codes.Content, message.AppOctets, bytes.NewReader(img.data[off:end])); err != nil {
+		return
+	}
+	if f.meter != nil && w.Conn().RemoteAddr() != nil {
+		f.meter.record("/"+strings.Trim(path, "/"), w.Conn().RemoteAddr().String(), off, end)
+	}
 	resp := w.Message()
 	resp.SetOptionBytes(message.ETag, img.etag)
 	resp.SetOptionUint32(message.Size2, uint32(total))
