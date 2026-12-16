@@ -81,6 +81,31 @@ func (s *Firmware) Get(tenant, id string) (apiv1.Firmware, bool) {
 	}
 	return decodeFirmware(b), true
 }
+
+// FirmwareOwner returns the unique nonempty tenant owning id, if one exists.
+func (s *Firmware) FirmwareOwner(id string) (string, bool) {
+	rows, err := s.db.Query(`SELECT tenant FROM firmware WHERE id=? LIMIT 2`, id)
+	if err != nil {
+		panic(fmt.Errorf("firmware owner: %w", err))
+	}
+	defer rows.Close()
+	var owner string
+	count := 0
+	for rows.Next() {
+		if err := rows.Scan(&owner); err != nil {
+			panic(fmt.Errorf("firmware owner: %w", err))
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		panic(fmt.Errorf("firmware owner: %w", err))
+	}
+	if count != 1 || owner == "" {
+		return "", false
+	}
+	return owner, true
+}
+
 func (s *Firmware) Patch(tenant, id string, p apiv1.FirmwarePatch) (apiv1.Firmware, bool) {
 	tx, err := s.db.Begin()
 	if err != nil {
