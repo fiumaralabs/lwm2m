@@ -8,6 +8,12 @@ import (
 
 var _ apiv1.FirmwareDeliveryStore = (*Firmware)(nil)
 
+func (s *Firmware) DeleteFirmwareDelivery(tenant string) {
+	if _, err := s.db.Exec(`DELETE FROM firmware_delivery_usage WHERE tenant=?`, tenant); err != nil {
+		panic(fmt.Errorf("firmware delivery usage: %w", err))
+	}
+}
+
 func (s *Firmware) AddFirmwareDelivery(tenant, day string, bytes int64) {
 	_, err := s.db.Exec(`INSERT INTO firmware_delivery_usage(tenant,day,bytes) VALUES(?,?,?) ON CONFLICT(tenant,day) DO UPDATE SET bytes=bytes+excluded.bytes`, tenant, day, bytes)
 	if err != nil {

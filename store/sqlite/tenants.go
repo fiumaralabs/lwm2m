@@ -100,7 +100,12 @@ func (s *Tenants) Update(id string, f func(*apiv1.Tenant) bool) (apiv1.Tenant, b
 	return t, true, true
 }
 func (s *Tenants) Delete(id string) bool {
-	r, err := s.db.Exec("DELETE FROM tenants WHERE store_key=?", id)
+	tx, err := s.db.Begin()
+	if err != nil {
+		panic(fmt.Errorf("tenants delete: %w", err))
+	}
+	defer tx.Rollback()
+	r, err := tx.Exec("DELETE FROM tenants WHERE store_key=?", id)
 	if err != nil {
 		panic(fmt.Errorf("tenants delete: %w", err))
 	}
@@ -108,5 +113,14 @@ func (s *Tenants) Delete(id string) bool {
 	if err != nil {
 		panic(fmt.Errorf("tenants delete: %w", err))
 	}
-	return n != 0
+	if n == 0 {
+		return false
+	}
+	if _, err = tx.Exec("DELETE FROM firmware_delivery_usage WHERE tenant=?", id); err != nil {
+		panic(fmt.Errorf("tenants delete usage: %w", err))
+	}
+	if err = tx.Commit(); err != nil {
+		panic(fmt.Errorf("tenants delete: %w", err))
+	}
+	return true
 }

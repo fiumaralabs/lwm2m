@@ -85,6 +85,8 @@ func serveFirmwareContent(metadata FirmwareStore, usage *firmwareDeliveryUsage, 
 			return
 		}
 		if r.Method == http.MethodGet {
+			usage.lifecycle.RLock()
+			defer usage.lifecycle.RUnlock()
 			data, ok := s.GetFirmwareContent(tenant, id)
 			if !ok {
 				WriteProblem(w, 404, "not_found", "Firmware content not found")

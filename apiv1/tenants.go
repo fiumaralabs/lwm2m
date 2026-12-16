@@ -107,7 +107,11 @@ func tenantMiddleware(o Options, next http.Handler) http.Handler {
 					o.tenantUsage(s, w, r)
 					return
 				}
-				serveTenants(s, w, r)
+				if r.Method == http.MethodPost || r.Method == http.MethodDelete {
+					o.firmwareDelivery.lifecycle.Lock()
+					defer o.firmwareDelivery.lifecycle.Unlock()
+				}
+				serveTenants(s, o.firmwareDelivery, w, r)
 			})).ServeHTTP(w, r)
 			return
 		}
@@ -115,7 +119,7 @@ func tenantMiddleware(o Options, next http.Handler) http.Handler {
 	})
 }
 
-func serveTenants(s TenantStore, w http.ResponseWriter, r *http.Request) {
+func serveTenants(s TenantStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request) {
 	collection := r.URL.Path == "/v1/tenants"
 	id := strings.TrimPrefix(r.URL.Path, "/v1/tenants/")
 	if !collection && (id == "" || strings.Contains(id, "/")) {
@@ -233,6 +237,7 @@ func serveTenants(s TenantStore, w http.ResponseWriter, r *http.Request) {
 			WriteProblem(w, 404, "not_found", "Unknown tenant")
 			return
 		}
+		usage.clear(id)
 		w.WriteHeader(204)
 	default:
 		w.Header().Set("Allow", "GET, PATCH, DELETE")
