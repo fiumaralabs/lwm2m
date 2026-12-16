@@ -96,6 +96,24 @@ func (s *memoryFirmwareStore) Get(tenant, id string) (Firmware, bool) {
 	f, ok := s.items[tenant][id]
 	return cloneFirmware(f), ok
 }
+
+// FirmwareOwner returns the unique tenant owning an ID, or no owner if the ID
+// is absent or ambiguous across tenants.
+func (s *memoryFirmwareStore) FirmwareOwner(id string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var owner string
+	found := false
+	for tenant, items := range s.items {
+		if _, ok := items[id]; ok {
+			if found || tenant == "" {
+				return "", false
+			}
+			owner, found = tenant, true
+		}
+	}
+	return owner, found
+}
 func (s *memoryFirmwareStore) Patch(tenant, id string, p FirmwarePatch) (Firmware, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
