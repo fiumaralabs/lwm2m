@@ -32,6 +32,11 @@ func TestDeliveryMeterContract(t *testing.T) {
 			start, end int64
 			advance    time.Duration
 		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 32, 37, 0}}, wantA: 37},
+		{name: "overlapping ranges bridge gaps", requests: []struct {
+			path, peer string
+			start, end int64
+			advance    time.Duration
+		}{{"/fw/a", "host:1", 16, 24, 0}, {"/fw/a", "host:1", 32, 40, 0}, {"/fw/a", "host:1", 20, 36, 0}, {"/fw/a", "host:1", 18, 38, 0}, {"/fw/a", "host:1", 8, 20, 0}}, wantA: 32},
 		{name: "restart after complete", requests: []struct {
 			path, peer string
 			start, end int64

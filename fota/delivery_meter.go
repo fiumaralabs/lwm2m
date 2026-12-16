@@ -8,9 +8,11 @@ import (
 )
 
 type deliveryKey struct{ tenant, path, peer string }
+type deliveryRange struct{ start, end int64 }
 type deliveryProgress struct {
 	end, firstEnd int64
 	touched       time.Time
+	ranges        []deliveryRange
 }
 type deliveryMeter struct {
 	mu       sync.Mutex
@@ -48,7 +50,32 @@ func (m *deliveryMeter) record(path, peer string, start, end int64) {
 	if start == 0 && p.end <= p.firstEnd {
 		p.firstEnd = max(p.firstEnd, end)
 	}
-	n := max(int64(0), end-max(start, p.end))
+	n := end - start
+	merged := deliveryRange{start, end}
+	ranges := make([]deliveryRange, 0, len(p.ranges)+1)
+	inserted := false
+	for _, r := range p.ranges {
+		overlap := min(end, r.end) - max(start, r.start)
+		if overlap > 0 {
+			n -= overlap
+		}
+		if r.end < merged.start {
+			ranges = append(ranges, r)
+		} else if merged.end < r.start {
+			if !inserted {
+				ranges = append(ranges, merged)
+				inserted = true
+			}
+			ranges = append(ranges, r)
+		} else {
+			merged.start = min(merged.start, r.start)
+			merged.end = max(merged.end, r.end)
+		}
+	}
+	if !inserted {
+		ranges = append(ranges, merged)
+	}
+	p.ranges = ranges
 	p.end = max(p.end, end)
 	p.touched = now
 	m.progress[key] = p
