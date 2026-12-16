@@ -5,6 +5,7 @@ name: peers-interop
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
   schedule:
     - cron: "41 2 * * *" # nightly
@@ -23,6 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
       # The peer stages (mbedTLS, Wakaama, Anjay, Anjay Lite) change only when
       # their pins do; the GitHub Actions cache keeps them across runs.
       - name: build peers image
@@ -31,6 +34,9 @@ jobs:
           context: .
           file: interop/peers/Dockerfile
           target: test
+          build-args: |
+            UBUNTU=mirror.gcr.io/library/ubuntu:24.04
+            GO_IMAGE=mirror.gcr.io/library/golang:1.26.5
           tags: lwm2m-peers-test
           load: true
           cache-from: type=gha,scope=peers

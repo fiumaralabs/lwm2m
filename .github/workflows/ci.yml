@@ -34,7 +34,9 @@ jobs:
           digest=$(printf %s "$test_token" | sha256sum | cut -d ' ' -f 1)
           printf 'key_smoke sha256:%s devices:read,devices:write\n' "$digest" > "$keys"
           chmod 644 "$keys"
-          docker build -t "$image" .
+          docker build -t "$image" \
+            --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26.5-alpine \
+            --build-arg ALPINE_IMAGE=mirror.gcr.io/library/alpine:3.22 .
           test "$(docker image inspect --format '{{.Config.User}}' "$image")" != 0
           test -n "$(docker image inspect --format '{{.Config.User}}' "$image")"
           docker volume create "$volume" >/dev/null
