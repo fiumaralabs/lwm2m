@@ -39,7 +39,8 @@ func TestBootstrapCredentialsSIGKILLRestart(t *testing.T) {
 	coap := udp.LocalAddr().String()
 	udp.Close()
 	path := filepath.Join(dir, "devices.db")
-	client := &http.Client{Timeout: time.Second}
+	// Requests must outlast SQLite's 5s busy timeout while waiting for locks.
+	client := &http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {
 		t.Helper()
