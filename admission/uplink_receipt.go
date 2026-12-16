@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/receipttesthook"
@@ -82,6 +83,12 @@ func (s *SQLiteBindingStore) RecordCompletedUplinkBytes(ctx context.Context, ten
 }
 
 func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity, exchange, operation string, at, firstAccepted time.Time, kind string, separateFirst bool, payloadBytes int) (fresh bool, resultErr error) {
+	stage := "validate"
+	defer func() {
+		if resultErr != nil {
+			resultErr = fmt.Errorf("admission: record uplink %s: %w", stage, resultErr)
+		}
+	}()
 	if tenant == "" || identity == "" || payloadBytes < 0 || (operation != "send" && operation != "notify") {
 		return false, errors.New("admission: invalid uplink receipt")
 	}
@@ -115,6 +122,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	}
 	// Recovery covers an open run from its durable start less the dedup
 	// window. Older writes must first advance the run, before any effect.
+	stage = "read run coverage"
 	var start sql.NullInt64
 	if err := s.db.QueryRowContext(ctx, `SELECT MIN(started_ns) FROM admission_receipt_runs WHERE closed=0`).Scan(&start); err != nil {
 		return false, err
@@ -123,6 +131,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		rejectedPreRun = true
 		return false, errors.New("admission: receipt predates durable run coverage")
 	}
+	stage = "begin transaction"
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -130,9 +139,11 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 	defer tx.Rollback()
 	// Acquire the write reservation before reading, so another SQLite writer
 	// cannot invalidate a deferred read transaction during its upgrade.
+	stage = "acquire write reservation"
 	if _, err = tx.ExecContext(ctx, `UPDATE admission_uplink_receipts SET kind=kind WHERE 0`); err != nil {
 		return false, err
 	}
+	stage = "check identity"
 	var admitted int
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?`, tenant, identity).Scan(&admitted); err != nil {
 		return false, err
@@ -151,6 +162,7 @@ func (s *SQLiteBindingStore) recordUplink(ctx context.Context, tenant, identity,
 		}
 	}
 	defer s.gapMu.Unlock()
+	stage = "write receipt and commit"
 	commit := func() error {
 		if _, err := tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=MAX(high_water_ns,?) WHERE closed=0`, at.UnixNano()); err != nil {
 			return err

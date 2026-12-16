@@ -31,7 +31,8 @@ func TestSQLiteJobsReplayRestart(t *testing.T) {
 	}
 	addr := ln.Addr().String()
 	_ = ln.Close()
-	client := &http.Client{Timeout: time.Second}
+	// Allow SQLite's five-second busy timeout to expire before the client.
+	client := &http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {
 		t.Helper()
