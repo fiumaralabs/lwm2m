@@ -37,16 +37,21 @@ func TestDeliveryMeterContract(t *testing.T) {
 			start, end int64
 			advance    time.Duration
 		}{{"/fw/a", "host:1", 16, 24, 0}, {"/fw/a", "host:1", 32, 40, 0}, {"/fw/a", "host:1", 20, 36, 0}, {"/fw/a", "host:1", 18, 38, 0}, {"/fw/a", "host:1", 8, 20, 0}}, wantA: 32},
-		{name: "restart after complete", requests: []struct {
+		{name: "zero after complete remains ambiguous", requests: []struct {
 			path, peer string
 			start, end int64
 			advance    time.Duration
-		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 32, 37, 0}, {"/fw/a", "host:1", 0, 16, 0}}, wantA: 53},
-		{name: "restart after progress", requests: []struct {
+		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 32, 37, 0}, {"/fw/a", "host:1", 0, 16, 0}}, wantA: 37},
+		{name: "late zero retransmission", requests: []struct {
 			path, peer string
 			start, end int64
 			advance    time.Duration
-		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 0, 16, 0}}, wantA: 48},
+		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 0, 16, 0}}, wantA: 32},
+		{name: "zero after expiry starts a new window", requests: []struct {
+			path, peer string
+			start, end int64
+			advance    time.Duration
+		}{{"/fw/a", "host:1", 0, 16, 0}, {"/fw/a", "host:1", 16, 32, 0}, {"/fw/a", "host:1", 0, 16, 10 * time.Minute}}, wantA: 48},
 		{name: "tenant and port isolation", requests: []struct {
 			path, peer string
 			start, end int64
