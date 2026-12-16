@@ -140,6 +140,8 @@ func (c *Client) stopObservation(o *observer) {
 
 // snapshot stores the values that later conditions compare against.
 func (c *Client) snapshot(o *observer) {
+	o.st.mu.Lock()
+	defer o.st.mu.Unlock()
 	for _, op := range o.paths {
 		for _, n := range c.Nodes(op) {
 			if f, ok := numeric(n.Value); ok {
@@ -176,6 +178,8 @@ func (c *Client) armPmax(o *observer) {
 // conditionsMet evaluates gt, lt, st and edge for the observed resource
 // (ATT-05, ATT-08). Without any of them every change qualifies.
 func (c *Client) conditionsMet(o *observer, a attr.Attrs) bool {
+	o.st.mu.Lock()
+	defer o.st.mu.Unlock()
 	gt, hasGT := number(a.Get("gt"))
 	lt, hasLT := number(a.Get("lt"))
 	st, hasST := number(a.Get("st"))

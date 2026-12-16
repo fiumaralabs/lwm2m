@@ -81,6 +81,9 @@ func TestObserveCompositeConcurrentChangesAndPmax(t *testing.T) {
 	}
 	wg.Wait()
 	c.SetOffline(false)
+	if _, ok := waitNotification(h, ob, 3*time.Second); !ok {
+		t.Fatal("no periodic notification after concurrent changes")
+	}
 	response, err = h.srv.CancelObservation(h.ctx, ob, true)
 	mustResp(t, response, err, "2.05")
 }

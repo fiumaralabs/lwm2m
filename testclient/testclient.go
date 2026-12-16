@@ -942,12 +942,12 @@ func (c *Client) observe(r Request, p lwm2m.Path) (codes.Code, *lwm2m.ContentFor
 		return code, cf, body, opts
 	}
 	o := &observer{token: r.Token, paths: []lwm2m.Path{p}, accept: r.Accept, query: r.Queries}
+	c.startObservation(o)
 	c.mu.Lock()
 	c.observers[string(r.Token)] = o
 	c.seq++
 	seq := c.seq
 	c.mu.Unlock()
-	c.startObservation(o)
 	return code, cf, body, append(opts, observeOpt(seq))
 }
 
