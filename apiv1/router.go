@@ -26,8 +26,10 @@ type Options struct {
 	Jobs                 JobStore                 `json:"-"`
 	// JobRunner, when provided, shares this handler's operation admission.
 	// Configure it before starting concurrent ticks.
-	JobRunner        *JobRunner           `json:"-"`
-	Firmware         FirmwareStore        `json:"-"`
+	JobRunner *JobRunner    `json:"-"`
+	Firmware  FirmwareStore `json:"-"`
+	// FirmwareBaseURIs contains externally reachable firmware listener origins.
+	FirmwareBaseURIs map[string]string    `json:"-"`
 	FirmwareUpdates  FirmwareUpdateStore  `json:"-"`
 	Gateway          GatewayReader        `json:"-"`
 	DeviceProfiles   DeviceProfileStore   `json:"-"`
@@ -271,7 +273,7 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 			return
 		}
 		if r.URL.Path == "/v1/firmware" || strings.HasPrefix(r.URL.Path, "/v1/firmware/") {
-			serveFirmware(o.Firmware, o.firmwareDelivery, w, original)
+			serveFirmware(o.Firmware, o.firmwareDelivery, o.FirmwareBaseURIs, w, original)
 			return
 		}
 		if r.URL.Path == "/v1/audit-log" {

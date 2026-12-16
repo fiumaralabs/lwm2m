@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,7 +128,20 @@ func TestDaemonFirmwareCoAPBlock2(t *testing.T) {
 				_ = cmd.Wait()
 				start()
 			}
-			cc, err := udp.Dial(coapAddr, options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
+			var listing struct {
+				Items []struct {
+					ID   string            `json:"id"`
+					URIs map[string]string `json:"uris"`
+				} `json:"items"`
+			}
+			if err := json.Unmarshal(request("GET", "/v1/firmware", "", "", 200), &listing); err != nil || len(listing.Items) != 1 {
+				t.Fatalf("list firmware: %v %+v", err, listing)
+			}
+			u, err := url.Parse(listing.Items[0].URIs["coap"])
+			if err != nil || u.Scheme != "coap" || u.Host != coapAddr || u.Path != "/fw/"+artifact.ID {
+				t.Fatalf("bad firmware URI: %v %v", u, err)
+			}
+			cc, err := udp.Dial(u.Host, options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -173,7 +187,7 @@ func TestDaemonFirmwareCoAPBlock2(t *testing.T) {
 			}
 			var got []byte
 			for n := int64(0); ; n++ {
-				code, data, more := get("/fw/"+artifact.ID, n)
+				code, data, more := get(u.Path, n)
 				if code != codes.Content {
 					t.Fatalf("block %d: %v", n, code)
 				}
