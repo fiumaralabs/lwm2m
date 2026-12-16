@@ -32,6 +32,9 @@ import (
 // takes a new one per block, and it never looks at the Uri-Query (Zephyr
 // drops it). Every block carries Size2 and an ETag of the image.
 type FileServer struct {
+	// ReservedContent resolves native firmware paths before static files.
+	// Configure before starting listeners. A missing reserved image returns 4.04.
+	ReservedContent func(path string) ([]byte, bool)
 	// MaxSZX caps the block size: 6 (1024 bytes) by default. A client asking
 	// for smaller blocks gets them (RFC 7959 §2.4).
 	MaxSZX blockwise.SZX
@@ -166,7 +169,18 @@ func (f *FileServer) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	path, _ := m.Options().Path()
-	img, ok := f.get(path)
+	var img file
+	var ok bool
+	if f.ReservedContent != nil && strings.HasPrefix("/"+strings.Trim(path, "/"), "/fw/") {
+		var data []byte
+		data, ok = f.ReservedContent("/" + strings.Trim(path, "/"))
+		if ok {
+			sum := sha256.Sum256(data)
+			img = file{data: data, etag: sum[:8]}
+		}
+	} else {
+		img, ok = f.get(path)
+	}
 	if !ok {
 		_ = w.SetResponse(codes.NotFound, message.TextPlain, nil)
 		return

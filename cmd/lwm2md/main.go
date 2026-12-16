@@ -35,6 +35,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/bootstrap"
 	_ "github.com/fiumaralabs/lwm2m/codec/all"
 	"github.com/fiumaralabs/lwm2m/fota"
+	"github.com/fiumaralabs/lwm2m/internal/firmwareowner"
 	"github.com/fiumaralabs/lwm2m/internal/obs"
 	"github.com/fiumaralabs/lwm2m/leshanapi"
 	"github.com/fiumaralabs/lwm2m/model"
@@ -135,7 +136,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	var events store.Events = &memory.Events{}
 	var observationStore apiv1.ObservationDeliveryStore = &memory.Observations{}
 	var jobStore apiv1.JobStore
-	var firmwareStore apiv1.FirmwareStore
+	firmwareStore := info.firmware
 	var firmwareUpdates apiv1.FirmwareUpdateStore
 	var hooks store.Webhooks = &memory.Webhooks{}
 	var deliveryStore store.WebhookDeliveries
@@ -152,7 +153,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		events = durable.Events()
 		observationStore = durable.Observations()
 		jobStore = durable.Jobs()
-		firmwareStore = durable.Firmware()
+		if firmwareStore == nil {
+			firmwareStore = durable.Firmware()
+		}
 		firmwareUpdates = durable.FirmwareUpdates()
 		hooks = durable.Webhooks()
 		deliveryStore = durable.WebhookDeliveries()
@@ -384,8 +387,8 @@ func main() {
 	cidLen := flag.Int("cid", 6, "DTLS Connection ID length (Leshan demo default 6); 0 disables")
 	blockSize := flag.Int("block-size", 512, "CoAP block-wise transfer size in bytes (power of two, 16 to 1024)")
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
-	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address, with -fw-dir")
-	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs), with -fw-dir")
+	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address; enabled with -fw-dir or explicit address")
+	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs); enabled with -fw-dir or explicit address")
 	verbose := flag.Bool("v", false, "log registration, notification and bootstrap events")
 	configPath := flag.String("config", "", "load settings from a JSON file")
 	flag.Parse()
@@ -511,6 +514,10 @@ func main() {
 		}
 	}
 	estConfigs := daemonESTConfigs(devices)
+	info.firmware = apiv1.NewMemoryFirmwareStore()
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		info.firmware = durable.Firmware()
+	}
 	_, info.oscore = devices.(*sqlite.Devices) // The lookup below uses this same store.
 	info.invalidateOSCORE = func(ep string) { cb.EnableOSCORE().Remove(ep) }
 	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security, BlockSize: *blockSize, UplinkClockFloor: uplinkFloor}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
@@ -633,27 +640,52 @@ func main() {
 	})
 	listen("coap+tcp", *tcp, func(a string) (net.Addr, error) { return cb.ListenTCP(a) })
 
-	if *fwDir != "" {
+	fwUDPEnabled, fwDTLSEnabled := *fwDir != "", *fwDir != ""
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "fw-coap" {
+			fwUDPEnabled = true
+		}
+		if f.Name == "fw-coaps" {
+			fwDTLSEnabled = true
+		}
+	})
+	if fwUDPEnabled || fwDTLSEnabled {
 		fs := fota.NewFileServer()
 		defer fs.Close()
-		entries, err := os.ReadDir(*fwDir)
-		if err != nil {
-			log.Fatal(err)
-		}
-		for _, e := range entries {
-			if b, err := os.ReadFile(filepath.Join(*fwDir, e.Name())); err == nil && e.Type().IsRegular() {
-				fs.Add(e.Name(), b)
-				log.Printf("firmware /%s (%d bytes)", e.Name(), len(b))
+		fs.ReservedContent = func(path string) ([]byte, bool) {
+			tenant, ok := firmwareowner.Lookup(info.firmware, path)
+			if !ok {
+				return nil, false
 			}
+			return info.firmware.(apiv1.FirmwareContentStore).GetFirmwareContent(tenant, strings.TrimPrefix(path, "/fw/"))
 		}
-		listen("fw coap", *fwCoap, fs.ListenUDP)
-		listen("fw coaps", *fwCoaps, func(a string) (net.Addr, error) {
-			dc, err := cb.DTLSConfig(coap.CertificateModes{})
+		if delivery, ok := info.firmware.(apiv1.FirmwareDeliveryStore); ok {
+			fs.SetDeliveryMeter(info.firmware, delivery.AddFirmwareDelivery)
+		}
+		if *fwDir != "" {
+			entries, err := os.ReadDir(*fwDir)
 			if err != nil {
-				return nil, err
+				log.Fatal(err)
 			}
-			return fs.ListenDTLS(a, dc.Options...)
-		})
+			for _, e := range entries {
+				if b, err := os.ReadFile(filepath.Join(*fwDir, e.Name())); err == nil && e.Type().IsRegular() {
+					fs.Add(e.Name(), b)
+					log.Printf("firmware /%s (%d bytes)", e.Name(), len(b))
+				}
+			}
+		}
+		if fwUDPEnabled {
+			listen("fw coap", *fwCoap, fs.ListenUDP)
+		}
+		if fwDTLSEnabled {
+			listen("fw coaps", *fwCoaps, func(a string) (net.Addr, error) {
+				dc, err := cb.DTLSConfig(coap.CertificateModes{})
+				if err != nil {
+					return nil, err
+				}
+				return fs.ListenDTLS(a, dc.Options...)
+			})
+		}
 	}
 
 	var configs leshanapi.BootstrapStore = bootstrap.NewMemoryConfigStore()
