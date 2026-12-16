@@ -47,4 +47,22 @@ func TestFirmwareDeliveryUsage(t *testing.T) {
 			t.Errorf("tenant %s: got %d want %d, status %d, %s", tc.tenant, got, tc.want, w.Code, w.Body)
 		}
 	}
+	if w := keyRequest(h, "DELETE", "/v1/tenants/a", "lwm_platform_test", ""); w.Code != 204 {
+		t.Fatalf("delete: %d %s", w.Code, w.Body)
+	}
+	if w := keyRequest(h, "POST", "/v1/tenants", "lwm_platform_test", `{"id":"a","name":"new"}`); w.Code != 201 {
+		t.Fatalf("recreate: %d %s", w.Code, w.Body)
+	}
+	w := keyRequest(h, "GET", "/v1/tenants/a/usage", "lwm_platform_test", "")
+	var usage struct {
+		Daily map[string]struct {
+			Bytes int64 `json:"firmwareBytesDelivered"`
+		} `json:"daily"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &usage); err != nil {
+		t.Fatal(err)
+	}
+	if got := usage.Daily[time.Now().UTC().Format(time.DateOnly)].Bytes; w.Code != 200 || got != 0 {
+		t.Fatalf("recreated tenant: got %d want 0, status %d", got, w.Code)
+	}
 }

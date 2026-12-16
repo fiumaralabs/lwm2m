@@ -14,6 +14,39 @@ import (
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
 )
 
+func TestFirmwareDeliveryUsageTenantRecreation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "usage.db")
+	db, err := sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !db.Tenants().Create(apiv1.Tenant{ID: "a"}) {
+		t.Fatal("create")
+	}
+	db.Firmware().AddFirmwareDelivery("a", "2026-01-01", 10)
+	db.Firmware().AddFirmwareDelivery("b", "2026-01-01", 7)
+	if !db.Tenants().Delete("a") {
+		t.Fatal("delete")
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sqlite.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if !db.Tenants().Create(apiv1.Tenant{ID: "a"}) {
+		t.Fatal("recreate")
+	}
+	if got := db.Firmware().FirmwareDelivery("a")["2026-01-01"]; got != 0 {
+		t.Fatalf("recreated tenant got %d", got)
+	}
+	if got := db.Firmware().FirmwareDelivery("b")["2026-01-01"]; got != 7 {
+		t.Fatalf("other tenant got %d", got)
+	}
+}
+
 func TestFirmwareDeliveryUsageSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.db")
 	platform, admin := "lwm_platform_test", "lwm_admin_test"
