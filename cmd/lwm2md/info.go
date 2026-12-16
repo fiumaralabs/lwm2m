@@ -9,9 +9,12 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/fiumaralabs/lwm2m/apiv1"
 )
 
 type daemonInfo struct {
+	firmware         apiv1.FirmwareStore
 	endpoints        map[string]map[string]string
 	certificate      string
 	est              bool

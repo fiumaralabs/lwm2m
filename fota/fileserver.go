@@ -32,6 +32,9 @@ import (
 // takes a new one per block, and it never looks at the Uri-Query (Zephyr
 // drops it). Every block carries Size2 and an ETag of the image.
 type FileServer struct {
+	// ReservedContent resolves native firmware paths before static files.
+	// Configure before starting listeners. A missing reserved image returns 4.04.
+	ReservedContent func(path string, offset, length int64) (data []byte, total int64, etag []byte, ok bool)
 	// MaxSZX caps the block size: 6 (1024 bytes) by default. A client asking
 	// for smaller blocks gets them (RFC 7959 §2.4).
 	MaxSZX blockwise.SZX
@@ -166,11 +169,6 @@ func (f *FileServer) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	path, _ := m.Options().Path()
-	img, ok := f.get(path)
-	if !ok {
-		_ = w.SetResponse(codes.NotFound, message.TextPlain, nil)
-		return
-	}
 	szx, num := f.MaxSZX, int64(0)
 	if v, err := m.Options().GetUint32(message.Block2); err == nil {
 		s, n, _, err := blockwise.DecodeBlockOption(v)
@@ -182,20 +180,38 @@ func (f *FileServer) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	}
 	size := szx.Size()
 	off := num * size
-	total := int64(len(img.data))
+	var data, etag []byte
+	var total int64
+	var ok bool
+	if f.ReservedContent != nil && strings.HasPrefix("/"+strings.Trim(path, "/"), "/fw/") {
+		data, total, etag, ok = f.ReservedContent("/"+strings.Trim(path, "/"), off, size)
+	} else {
+		var img file
+		img, ok = f.get(path)
+		if ok {
+			total, etag = int64(len(img.data)), img.etag
+			if off <= total {
+				data = img.data[off:min(off+size, total)]
+			}
+		}
+	}
+	if !ok {
+		_ = w.SetResponse(codes.NotFound, message.TextPlain, nil)
+		return
+	}
 	if off > total || (off == total && total > 0) {
 		_ = w.SetResponse(codes.BadOption, message.TextPlain, nil) // block beyond the end
 		return
 	}
 	end := min(off+size, total)
-	if err := w.SetResponse(codes.Content, message.AppOctets, bytes.NewReader(img.data[off:end])); err != nil {
+	if err := w.SetResponse(codes.Content, message.AppOctets, bytes.NewReader(data)); err != nil {
 		return
 	}
 	if f.meter != nil && w.Conn().RemoteAddr() != nil {
 		f.meter.record("/"+strings.Trim(path, "/"), w.Conn().RemoteAddr().String(), off, end)
 	}
 	resp := w.Message()
-	resp.SetOptionBytes(message.ETag, img.etag)
+	resp.SetOptionBytes(message.ETag, etag)
 	resp.SetOptionUint32(message.Size2, uint32(total))
 	if total > size || num > 0 {
 		v, _ := blockwise.EncodeBlockOption(szx, num, end < total)

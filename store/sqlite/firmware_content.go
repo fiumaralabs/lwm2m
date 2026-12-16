@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"math"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
 )
@@ -59,6 +60,22 @@ func (s *Firmware) PutFirmwareContent(tenant, id string, data []byte) (bool, boo
 		panic(fmt.Errorf("firmware content: %w", err))
 	}
 	return true, false
+}
+
+func (s *Firmware) ReadFirmwareRange(tenant, id string, offset, length int64) ([]byte, int64, string, bool) {
+	if offset < 0 || offset == math.MaxInt64 || length < 0 {
+		return nil, 0, "", false
+	}
+	var data, payload []byte
+	var total int64
+	err := s.db.QueryRow(`SELECT substr(c.content, ?, ?), length(c.content), f.payload FROM firmware_content c JOIN firmware f ON f.tenant=c.tenant AND f.id=c.id WHERE c.tenant=? AND c.id=?`, offset+1, length, tenant, id).Scan(&data, &total, &payload)
+	if err == sql.ErrNoRows {
+		return nil, 0, "", false
+	}
+	if err != nil {
+		panic(fmt.Errorf("firmware range: %w", err))
+	}
+	return data, total, decodeFirmware(payload).SHA256, true
 }
 
 func (s *Firmware) GetFirmwareContent(tenant, id string) ([]byte, bool) {
