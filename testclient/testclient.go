@@ -626,7 +626,16 @@ func (c *Client) serve(r Request) (codes.Code, *lwm2m.ContentFormat, []byte, []m
 		if r.Body == nil && len(r.Queries) > 0 {
 			c.mu.Lock()
 			c.applyAttrs(p, r.Queries)
+			var composite []*observer
+			for _, o := range c.observers {
+				if o.composite {
+					composite = append(composite, o)
+				}
+			}
 			c.mu.Unlock()
+			for _, o := range composite {
+				c.armPmax(o)
+			}
 			return codes.Changed, nil, nil, nil
 		}
 		return c.write(p, r, true)
@@ -869,8 +878,10 @@ func (c *Client) serveComposite(r Request) (codes.Code, *lwm2m.ContentFormat, []
 	}
 	if r.Observe != nil && *r.Observe == 1 {
 		c.mu.Lock()
+		old := c.observers[string(r.Token)]
 		delete(c.observers, string(r.Token))
 		c.mu.Unlock()
+		c.stopObservation(old)
 	}
 	nodes := c.compositeNodes(paths)
 	accept := lwm2m.FormatSenMLCBOR
@@ -879,8 +890,10 @@ func (c *Client) serveComposite(r Request) (codes.Code, *lwm2m.ContentFormat, []
 	}
 	code, cf, body, opts := c.encode(lwm2m.Root, accept, nodes)
 	if r.Observe != nil && *r.Observe == 0 && code == codes.Content {
+		o := &observer{token: r.Token, paths: paths, composite: true, accept: &accept}
+		c.startObservation(o)
 		c.mu.Lock()
-		c.observers[string(r.Token)] = &observer{token: r.Token, paths: paths, composite: true, accept: &accept}
+		c.observers[string(r.Token)] = o
 		c.seq++
 		seq := c.seq
 		c.mu.Unlock()
