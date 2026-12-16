@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -57,6 +58,31 @@ func TestETSInt305CancelObserveComposite(t *testing.T) {
 	if _, ok := waitNotification(h, ob, 300*time.Millisecond); ok {
 		t.Fatal("late notification reached event stream")
 	}
+}
+
+func TestObserveCompositeConcurrentChangesAndPmax(t *testing.T) {
+	h := newHarness(t)
+	c := h.registered("composite-race")
+	c.Set(p("/1/0/3"), lwm2m.Integer(1))
+	paths := []lwm2m.Path{p("/1/0/1"), p("/3/0/9")}
+	ob, response, err := h.srv.ObserveComposite(h.ctx, "composite-race", paths, server.CompositeOptions{})
+	mustResp(t, response, err, "2.05")
+	c.SetOffline(true)
+	var wg sync.WaitGroup
+	for i := 0; i < 12; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			until := time.Now().Add(1300 * time.Millisecond)
+			for j := 0; time.Now().Before(until); j++ {
+				c.Set(paths[1], lwm2m.Integer(int64(i+j)))
+			}
+		}(i)
+	}
+	wg.Wait()
+	c.SetOffline(false)
+	response, err = h.srv.CancelObservation(h.ctx, ob, true)
+	mustResp(t, response, err, "2.05")
 }
 
 // ETS 1.1-int-310.
