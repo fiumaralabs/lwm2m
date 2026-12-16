@@ -350,6 +350,9 @@ func (s *Devices) migrate() error {
 	if _, err = tx.Exec(firmwareContentMigration); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS firmware_delivery_usage (tenant TEXT NOT NULL, day TEXT NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (tenant, day))`); err != nil {
+		return err
+	}
 	if _, err = tx.Exec(jobClaimLeasesMigration); err != nil {
 		return err
 	}

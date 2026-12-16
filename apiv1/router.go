@@ -154,6 +154,7 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 	if o.Firmware == nil {
 		o.Firmware = NewMemoryFirmwareStore()
 	}
+	o.firmwareDelivery.store, _ = o.Firmware.(FirmwareDeliveryStore)
 	if o.FirmwareUpdates == nil {
 		o.FirmwareUpdates = NewMemoryFirmwareUpdateStore()
 	}

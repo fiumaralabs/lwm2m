@@ -8,10 +8,21 @@ import (
 type firmwareDeliveryUsage struct {
 	mu     sync.Mutex
 	totals map[string]map[string]int64
+	store  FirmwareDeliveryStore
+}
+
+// FirmwareDeliveryStore persists daily HTTP firmware delivery totals.
+type FirmwareDeliveryStore interface {
+	AddFirmwareDelivery(tenant, date string, bytes int64)
+	FirmwareDelivery(tenant string) map[string]int64
 }
 
 func (u *firmwareDeliveryUsage) add(tenant string, n int64) {
 	if n <= 0 {
+		return
+	}
+	if u.store != nil {
+		u.store.AddFirmwareDelivery(tenant, time.Now().UTC().Format(time.DateOnly), n)
 		return
 	}
 	u.mu.Lock()
@@ -26,6 +37,9 @@ func (u *firmwareDeliveryUsage) add(tenant string, n int64) {
 }
 
 func (u *firmwareDeliveryUsage) snapshot(tenant string) map[string]int64 {
+	if u.store != nil {
+		return u.store.FirmwareDelivery(tenant)
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	result := make(map[string]int64, len(u.totals[tenant]))
