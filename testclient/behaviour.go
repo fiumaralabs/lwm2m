@@ -140,6 +140,8 @@ func (c *Client) stopObservation(o *observer) {
 
 // snapshot stores the values that later conditions compare against.
 func (c *Client) snapshot(o *observer) {
+	o.st.mu.Lock()
+	defer o.st.mu.Unlock()
 	for _, op := range o.paths {
 		for _, n := range c.Nodes(op) {
 			if f, ok := numeric(n.Value); ok {
@@ -153,29 +155,31 @@ func (c *Client) snapshot(o *observer) {
 }
 
 func (c *Client) armPmax(o *observer) {
-	if o.composite {
-		return
-	}
-	a := c.effectiveAttrs(o.paths[0], o.query)
-	pmax := seconds(a.Get("pmax"))
-	pmin := seconds(a.Get("pmin"))
-	if pmax <= 0 || pmax < pmin { // pmax < pmin is ignored (ATT-04)
-		return
+	var pmax time.Duration
+	for _, path := range o.paths {
+		a := c.effectiveAttrs(path, o.query)
+		max, min := seconds(a.Get("pmax")), seconds(a.Get("pmin"))
+		if max > 0 && max >= min && (pmax == 0 || max < pmax) {
+			pmax = max
+		}
 	}
 	o.st.mu.Lock()
 	defer o.st.mu.Unlock()
 	if o.st.pmaxT != nil {
 		o.st.pmaxT.Stop()
 	}
-	if o.st.stopped {
+	if o.st.stopped || pmax == 0 {
 		return
 	}
-	o.st.pmaxT = time.AfterFunc(pmax, func() { c.fire(o) })
+	wait := time.Until(o.st.last.Add(pmax))
+	o.st.pmaxT = time.AfterFunc(wait, func() { c.fire(o) })
 }
 
 // conditionsMet evaluates gt, lt, st and edge for the observed resource
 // (ATT-05, ATT-08). Without any of them every change qualifies.
 func (c *Client) conditionsMet(o *observer, a attr.Attrs) bool {
+	o.st.mu.Lock()
+	defer o.st.mu.Unlock()
 	gt, hasGT := number(a.Get("gt"))
 	lt, hasLT := number(a.Get("lt"))
 	st, hasST := number(a.Get("st"))
