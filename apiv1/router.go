@@ -13,6 +13,7 @@ import (
 
 // Options configures the native API and its server information.
 type Options struct {
+	firmwareDelivery     *firmwareDeliveryUsage
 	UplinkReceipts       UplinkReceiptStore   `json:"-"`
 	UplinkWatermark      UplinkWatermarkStore `json:"-"`
 	limits               *tenantLimiter
@@ -75,6 +76,7 @@ func NewWithDeviceEvents(o Options) (http.Handler, func(server.Event)) {
 }
 
 func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
+	o.firmwareDelivery = &firmwareDeliveryUsage{}
 	o.limits = &tenantLimiter{tenants: newTenantStore()}
 	if o.TrustAnchors == nil {
 		o.TrustAnchors = NewMemoryTrustAnchorStore(0)
@@ -152,6 +154,7 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 	if o.Firmware == nil {
 		o.Firmware = NewMemoryFirmwareStore()
 	}
+	o.firmwareDelivery.store, _ = o.Firmware.(FirmwareDeliveryStore)
 	if o.FirmwareUpdates == nil {
 		o.FirmwareUpdates = NewMemoryFirmwareUpdateStore()
 	}
@@ -268,7 +271,7 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 			return
 		}
 		if r.URL.Path == "/v1/firmware" || strings.HasPrefix(r.URL.Path, "/v1/firmware/") {
-			serveFirmware(o.Firmware, w, original)
+			serveFirmware(o.Firmware, o.firmwareDelivery, w, original)
 			return
 		}
 		if r.URL.Path == "/v1/audit-log" {

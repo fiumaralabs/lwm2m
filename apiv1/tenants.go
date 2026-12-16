@@ -107,7 +107,7 @@ func tenantMiddleware(o Options, next http.Handler) http.Handler {
 					o.tenantUsage(s, w, r)
 					return
 				}
-				serveTenants(s, w, r)
+				serveTenants(s, o.firmwareDelivery, w, r)
 			})).ServeHTTP(w, r)
 			return
 		}
@@ -115,7 +115,7 @@ func tenantMiddleware(o Options, next http.Handler) http.Handler {
 	})
 }
 
-func serveTenants(s TenantStore, w http.ResponseWriter, r *http.Request) {
+func serveTenants(s TenantStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request) {
 	collection := r.URL.Path == "/v1/tenants"
 	id := strings.TrimPrefix(r.URL.Path, "/v1/tenants/")
 	if !collection && (id == "" || strings.Contains(id, "/")) {
@@ -140,7 +140,10 @@ func serveTenants(s TenantStore, w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			t.Status = "active"
-			if !s.Create(t) {
+			usage.lifecycle.Lock()
+			created := s.Create(t)
+			usage.lifecycle.Unlock()
+			if !created {
 				WriteProblem(w, 409, "conflict", "Tenant already exists")
 				return
 			}
@@ -229,7 +232,13 @@ func serveTenants(s TenantStore, w http.ResponseWriter, r *http.Request) {
 			WriteProblem(w, 403, "forbidden", "Cannot delete default tenant")
 			return
 		}
-		if !s.Delete(id) {
+		usage.lifecycle.Lock()
+		deleted := s.Delete(id)
+		if deleted {
+			usage.clear(id)
+		}
+		usage.lifecycle.Unlock()
+		if !deleted {
 			WriteProblem(w, 404, "not_found", "Unknown tenant")
 			return
 		}

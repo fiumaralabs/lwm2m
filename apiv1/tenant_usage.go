@@ -146,11 +146,15 @@ func (o Options) tenantUsage(s TenantStore, w http.ResponseWriter, r *http.Reque
 		cursor = next
 	}
 	type day struct {
-		Operations    int `json:"operations"`
-		Events        int `json:"events"`
-		ActiveDevices int `json:"activeDevices"`
+		Operations             int   `json:"operations"`
+		Events                 int   `json:"events"`
+		ActiveDevices          int   `json:"activeDevices"`
+		FirmwareBytesDelivered int64 `json:"firmwareBytesDelivered"`
 	}
 	daily := map[string]day{}
+	for date, bytes := range o.firmwareDelivery.snapshot(id) {
+		daily[date] = day{FirmwareBytesDelivered: bytes}
+	}
 	active := map[string]map[string]struct{}{}
 	for cursor := ""; ; {
 		items, next, err := o.Operations.List(r.Context(), id, operations.ListFilter{}, cursor, 500)

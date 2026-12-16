@@ -126,13 +126,13 @@ func (s *memoryFirmwareStore) Delete(tenant, id string) (bool, bool) {
 	return ok, false
 }
 
-func serveFirmware(s FirmwareStore, w http.ResponseWriter, r *http.Request) {
+func serveFirmware(s FirmwareStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request) {
 	collection := r.URL.Path == "/v1/firmware"
 	id := strings.TrimPrefix(r.URL.Path, "/v1/firmware/")
 	if !collection && strings.HasSuffix(id, "/content") {
 		artifactID := strings.TrimSuffix(id, "/content")
 		if artifactID != "" && !strings.Contains(artifactID, "/") {
-			serveFirmwareContent(s, w, r, artifactID)
+			serveFirmwareContent(s, usage, w, r, artifactID)
 			return
 		}
 	}
