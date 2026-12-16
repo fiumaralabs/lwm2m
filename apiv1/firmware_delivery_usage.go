@@ -6,10 +6,11 @@ import (
 )
 
 type firmwareDeliveryUsage struct {
-	lifecycle sync.RWMutex
-	mu        sync.Mutex
-	totals    map[string]map[string]int64
-	store     FirmwareDeliveryStore
+	lifecycle  sync.RWMutex
+	generation map[string]uint64
+	mu         sync.Mutex
+	totals     map[string]map[string]int64
+	store      FirmwareDeliveryStore
 }
 
 // FirmwareDeliveryStore persists daily HTTP firmware delivery totals.
@@ -20,6 +21,10 @@ type FirmwareDeliveryStore interface {
 }
 
 func (u *firmwareDeliveryUsage) clear(tenant string) {
+	if u.generation == nil {
+		u.generation = make(map[string]uint64)
+	}
+	u.generation[tenant]++
 	if u.store != nil {
 		u.store.DeleteFirmwareDelivery(tenant)
 		return

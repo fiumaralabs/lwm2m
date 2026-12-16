@@ -86,15 +86,20 @@ func serveFirmwareContent(metadata FirmwareStore, usage *firmwareDeliveryUsage, 
 		}
 		if r.Method == http.MethodGet {
 			usage.lifecycle.RLock()
-			defer usage.lifecycle.RUnlock()
+			generation := usage.generation[tenant]
 			data, ok := s.GetFirmwareContent(tenant, id)
+			usage.lifecycle.RUnlock()
 			if !ok {
 				WriteProblem(w, 404, "not_found", "Firmware content not found")
 				return
 			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			n, _ := w.Write(data)
-			usage.add(tenant, int64(n))
+			usage.lifecycle.RLock()
+			if usage.generation[tenant] == generation {
+				usage.add(tenant, int64(n))
+			}
+			usage.lifecycle.RUnlock()
 			return
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))

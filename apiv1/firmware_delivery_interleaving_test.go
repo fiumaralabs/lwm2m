@@ -74,6 +74,10 @@ func TestFirmwareDeliveryDoesNotBlockTenantLifecycle(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("tenant lifecycle blocked by firmware response")
 	}
+	current := keyRequest(h, "GET", "/v1/firmware/fw/content", "lwm_a_secret", "")
+	if current.Code != 200 {
+		t.Fatalf("new tenant download: %d %s", current.Code, current.Body)
+	}
 	close(w.release)
 	<-done
 	released = true
@@ -86,7 +90,7 @@ func TestFirmwareDeliveryDoesNotBlockTenantLifecycle(t *testing.T) {
 	if err := json.Unmarshal(r.Body.Bytes(), &usage); err != nil {
 		t.Fatal(err)
 	}
-	if got := usage.Daily[time.Now().UTC().Format(time.DateOnly)].Bytes; r.Code != 200 || got != 0 {
+	if got := usage.Daily[time.Now().UTC().Format(time.DateOnly)].Bytes; r.Code != 200 || got != 5 {
 		t.Fatalf("new tenant usage: status %d, bytes %d", r.Code, got)
 	}
 }

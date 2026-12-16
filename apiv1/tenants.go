@@ -107,10 +107,6 @@ func tenantMiddleware(o Options, next http.Handler) http.Handler {
 					o.tenantUsage(s, w, r)
 					return
 				}
-				if r.Method == http.MethodPost || r.Method == http.MethodDelete {
-					o.firmwareDelivery.lifecycle.Lock()
-					defer o.firmwareDelivery.lifecycle.Unlock()
-				}
 				serveTenants(s, o.firmwareDelivery, w, r)
 			})).ServeHTTP(w, r)
 			return
@@ -144,7 +140,10 @@ func serveTenants(s TenantStore, usage *firmwareDeliveryUsage, w http.ResponseWr
 				return
 			}
 			t.Status = "active"
-			if !s.Create(t) {
+			usage.lifecycle.Lock()
+			created := s.Create(t)
+			usage.lifecycle.Unlock()
+			if !created {
 				WriteProblem(w, 409, "conflict", "Tenant already exists")
 				return
 			}
@@ -233,11 +232,16 @@ func serveTenants(s TenantStore, usage *firmwareDeliveryUsage, w http.ResponseWr
 			WriteProblem(w, 403, "forbidden", "Cannot delete default tenant")
 			return
 		}
-		if !s.Delete(id) {
+		usage.lifecycle.Lock()
+		deleted := s.Delete(id)
+		if deleted {
+			usage.clear(id)
+		}
+		usage.lifecycle.Unlock()
+		if !deleted {
 			WriteProblem(w, 404, "not_found", "Unknown tenant")
 			return
 		}
-		usage.clear(id)
 		w.WriteHeader(204)
 	default:
 		w.Header().Set("Allow", "GET, PATCH, DELETE")
