@@ -99,9 +99,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # CoAP's repeated real-network timing tests exceed Go's 10m package
-      # deadline even with cached model parsing; keep the other packages at 10m.
-      - run: go test -race -count=20 ./server ./bootstrap ./fota ./transport/mqtt ./leshanapi
+      # Server's ETS observation tests exercise real pmin/pmax periods. Twenty
+      # repetitions exceed Go's 10m package deadline without a test hanging.
+      - run: go test -race -count=20 -timeout=45m ./server
+      - run: go test -race -count=20 ./bootstrap ./fota ./transport/mqtt ./leshanapi
+      # CoAP also has repeated real-network timing tests.
       - run: go test -race -count=20 -timeout=20m ./transport/coap
 
   consumer:
