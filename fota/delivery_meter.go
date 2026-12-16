@@ -10,9 +10,8 @@ import (
 type deliveryKey struct{ tenant, path, peer string }
 type deliveryRange struct{ start, end int64 }
 type deliveryProgress struct {
-	end, firstEnd int64
-	touched       time.Time
-	ranges        []deliveryRange
+	touched time.Time
+	ranges  []deliveryRange
 }
 type deliveryMeter struct {
 	mu       sync.Mutex
@@ -23,8 +22,9 @@ type deliveryMeter struct {
 	progress map[deliveryKey]deliveryProgress
 }
 
-// Retransmissions are deduplicated only within the idle timeout. After expiry
-// or a process restart, a request starts a new transfer at its current offset.
+// Ranges are counted once per peer, path and tenant within an idle window.
+// A restart during that window is indistinguishable from retransmission and
+// can be undercounted. Expiry or a process restart begins a new window.
 func newDeliveryMeter(owners any, add func(string, string, int64), now func() time.Time, idle time.Duration) *deliveryMeter {
 	return &deliveryMeter{owners: owners, add: add, now: now, idle: idle, progress: make(map[deliveryKey]deliveryProgress)}
 }
@@ -43,13 +43,7 @@ func (m *deliveryMeter) record(path, peer string, start, end int64) {
 			delete(m.progress, k)
 		}
 	}
-	p, exists := m.progress[key]
-	if !exists || (start == 0 && p.end > p.firstEnd) {
-		p = deliveryProgress{end: start}
-	}
-	if start == 0 && p.end <= p.firstEnd {
-		p.firstEnd = max(p.firstEnd, end)
-	}
+	p := m.progress[key]
 	n := end - start
 	merged := deliveryRange{start, end}
 	ranges := make([]deliveryRange, 0, len(p.ranges)+1)
@@ -76,7 +70,7 @@ func (m *deliveryMeter) record(path, peer string, start, end int64) {
 		ranges = append(ranges, merged)
 	}
 	p.ranges = ranges
-	p.end = max(p.end, end)
+
 	p.touched = now
 	m.progress[key] = p
 	if n > 0 {

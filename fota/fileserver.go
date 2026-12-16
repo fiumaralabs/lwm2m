@@ -62,6 +62,10 @@ func NewFileServer() *FileServer {
 // SetDeliveryMeter enables tenant-scoped CoAP delivery accounting. Configure it
 // before starting listeners. The callback receives UTC day and delivered bytes.
 // A positive optional idle timeout overrides the default of ten minutes.
+// For each tenant, path and peer address, overlapping byte ranges are counted
+// once per idle window. A fresh download within that window can be undercounted
+// because it cannot be distinguished from a retransmission. Expiry or server
+// restart loses the window, so later retransmissions can be counted again.
 func (f *FileServer) SetDeliveryMeter(owners any, add func(tenant, day string, bytes int64), idle ...time.Duration) {
 	timeout := 10 * time.Minute
 	if len(idle) > 0 && idle[0] > 0 {
