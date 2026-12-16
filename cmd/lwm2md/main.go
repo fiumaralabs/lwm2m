@@ -13,6 +13,7 @@ package main
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -652,12 +653,21 @@ func main() {
 	if fwUDPEnabled || fwDTLSEnabled {
 		fs := fota.NewFileServer()
 		defer fs.Close()
-		fs.ReservedContent = func(path string) ([]byte, bool) {
+		fs.ReservedContent = func(path string, offset, length int64) ([]byte, int64, []byte, bool) {
 			tenant, ok := firmwareowner.Lookup(info.firmware, path)
 			if !ok {
-				return nil, false
+				return nil, 0, nil, false
 			}
-			return info.firmware.(apiv1.FirmwareContentStore).GetFirmwareContent(tenant, strings.TrimPrefix(path, "/fw/"))
+			s, ok := info.firmware.(apiv1.FirmwareRangeStore)
+			if !ok {
+				return nil, 0, nil, false
+			}
+			data, total, digest, ok := s.ReadFirmwareRange(tenant, strings.TrimPrefix(path, "/fw/"), offset, length)
+			etag, err := hex.DecodeString(digest)
+			if !ok || err != nil || len(etag) < 8 {
+				return nil, 0, nil, false
+			}
+			return data, total, etag[:8], true
 		}
 		if delivery, ok := info.firmware.(apiv1.FirmwareDeliveryStore); ok {
 			fs.SetDeliveryMeter(info.firmware, delivery.AddFirmwareDelivery)

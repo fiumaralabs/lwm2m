@@ -17,6 +17,11 @@ type FirmwareContentStore interface {
 	GetFirmwareContent(tenant, id string) ([]byte, bool)
 }
 
+// FirmwareRangeStore returns content and metadata from one snapshot.
+type FirmwareRangeStore interface {
+	ReadFirmwareRange(tenant, id string, offset, length int64) (data []byte, total int64, sha256 string, ok bool)
+}
+
 // FirmwareStorageSizer reports the current content bytes belonging to a tenant.
 type FirmwareStorageSizer interface {
 	FirmwareStorageBytes(tenant string) int64
@@ -63,6 +68,21 @@ func (s *memoryFirmwareStore) GetFirmwareContent(tenant, id string) ([]byte, boo
 	}
 	return append([]byte{}, data...), true
 }
+func (s *memoryFirmwareStore) ReadFirmwareRange(tenant, id string, offset, length int64) ([]byte, int64, string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	data, ok := s.content[tenant][id]
+	if !ok || offset < 0 || length < 0 {
+		return nil, 0, "", false
+	}
+	f := s.items[tenant][id]
+	total := int64(len(data))
+	if offset >= total {
+		return []byte{}, total, f.SHA256, true
+	}
+	return append([]byte{}, data[offset:offset+min(length, total-offset)]...), total, f.SHA256, true
+}
+
 func serveFirmwareContent(metadata FirmwareStore, usage *firmwareDeliveryUsage, w http.ResponseWriter, r *http.Request, id string) {
 	if r.Method != http.MethodPut && r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET, PUT")

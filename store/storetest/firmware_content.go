@@ -24,6 +24,14 @@ func FirmwareContent(t *testing.T, fresh func() apiv1.FirmwareStore) {
 		t.Fatal(found, conflict)
 	}
 	sum := sha256.Sum256(data)
+	r, ok := s.(apiv1.FirmwareRangeStore)
+	if !ok {
+		t.Fatal("range unsupported")
+	}
+	block, total, digest, ok := r.ReadFirmwareRange("a", "fw", 1, 1)
+	if !ok || total != 3 || digest != hex.EncodeToString(sum[:]) || !bytes.Equal(block, []byte{2}) {
+		t.Fatalf("range: %x %d %s %v", block, total, digest, ok)
+	}
 	f, ok := s.Get("a", "fw")
 	if !ok || f.Status != "ready" || f.Size != int64(len(data)) || f.SHA256 != hex.EncodeToString(sum[:]) {
 		t.Fatalf("metadata: %+v, found=%v", f, ok)
@@ -51,6 +59,9 @@ func FirmwareContent(t *testing.T, fresh func() apiv1.FirmwareStore) {
 		t.Fatal("missing accepted")
 	}
 	s.Delete("a", "fw")
+	if _, _, _, ok := r.ReadFirmwareRange("a", "fw", 0, 1); ok {
+		t.Fatal("range survived deletion")
+	}
 	if _, ok := c.GetFirmwareContent("a", "fw"); ok {
 		t.Fatal("content survived deletion")
 	}
@@ -59,6 +70,11 @@ func FirmwareContent(t *testing.T, fresh func() apiv1.FirmwareStore) {
 	}
 	if found, conflict := c.PutFirmwareContent("a", "fw", []byte{}); !found || conflict {
 		t.Fatal("empty upload", found, conflict)
+	}
+	_, total, digest, ok = r.ReadFirmwareRange("a", "fw", 0, 1)
+	emptySum := sha256.Sum256(nil)
+	if !ok || total != 0 || digest != hex.EncodeToString(emptySum[:]) {
+		t.Fatal("stale range metadata after recreation", total, digest, ok)
 	}
 	if got, ok := c.GetFirmwareContent("a", "fw"); !ok || len(got) != 0 {
 		t.Fatal("empty download", got, ok)
