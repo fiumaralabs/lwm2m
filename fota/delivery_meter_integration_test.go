@@ -22,7 +22,7 @@ func TestCoAPDeliveryMeter(t *testing.T) {
 	delivery := owners.(apiv1.FirmwareDeliveryStore)
 	server := fota.NewFileServer()
 	server.SetDeliveryMeter(owners, delivery.AddFirmwareDelivery)
-	server.Add("/fw/a", make([]byte, 32))
+	server.Add("/fw/a", make([]byte, 48))
 	addr, err := server.ListenUDP("127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestCoAPDeliveryMeter(t *testing.T) {
 	t.Cleanup(func() { _ = cc.Close() })
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	for _, num := range []int64{0, 0, 1} {
+	for _, num := range []int64{0, 0, 2, 2, 1, 1} {
 		m := cc.AcquireMessage(ctx)
 		m.SetCode(codes.GET)
 		m.SetType(message.Confirmable)
@@ -53,7 +53,7 @@ func TestCoAPDeliveryMeter(t *testing.T) {
 		}
 		cc.ReleaseMessage(r)
 	}
-	if got := delivery.FirmwareDelivery("a")[time.Now().UTC().Format(time.DateOnly)]; got != 32 {
-		t.Fatalf("got %d bytes want 32", got)
+	if got := delivery.FirmwareDelivery("a")[time.Now().UTC().Format(time.DateOnly)]; got != 48 {
+		t.Fatalf("got %d bytes want 48", got)
 	}
 }
