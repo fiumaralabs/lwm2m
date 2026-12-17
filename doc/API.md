@@ -1111,21 +1111,22 @@ Every exported operation of the server packages, and where the API exposes it.
 
 Not exposed, because they are for transport bindings or the process: `HandleUplink`, `Registered`, `KnownObservation`, `Wake`, `Close`, `Config`, the `Listen*` methods.
 
-## Appendix B. What the server needs before v1
+## Appendix B. Server implementation status
 
-The API presupposes parts of ROADMAP.md §4 that do not exist yet. In build order:
+Status against main at `a2ebdda2dc660dcbadb839ea75b2f3e84d9af39d`. The links identify merged work; the referenced files show the implementation or tests.
 
-1. **Persistence.** A storage layer with one durable implementation (PostgreSQL, with SQLite for single-node installs) for devices, credentials, bootstrap configs, operations, observations, events, firmware metadata and settings. Firmware images go to a blob store (filesystem or S3).
-2. **Device registry.** Devices that exist without a registration, labels, the tenant on every record.
-3. **Authentication and scopes.** API keys and JWT validation, tenant scoping on every query.
-4. **Operation queue.** Durable and per device, surviving re-registrations and restarts. Today a request queued for a sleeping client is dropped when its registration ends (`ErrQueueDropped`).
-5. **Event log.** Sequenced and retained, feeding SSE and the webhook dispatcher.
-6. **Persistent observations.** Re-established on every registration.
-7. **Server API gaps from ROADMAP.md §3.** `Prefix` on remaining gateway operations, including composite operations.
-8. **Identity modes** `oscore` and `broker` are available in `server.Identity` (ROADMAP.md §3).
-9. **State and time series stores**, device profiles, jobs, audit log.
-
-Items 1 to 6, with devices, operations, observations, credentials and SSE, are the smallest API a console can run on. Bootstrap, firmware, webhooks, profiles, jobs and time series follow.
+- **Shipped: SQLite persistence.** Device metadata, operations, events, settings, observations, bootstrap configs and firmware content have SQLite implementations ([#35](https://github.com/fiumaralabs/lwm2m/pull/35), [#37](https://github.com/fiumaralabs/lwm2m/pull/37), [#45](https://github.com/fiumaralabs/lwm2m/pull/45), [#55](https://github.com/fiumaralabs/lwm2m/pull/55), [#69](https://github.com/fiumaralabs/lwm2m/pull/69), [#398](https://github.com/fiumaralabs/lwm2m/pull/398), [#402](https://github.com/fiumaralabs/lwm2m/pull/402)). OSCORE credentials are persisted by [#445](https://github.com/fiumaralabs/lwm2m/pull/445). See `store/sqlite/`.
+- **Open: PostgreSQL.** The daemon's store option lists memory and SQLite, not PostgreSQL (`cmd/lwm2md/main.go:377`). Memory is the default and is not durable.
+- **Shipped: device registry.** Device metadata can exist independently of a registration and is stored with a tenant and labels ([#35](https://github.com/fiumaralabs/lwm2m/pull/35), `store/sqlite/001_devices.sql`).
+- **Shipped: API keys and scopes.** Tenant-scoped API keys and their SQLite storage are available ([#10](https://github.com/fiumaralabs/lwm2m/pull/10), [#20](https://github.com/fiumaralabs/lwm2m/pull/20), [#58](https://github.com/fiumaralabs/lwm2m/pull/58), `apiv1/auth.go`).
+- **Open: JWT validation.** The native authenticator accepts `lwm_` bearer keys (`apiv1/auth.go:30-44`); it does not validate JWTs.
+- **Shipped: durable operation records and recovery.** SQLite stores operations and recovery snapshots; the executor recovers queued work ([#37](https://github.com/fiumaralabs/lwm2m/pull/37), [#29](https://github.com/fiumaralabs/lwm2m/pull/29), `operations/recover.go`).
+- **Open: unconditional queue survival.** A raw queue-mode request is dropped when its registration ends (`server/queue.go:10-12`). On recovery, a queued operation with `whenOffline: reject` is dropped if no registration exists (`operations/recover.go:100-106`).
+- **Shipped: event log and delivery.** Tenant event history is stored in SQLite and feeds SSE and webhook delivery ([#18](https://github.com/fiumaralabs/lwm2m/pull/18), [#45](https://github.com/fiumaralabs/lwm2m/pull/45), [#47](https://github.com/fiumaralabs/lwm2m/pull/47), `apiv1/events.go`).
+- **Shipped: persistent observations.** Observation intent is stored and re-established across registration changes and restarts ([#69](https://github.com/fiumaralabs/lwm2m/pull/69), [#72](https://github.com/fiumaralabs/lwm2m/pull/72), `apiv1/observation_delivery_test.go`, `cmd/lwm2md/observations_restart_test.go`).
+- **Shipped: gateway prefixes.** Management, create, composite and observation routes support prefixes ([#355](https://github.com/fiumaralabs/lwm2m/pull/355), [#366](https://github.com/fiumaralabs/lwm2m/pull/366), [#376](https://github.com/fiumaralabs/lwm2m/pull/376), [#394](https://github.com/fiumaralabs/lwm2m/pull/394), `apiv1/observations.go`).
+- **Shipped: identity modes.** `server.Identity` includes OSCORE and broker modes ([#367](https://github.com/fiumaralabs/lwm2m/pull/367), [#374](https://github.com/fiumaralabs/lwm2m/pull/374), `server/identity.go`).
+- **Shipped: state, time series, profiles, jobs and audit.** These have API or storage implementations ([#54](https://github.com/fiumaralabs/lwm2m/pull/54), [#397](https://github.com/fiumaralabs/lwm2m/pull/397), [#80](https://github.com/fiumaralabs/lwm2m/pull/80), [#84](https://github.com/fiumaralabs/lwm2m/pull/84), [#123](https://github.com/fiumaralabs/lwm2m/pull/123), [#271](https://github.com/fiumaralabs/lwm2m/pull/271), [#79](https://github.com/fiumaralabs/lwm2m/pull/79)). See `store/sqlite/` and `apiv1/jobs_runner.go`.
 
 ## Appendix C. Open questions
 
