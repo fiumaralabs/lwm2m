@@ -464,9 +464,6 @@ func newRegistrationJSON(r *server.Registration, sleeping *bool) registrationJSO
 	if j.RootPath == "" {
 		j.RootPath = "/"
 	}
-	// ponytail: objectLinks are rebuilt from the parsed object list (the
-	// native Registration keeps no raw links), so </> and unknown link
-	// attributes are not echoed. The harness reads none of them.
 	for _, o := range r.Objects {
 		a := map[string]string{}
 		if o.Version != "" {
@@ -485,6 +482,11 @@ func newRegistrationJSON(r *server.Registration, sleeping *bool) registrationJSO
 				la = a
 			}
 			j.ObjectLinks = append(j.ObjectLinks, linkJSON{URL: lwm2m.NewPath(o.ID, iid).String(), Attributes: la})
+		}
+	}
+	if r.RawLinks != "" {
+		if links, err := linksJSON([]byte(r.RawLinks)); err == nil {
+			j.ObjectLinks = links
 		}
 	}
 	if r.QueueMode {
