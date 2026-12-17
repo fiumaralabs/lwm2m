@@ -19,6 +19,7 @@ type daemonInfo struct {
 	firmwareBaseURIs map[string]string
 	endpoints        map[string]map[string]string
 	certificate      string
+	certificateLeaf  *x509.Certificate
 	est              bool
 	oscore           bool
 	invalidateOSCORE func(string)
@@ -93,8 +94,12 @@ func advertisedInfo(coapBind, coapsBind, coapURI, coapsURI, certificatePath stri
 		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 {
 			return info, fmt.Errorf("invalid server certificate PEM")
 		}
-		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
 			return info, fmt.Errorf("invalid server certificate")
+		}
+		if count == 0 {
+			info.certificateLeaf = cert
 		}
 		count++
 		rest = bytes.TrimSpace(remaining)

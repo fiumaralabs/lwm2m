@@ -64,7 +64,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 **EST and Leshan API**
 - EST's router supports explicitly configured ArbitraryLabel routes and opt-in `/.well-known/core` discovery (`security/est/est.go`).
 - Leshan API:
-  - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:697`).
+  - The configured server certificate is exposed; server RPK is not exposed.
   - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
 
 ## 4. Production readiness (P1)

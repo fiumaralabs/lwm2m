@@ -22,7 +22,7 @@ func TestSecurityDeleteFailure(t *testing.T) {
 	serveSecurity(w, httptest.NewRequest(http.MethodDelete, "/security/clients/device", nil), store, "", func(string) bool {
 		evicted = true
 		return true
-	})
+	}, nil)
 	if evicted {
 		t.Fatal("registration evicted after credential removal failed")
 	}
