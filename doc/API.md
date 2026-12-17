@@ -1,6 +1,6 @@
 # Northbound API v1
 
-Status: **design**. Nothing here is implemented yet. This is the contract for the HTTP API that applications, integrations and the hosted console use to manage devices through `lwm2md`.
+This document describes the HTTP API contract. Some parts are implemented and others remain open; see Appendix B for implementation status.
 
 It replaces nothing: `leshanapi` stays, only so the Zephyr interop suite runs unchanged. It is not a product API and new features do not go there.
 
@@ -1119,7 +1119,7 @@ Status against main at `a2ebdda2dc660dcbadb839ea75b2f3e84d9af39d`. The links ide
 - **Open: PostgreSQL.** The daemon's store option lists memory and SQLite, not PostgreSQL (`cmd/lwm2md/main.go:377`). Memory is the default and is not durable.
 - **Shipped: device registry.** Device metadata can exist independently of a registration and is stored with a tenant and labels ([#35](https://github.com/fiumaralabs/lwm2m/pull/35), `store/sqlite/001_devices.sql`).
 - **Shipped: API keys and scopes.** Tenant-scoped API keys and their SQLite storage are available ([#10](https://github.com/fiumaralabs/lwm2m/pull/10), [#20](https://github.com/fiumaralabs/lwm2m/pull/20), [#58](https://github.com/fiumaralabs/lwm2m/pull/58), `apiv1/auth.go`).
-- **Open: JWT validation.** The native authenticator accepts `lwm_` bearer keys (`apiv1/auth.go:30-44`); it does not validate JWTs.
+- **Partial: JWT validation.** Embedders can opt in using `apiv1.NewJWTValidator` and `Options.JWT`, with static or HTTP JWKS and role-to-scope mapping (`apiv1/jwt.go`). Daemon configuration and console login are not wired yet. Use HTTPS for remote JWKS outside trusted local tests.
 - **Shipped: durable operation records and recovery.** SQLite stores operations and recovery snapshots; the executor recovers queued work ([#37](https://github.com/fiumaralabs/lwm2m/pull/37), [#29](https://github.com/fiumaralabs/lwm2m/pull/29), `operations/recover.go`).
 - **Open: unconditional queue survival.** A raw queue-mode request is dropped when its registration ends (`server/queue.go:10-12`). On recovery, a queued operation with `whenOffline: reject` is dropped if no registration exists (`operations/recover.go:100-106`).
 - **Shipped: event log and delivery.** Tenant event history is stored in SQLite and feeds SSE and webhook delivery ([#18](https://github.com/fiumaralabs/lwm2m/pull/18), [#45](https://github.com/fiumaralabs/lwm2m/pull/45), [#47](https://github.com/fiumaralabs/lwm2m/pull/47), `apiv1/events.go`).

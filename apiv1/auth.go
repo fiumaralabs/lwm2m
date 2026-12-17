@@ -29,6 +29,10 @@ const scopes = ",devices:read,devices:write,operations:write,operations:raw,cred
 
 // Authenticate accepts exactly one bearer credential and stores no raw token.
 func Authenticate(keys Keys, next http.Handler) http.Handler {
+	return authenticate(keys, nil, next)
+}
+
+func authenticate(keys Keys, validator *JWTValidator, next http.Handler) http.Handler {
 	state := keys.state
 	if state == nil {
 		state = newKeyStore(keys.entries)
@@ -52,6 +56,13 @@ func Authenticate(keys Keys, next http.Handler) http.Handler {
 					return
 				}
 
+			}
+		}
+		if validator != nil && len(headers) == 1 && strings.HasPrefix(headers[0], "Bearer ") && !strings.HasPrefix(headers[0], "Bearer lwm_") && !strings.ContainsAny(headers[0][7:], " 	\r\n,") {
+			if entry, err := validator.validate(r.Context(), headers[0][7:]); err == nil {
+				ctx := context.WithValue(r.Context(), keyStoreContext{}, state)
+				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, credentialKey{}, entry)))
+				return
 			}
 		}
 		WriteProblem(w, http.StatusUnauthorized, "unauthorized", "Invalid or missing credentials")

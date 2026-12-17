@@ -28,7 +28,7 @@ func RequireScope(scope string) func(http.Handler) http.Handler {
 	}
 }
 
-// TenantFrom returns the authenticated file-key tenant, or empty without auth.
+// TenantFrom returns the authenticated tenant, or empty without auth.
 func TenantFrom(ctx context.Context) string {
 	if entry, ok := ctx.Value(credentialKey{}).(credential); ok {
 		return entry.tenant
