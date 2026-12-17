@@ -34,7 +34,9 @@ func OpenSQLiteBindingStore(path string) (*SQLiteBindingStore, error) {
 	if path == "" {
 		path = "file:"
 	}
-	db, err := sql.Open("sqlite", path+separator+"_pragma=busy_timeout%285000%29")
+	// Begin write transactions with a reservation so a prior read cannot turn
+	// contention into an immediate SQLITE_BUSY during a lock upgrade.
+	db, err := sql.Open("sqlite", path+separator+"_pragma=busy_timeout%285000%29&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
