@@ -5,6 +5,37 @@ import (
 	"time"
 )
 
+func TestQueueDelayedReleasePreservesPresenceOrder(t *testing.T) {
+	const awake = 30 * time.Millisecond
+	events := make(chan Event, 4)
+	s := New(Config{QueueAwake: awake, OnEvent: func(e Event) { events <- e }})
+	t.Cleanup(func() { _ = s.Close() })
+	reg := &Registration{ID: "delayed", Endpoint: "delayed", QueueMode: true}
+	s.store.Add(reg)
+	wasAsleep := s.queues.markAwake(reg)
+	time.Sleep(awake * 3)
+	s.queues.release(reg, wasAsleep)
+	for _, want := range []string{"awake", "sleeping"} {
+		select {
+		case event := <-events:
+			switch event.(type) {
+			case Awake:
+				if want != "awake" {
+					t.Fatalf("got Awake, want %s", want)
+				}
+			case Sleeping:
+				if want != "sleeping" {
+					t.Fatalf("got Sleeping, want %s", want)
+				}
+			default:
+				t.Fatalf("unexpected event %T", event)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("missing %s event", want)
+		}
+	}
+}
+
 func TestQueueSleepingTimer(t *testing.T) {
 	const awake = 80 * time.Millisecond
 	events := make(chan Event, 16)
