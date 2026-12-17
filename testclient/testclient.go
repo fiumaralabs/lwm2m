@@ -30,6 +30,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/options/config"
+	tcpclient "github.com/plgd-dev/go-coap/v3/tcp/client"
 	"github.com/plgd-dev/go-coap/v3/udp"
 	"github.com/plgd-dev/go-coap/v3/udp/client"
 )
@@ -85,6 +86,7 @@ type Client struct {
 	conn *client.Conn
 
 	mu              sync.Mutex
+	tcpConn         *tcpclient.Conn
 	objects         map[uint16]bool            // registered objects
 	instances       map[lwm2m.Path]bool        // /o/i
 	values          map[lwm2m.Path]lwm2m.Value // /o/i/r or /o/i/r/ri
@@ -1035,6 +1037,18 @@ func (c *Client) NotifyRawMID(ctx context.Context, tok message.Token, seq uint32
 }
 
 func (c *Client) sendNotification(ctx context.Context, tok message.Token, seq uint32, cf lwm2m.ContentFormat, body []byte, mid *uint16) (NotifyResult, error) {
+	c.mu.Lock()
+	tcpConn := c.tcpConn
+	c.mu.Unlock()
+	if tcpConn != nil {
+		m := tcpConn.AcquireMessage(ctx)
+		m.SetCode(codes.Content)
+		m.SetToken(tok)
+		m.SetObserve(seq)
+		m.SetContentFormat(message.MediaType(cf))
+		m.SetBody(bytes.NewReader(body))
+		return NotifyAcked, tcpConn.WriteMessage(m)
+	}
 	m := c.conn.AcquireMessage(ctx)
 	// Not released to the pool: go-coap's block-wise cache can still read a sent message after Do/WriteMessage returns (data race on Reset).
 	m.SetCode(codes.Content)

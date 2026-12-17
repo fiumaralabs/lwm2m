@@ -22,9 +22,6 @@ import (
 // TCPClient is a test client on binding T: CoAP over TCP or TLS
 // (RFC 8323). It serves Device Management from the embedded Client's store
 // and sends uplinks over its own connection.
-//
-// ponytail: Client's own notify path writes to its UDP conn, so a server
-// Write to an observed path would panic here; tests call Notify instead.
 type TCPClient struct {
 	*Client
 	conn *tcpClient.Conn
@@ -51,6 +48,9 @@ func (t *TCPClient) Dial(addr string, tlsCfg *tls.Config) error {
 		return err
 	}
 	t.conn = conn
+	t.mu.Lock()
+	t.tcpConn = conn
+	t.mu.Unlock()
 	return nil
 }
 
