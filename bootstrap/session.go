@@ -27,10 +27,12 @@ const WarningACLValidationSkipped = "acl_validation_skipped"
 
 // Step is one downlink request of a session and the client's answer.
 type Step struct {
-	Code   codes.Code // method
-	Path   lwm2m.Path
-	Format *lwm2m.ContentFormat // request Content-Format or Accept
-	Result codes.Code           // response code; 0 if none came
+	Code           codes.Code // method
+	Path           lwm2m.Path
+	Format         *lwm2m.ContentFormat // request Content-Format or Accept
+	Result         codes.Code           // response code; 0 if none came
+	Payload        []byte               // response payload, if any
+	ResponseFormat *lwm2m.ContentFormat // response Content-Format, if present
 }
 
 // Result is the outcome of a bootstrap session or Pack request.
@@ -170,6 +172,7 @@ func (ss *session) runSequence() error {
 	for _, step := range ss.cfg.Sequence {
 		switch step.Kind {
 		case SequenceDiscover:
+			ss.res.Discover = nil
 			lf := lwm2m.FormatLinkFormat
 			r, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
 			if err != nil {
@@ -258,6 +261,7 @@ func (ss *session) write(w Write) error {
 // read sends one Bootstrap-Read (GET with Accept, BS-06); 4.06 retries in
 // the next format. Unknown resources in the reply are kept, not errors.
 func (ss *session) read(p lwm2m.Path) error {
+	delete(ss.res.Reads, p.String())
 	for _, f := range ss.candidates() {
 		r, err := ss.do(codes.GET, p, nil, &f, nil)
 		if err != nil {
@@ -311,6 +315,11 @@ func (ss *session) do(method codes.Code, p lwm2m.Path, cf, accept *lwm2m.Content
 	}
 	if err == nil {
 		step.Result = r.Code
+		step.Payload = append([]byte(nil), r.Payload...)
+		if r.Format != nil {
+			f := *r.Format
+			step.ResponseFormat = &f
+		}
 	}
 	ss.res.Steps = append(ss.res.Steps, step)
 	if err != nil {

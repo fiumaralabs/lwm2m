@@ -45,8 +45,70 @@ func TestETSBootstrapDelete(t *testing.T) {
 			t.Errorf("discover %d missing link-format Accept", i)
 		}
 	}
+	if len(result.Steps[4].Payload) == 0 || len(result.Steps[8].Payload) != 0 {
+		t.Errorf("read payloads before/after delete = %x / %x", result.Steps[4].Payload, result.Steps[8].Payload)
+	}
+	if string(result.Steps[3].Payload) == string(result.Steps[7].Payload) {
+		t.Errorf("discover payloads before and after delete are equal: %q", result.Steps[3].Payload)
+	}
 	if nodes, ok := result.Reads["/1"]; !ok || len(nodes) != 0 {
 		t.Errorf("post-delete read = %v, present %v; want empty object", nodes, ok)
+	}
+}
+
+func TestSequenceFailedReadClearsCurrentValue(t *testing.T) {
+	h := newHarness(t)
+	cfg := c1("coap://server.example.com:5683", "id", "key")
+	cfg.Sequence = []SequenceStep{{Kind: SequenceWrite}, {Kind: SequenceRead, Path: "/1"}, {Kind: SequenceRead, Path: "/1"}}
+	h.put("failed-read", cfg)
+	c := h.client("failed-read", testclient.Config{Version: "1.1"})
+	reads := 0
+	c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
+		if r.Code == codes.GET && r.Path == "/1" {
+			reads++
+			if reads == 2 {
+				return codes.NotFound, nil, nil, true
+			}
+		}
+		return 0, nil, nil, false
+	})
+	_, result := h.bootstrap(c, c.BootstrapQuery(nil))
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if _, ok := result.Reads["/1"]; ok {
+		t.Error("failed latest read left a stale value")
+	}
+	if len(result.Steps[2].Payload) == 0 || result.Steps[3].Result != codes.NotFound || len(result.Steps[3].Payload) != 0 {
+		t.Errorf("read observations: %+v", result.Steps)
+	}
+}
+
+func TestSequenceFailedDiscoverClearsCurrentValue(t *testing.T) {
+	h := newHarness(t)
+	cfg := c1("coap://server.example.com:5683", "id", "key")
+	cfg.Sequence = []SequenceStep{{Kind: SequenceWrite}, {Kind: SequenceDiscover}, {Kind: SequenceDiscover}}
+	h.put("failed-discover", cfg)
+	c := h.client("failed-discover", testclient.Config{Version: "1.1"})
+	discovers := 0
+	c.SetOverride(func(r testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) {
+		if r.Code == codes.GET && r.Path == "/" {
+			discovers++
+			if discovers == 2 {
+				return codes.NotFound, nil, nil, true
+			}
+		}
+		return 0, nil, nil, false
+	})
+	_, result := h.bootstrap(c, c.BootstrapQuery(nil))
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	if len(result.Discover) != 0 {
+		t.Errorf("failed latest discover left stale entries: %v", result.Discover)
+	}
+	if len(result.Steps[2].Payload) == 0 || result.Steps[3].Result != codes.NotFound {
+		t.Errorf("discover observations: %+v", result.Steps)
 	}
 }
 

@@ -217,7 +217,7 @@ type BootstrapConfig struct {
 	// Sequence opts into ordered operations instead of the legacy phases. A non-nil
 	// empty sequence sends only Finish. It cannot be used with implicit phases,
 	// auto IDs, or ACL validation requiring discovery of existing accounts.
-	Sequence []SequenceStep `json:"-"`
+	Sequence []SequenceStep `json:"sequence"`
 	Writes   []Write        `json:"-"` // sent after the typed instances
 	Discover bool           `json:"-"` // Bootstrap-Discover "/" before the deletes (BS-05)
 	// DiscoverAfterWrites sends an additional Discover after writes, before reads
@@ -228,6 +228,23 @@ type BootstrapConfig struct {
 	// RefusePack answers Bootstrap-Pack-Request with 4.05 so the client
 	// falls back to Bootstrap-Request (BS-12).
 	RefusePack bool `json:"-"`
+}
+
+// MarshalJSON retains the distinction between an omitted sequence and an
+// explicit empty one. Raw writes cannot be represented in this JSON format.
+func (c BootstrapConfig) MarshalJSON() ([]byte, error) {
+	if c.Sequence != nil && len(c.Writes) != 0 {
+		return nil, invalid("ordered sequence with raw writes cannot be persisted as JSON")
+	}
+	type config BootstrapConfig
+	var sequence *[]SequenceStep
+	if c.Sequence != nil {
+		sequence = &c.Sequence
+	}
+	return json.Marshal(struct {
+		config
+		Sequence *[]SequenceStep `json:"sequence,omitempty"`
+	}{config: config(c), Sequence: sequence})
 }
 
 var ErrInvalidConfig = errors.New("bootstrap: invalid config")
