@@ -79,7 +79,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
-- **Resource bounds.** Index OSCORE observations instead of sweeping on registration (`transport/coap/oscore.go:475`). SMS lookup has bounded hints (#475) but still falls back to a scan (`transport/sms/sms.go:446`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
+- **Resource bounds.** OSCORE observation cleanup is bounded per registration ([#652](https://github.com/fiumaralabs/lwm2m/pull/652)). SMS lookup has bounded hints (#475) but still falls back to a scan (`transport/sms/sms.go:446`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
 
 ## 5. Spec work (P2)
 
