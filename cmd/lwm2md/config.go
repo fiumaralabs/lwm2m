@@ -34,6 +34,13 @@ type fileConfig struct {
 	AdmissionResponseKeyRef *string `json:"admission-response-key-ref"`
 	Prefix                  *string `json:"prefix"`
 	APIKeys                 *string `json:"api-keys"`
+	JWTIssuer               *string `json:"jwt-issuer"`
+	JWTAudience             *string `json:"jwt-audience"`
+	JWTJWKSURL              *string `json:"jwt-jwks-url"`
+	JWTJWKSFile             *string `json:"jwt-jwks-file"`
+	JWTTenantClaim          *string `json:"jwt-tenant-claim"`
+	JWTRolesClaim           *string `json:"jwt-roles-claim"`
+	JWTRoleScopes           *string `json:"jwt-role-scopes"`
 	BSCoAP                  *string `json:"bs-coap"`
 	BSCoAPS                 *string `json:"bs-coaps"`
 	BSHTTP                  *string `json:"bs-http"`

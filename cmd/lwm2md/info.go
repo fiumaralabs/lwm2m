@@ -14,6 +14,7 @@ import (
 )
 
 type daemonInfo struct {
+	jwt              *apiv1.JWTValidator
 	firmware         apiv1.FirmwareStore
 	firmwareBaseURIs map[string]string
 	endpoints        map[string]map[string]string

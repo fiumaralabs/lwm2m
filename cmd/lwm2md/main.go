@@ -306,7 +306,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 	}
 	// Bootstrap transport does not use the native bootstrap credential store.
-	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{UplinkWatermark: watermark, UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
+	native, eventsAdapter := apiv1.NewWithDeviceEvents(apiv1.Options{JWT: info.jwt, UplinkWatermark: watermark, UplinkReceipts: receipts, InvalidateOSCORE: info.invalidateOSCORE, OSCORECredentials: oscoreCredentials, WebhookDeliveries: deliveries, JobRunner: runner, ESTConfigs: estConfigs, ESTIssuerRotator: estRotator, TrustAnchors: trustAnchors, BootstrapCredentials: bootstrapCredentials, Jobs: jobStore, BootstrapSessions: sessions, DeviceProfiles: profiles, Firmware: firmwareStore, FirmwareUpdates: firmwareUpdates, Gateway: daemonGateway{server: srv, tenant: "default"}, Models: models, Settings: settings, TimeSeries: series, AuditOptions: apiv1.AuditOptions{Audit: auditStore}, Observations: observations, State: state, EventOptions: apiv1.EventOptions{Events: events}, Webhooks: hooks, Operations: operationStore, Executor: executor, Devices: devices, DeviceCreates: deviceCreates, Server: srv, ServerTenant: "default", Keys: keys, Version: "dev",
 		LwM2MVersions: []string{"1.0", "1.1", "1.2"}, Capabilities: map[string]bool{"est": info.est, "oscore": info.oscore},
 		Endpoints: info.endpoints, ServerCertificate: info.certificate, FirmwareBaseURIs: info.firmwareBaseURIs})
 	deviceEvents = eventsAdapter
@@ -382,6 +382,13 @@ func main() {
 	registrationStore := flag.String("registration-store", "memory", "registration store: memory or sqlite (requires -store=sqlite:<path>)")
 	prefix := flag.String("prefix", "/api", "REST mount point")
 	keyFile := flag.String("api-keys", "", "native /v1 API key file; empty denies all requests")
+	jwtIssuer := flag.String("jwt-issuer", "", "trusted JWT issuer")
+	jwtAudience := flag.String("jwt-audience", "", "trusted JWT audience")
+	jwtURL := flag.String("jwt-jwks-url", "", "JWT public JWKS URL")
+	jwtFile := flag.String("jwt-jwks-file", "", "JWT public JWKS file")
+	jwtTenant := flag.String("jwt-tenant-claim", "", "JWT tenant claim name")
+	jwtRoles := flag.String("jwt-roles-claim", "", "JWT roles claim name")
+	jwtScopes := flag.String("jwt-role-scopes", "", "JSON object mapping JWT roles to scope arrays")
 	bsCoap := flag.String("bs-coap", ":5783", "Bootstrap-Server CoAP/UDP address; empty disables")
 	bsCoaps := flag.String("bs-coaps", ":5784", "Bootstrap-Server CoAP/DTLS address; empty disables")
 	bsHTTP := flag.String("bs-http", ":8081", "Leshan-compatible bootstrap REST address; empty disables")
@@ -410,6 +417,10 @@ func main() {
 		log.Fatal("job-tick-interval must be positive")
 	}
 	info, err := advertisedInfo(*coapAddr, *coaps, *advertiseCoAP, *advertiseCoAPS, *serverCertificate)
+	if err != nil {
+		log.Fatal(err)
+	}
+	info.jwt, err = configureJWT(*jwtIssuer, *jwtAudience, *jwtURL, *jwtFile, *jwtTenant, *jwtRoles, *jwtScopes)
 	if err != nil {
 		log.Fatal(err)
 	}
