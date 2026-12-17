@@ -368,6 +368,14 @@ func (c *Client) NotifyNON(ctx context.Context, tok message.Token) error {
 	if cf == nil {
 		return nil
 	}
+	c.mu.Lock()
+	overTCP := c.tcpConn != nil
+	c.mu.Unlock()
+	if overTCP {
+		c.nonSent.Add(1)
+		_, err := c.sendNotification(ctx, tok, seq, *cf, body, nil)
+		return err
+	}
 	m := c.conn.AcquireMessage(ctx)
 	defer c.conn.ReleaseMessage(m)
 	m.SetCode(codes.Content)
