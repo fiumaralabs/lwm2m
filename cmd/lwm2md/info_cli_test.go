@@ -40,7 +40,11 @@ func TestDaemonAdvertisedInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert}))
+	issuer, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(2)}, &x509.Certificate{SerialNumber: big.NewInt(2)}, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})) + string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issuer}))
 	certPath := filepath.Join(dir, "public.pem")
 	if err := os.WriteFile(certPath, []byte(certPEM), 0600); err != nil {
 		t.Fatal(err)
@@ -125,6 +129,41 @@ func TestDaemonAdvertisedInfo(t *testing.T) {
 				}
 				if tc.certificate != "" && (info.Certificate == nil || *info.Certificate != tc.certificate) {
 					t.Error("missing or incorrect certificate")
+				}
+				security, err := client.Get("http://" + addr + "/api/security/server")
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got map[string]json.RawMessage
+				err = json.NewDecoder(security.Body).Decode(&got)
+				security.Body.Close()
+				if err != nil || security.StatusCode != http.StatusOK {
+					t.Fatalf("security status %d decode %v", security.StatusCode, err)
+				}
+				if tc.certificate == "" {
+					if len(got) != 0 {
+						t.Errorf("security = %s, want {}", got)
+					}
+				} else {
+					var certificate struct {
+						DER    []byte `json:"b64Der"`
+						Pubkey struct {
+							X      string `json:"x"`
+							Y      string `json:"y"`
+							Params string `json:"params"`
+							DER    []byte `json:"b64Der"`
+						} `json:"pubkey"`
+					}
+					if len(got) != 1 || json.Unmarshal(got["certificate"], &certificate) != nil {
+						t.Fatalf("invalid security response: %s", got)
+					}
+					spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !reflect.DeepEqual(certificate.DER, cert) || !reflect.DeepEqual(certificate.Pubkey.DER, spki) || certificate.Pubkey.X != fmt.Sprintf("%x", key.X.Bytes()) || certificate.Pubkey.Y != fmt.Sprintf("%x", key.Y.Bytes()) || certificate.Pubkey.Params == "" {
+						t.Errorf("unexpected certificate JSON: %s", got["certificate"])
+					}
 				}
 				return
 			}

@@ -16,6 +16,9 @@ package leshanapi
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -51,6 +54,8 @@ type Options struct {
 	// both REST APIs on one port. Leshan (and lwm2md) use a separate
 	// listener instead: see NewBootstrap.
 	Bootstrap http.Handler
+	// ServerCertificate is the public leaf certificate advertised to clients.
+	ServerCertificate *x509.Certificate
 }
 
 // API is the Leshan-compatible REST handler.
@@ -679,12 +684,12 @@ func (a *API) serveSecurity(w http.ResponseWriter, r *http.Request) {
 		textError(w, http.StatusServiceUnavailable, "server not attached")
 		return
 	}
-	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration)
+	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration, a.opts.ServerCertificate)
 }
 
 // serveSecurity is Leshan's SecurityServlet over store, shared by the
 // server API (:8080) and the bootstrap API (:8081).
-func serveSecurity(w http.ResponseWriter, r *http.Request, store server.SecurityStore, prefix string, evict func(string) bool) {
+func serveSecurity(w http.ResponseWriter, r *http.Request, store server.SecurityStore, prefix string, evict func(string) bool, certificate *x509.Certificate) {
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
@@ -694,9 +699,17 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, store server.Security
 		}
 		writeJSON(w, out)
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "server":
-		// ponytail: no server RPK/certificate is exposed yet; Leshan sends
-		// {"pubkey":...} or {"certificate":...} when it has one.
-		writeJSON(w, map[string]any{})
+		out := map[string]any{}
+		if certificate != nil {
+			pubkey := map[string]any{"b64Der": certificate.RawSubjectPublicKeyInfo}
+			if key, ok := certificate.PublicKey.(*ecdsa.PublicKey); ok {
+				pubkey["x"] = hex.EncodeToString(key.X.Bytes())
+				pubkey["y"] = hex.EncodeToString(key.Y.Bytes())
+				pubkey["params"] = key.Curve.Params().Name
+			}
+			out["certificate"] = map[string]any{"pubkey": pubkey, "b64Der": certificate.Raw}
+		}
+		writeJSON(w, out)
 	case r.Method == http.MethodPut && len(segs) == 1 && segs[0] == "clients":
 		var j securityJSON
 		if err := json.NewDecoder(r.Body).Decode(&j); err != nil {

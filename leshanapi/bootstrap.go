@@ -28,7 +28,7 @@ func NewBootstrap(prefix string, configs BootstrapStore, security server.Securit
 	prefix = strings.TrimSuffix(prefix, "/")
 	mux := http.NewServeMux()
 	mux.HandleFunc(prefix+"/security/", func(w http.ResponseWriter, r *http.Request) {
-		serveSecurity(w, r, security, prefix, nil)
+		serveSecurity(w, r, security, prefix, nil, nil)
 	})
 	bootstrapHandler := func(w http.ResponseWriter, r *http.Request) {
 		ep := strings.Join(segments(strings.TrimPrefix(r.URL.Path, prefix+"/bootstrap")), "/")
