@@ -252,6 +252,27 @@ func TestTCPBindingChangeKeepsSession(t *testing.T) {
 	}
 }
 
+func TestTCPObserveWriteNotification(t *testing.T) {
+	eachTCP(t, func(t *testing.T, h *tcpHarness, overTLS bool) {
+		c := h.registered("tcp-write-observe", overTLS)
+		path := p("/1/0/1")
+		ob, r, err := h.srv.Observe(h.ctx, "tcp-write-observe", path, server.ObserveOptions{})
+		if err != nil || ob == nil || !r.Success() {
+			t.Fatalf("observe: %v %+v", err, r)
+		}
+		for _, mode := range []int64{1, 0} {
+			c.Set(p("/1/0/26"), lwm2m.Integer(mode))
+			want := lwm2m.Integer(300 + mode)
+			resp, err := h.srv.Write(h.ctx, "tcp-write-observe", path, []lwm2m.Node{lwm2m.ValueNode(path, want)}, server.WriteOptions{})
+			mustResp(t, resp, err, "2.04")
+			n := notification(t, h.harness, ob)
+			if len(n.Response.Nodes) != 1 || !n.Response.Nodes[0].Value.Equal(want) {
+				t.Fatalf("mode %d: notification %+v, want %v", mode, n.Response, want)
+			}
+		}
+	})
+}
+
 // Proves: TCP-01, OBS-01, OBS-02
 // Observe over TCP: notifications need no ACK and their Observe value is
 // ignored, so an empty or lower value is still delivered (RFC 8323 §7.1).
