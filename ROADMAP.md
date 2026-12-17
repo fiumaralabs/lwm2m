@@ -66,7 +66,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - Leshan API:
   - Registration `objectLinks` are rebuilt from the parsed list instead of echoed (`leshanapi/json.go:467`).
   - No server RPK or certificate is exposed (`leshanapi/leshanapi.go:697`).
-  - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
+  - The COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go`).
 
 ## 4. Production readiness (P1)
 

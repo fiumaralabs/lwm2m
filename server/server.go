@@ -168,6 +168,7 @@ func (s *Server) Close() error {
 	close(s.stop)
 	s.mu.Unlock()
 	s.wg.Wait()
+	s.queues.close()
 	s.replayMu.Lock()
 	if s.replayTimer != nil {
 		s.replayTimer.Stop()

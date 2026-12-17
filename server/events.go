@@ -57,9 +57,13 @@ type SendReceived struct {
 // Awake: a queue-mode client became reachable (QM-02).
 type Awake struct{ Registration *Registration }
 
+// Sleeping: a queue-mode client's awake window elapsed (QM-02).
+type Sleeping struct{ Registration *Registration }
+
 func (Registered) event()   {}
 func (Updated) event()      {}
 func (Deregistered) event() {}
 func (Notification) event() {}
 func (SendReceived) event() {}
 func (Awake) event()        {}
+func (Sleeping) event()     {}

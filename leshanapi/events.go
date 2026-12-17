@@ -59,6 +59,8 @@ func (a *API) OnEvent(e server.Event) {
 		a.hub.publish("DEREGISTRATION", e.Registration.Endpoint, newRegistrationJSON(e.Registration, nil))
 	case server.Awake:
 		a.hub.publish("AWAKE", e.Registration.Endpoint, map[string]string{"ep": e.Registration.Endpoint})
+	case server.Sleeping:
+		a.hub.publish("SLEEPING", e.Registration.Endpoint, map[string]string{"ep": e.Registration.Endpoint})
 	case server.Notification:
 		r, ob, resp := e.Registration, e.Observation, e.Response
 		if !resp.Success() || resp.DecodeErr != nil {

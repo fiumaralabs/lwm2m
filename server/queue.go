@@ -14,15 +14,18 @@ var ErrQueueDropped = errors.New("server: registration ended while the request w
 // queues implements queue mode (T §6.5): requests to a sleeping client wait
 // until it next talks to the server, then go out one at a time (QM-02).
 type queues struct {
-	s  *Server
-	mu sync.Mutex
-	m  map[string]*clientQueue
+	s      *Server
+	mu     sync.Mutex
+	m      map[string]*clientQueue
+	closed bool
 }
 
 type clientQueue struct {
 	serial     sync.Mutex // NSTART=1: one outstanding request (QM-02)
 	mu         sync.Mutex
 	awakeUntil time.Time
+	timer      *time.Timer
+	generation uint64
 	wakeCh     chan struct{}
 	dropped    bool
 	movedTo    string // ID of the registration that replaced this one, if any
@@ -65,12 +68,53 @@ func (q *queues) release(reg *Registration, wasAsleep bool) {
 // Awake is right at once, and wake (after the reply is sent, GEN-10) then
 // lets queued requests go.
 func (q *queues) markAwake(reg *Registration) (wasAsleep bool) {
-	cq := q.get(reg.ID)
+	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return false
+	}
+	cq, ok := q.m[reg.ID]
+	if !ok {
+		cq = &clientQueue{wakeCh: make(chan struct{})}
+		q.m[reg.ID] = cq
+	}
 	cq.mu.Lock()
+	q.mu.Unlock()
 	defer cq.mu.Unlock()
+	if cq.dropped {
+		return false
+	}
 	wasAsleep = q.s.cfg.Now().After(cq.awakeUntil)
 	cq.awakeUntil = q.s.cfg.Now().Add(q.s.cfg.QueueAwake)
+	cq.generation++
+	if cq.timer != nil {
+		cq.timer.Stop()
+		cq.timer = nil
+	}
+	if _, registered := q.s.store.ByID(reg.ID); reg.QueueMode && registered {
+		generation := cq.generation
+		cq.timer = time.AfterFunc(q.s.cfg.QueueAwake, func() { q.sleep(reg.ID, cq, generation) })
+	}
 	return wasAsleep
+}
+
+func (q *queues) sleep(id string, cq *clientQueue, generation uint64) {
+	cq.mu.Lock()
+	if cq.dropped || cq.generation != generation {
+		cq.mu.Unlock()
+		return
+	}
+	if remaining := cq.awakeUntil.Sub(q.s.cfg.Now()); remaining > 0 {
+		cq.timer = time.AfterFunc(remaining, func() { q.sleep(id, cq, generation) })
+		cq.mu.Unlock()
+		return
+	}
+	cq.timer = nil
+	reg, ok := q.s.store.ByID(id)
+	cq.mu.Unlock()
+	if ok && reg.QueueMode {
+		q.s.emit(Sleeping{Registration: reg})
+	}
 }
 
 // drop releases waiters of an ended registration.
@@ -88,14 +132,33 @@ func (q *queues) end(id, next string) {
 	q.mu.Lock()
 	cq, ok := q.m[id]
 	delete(q.m, id)
-	q.mu.Unlock()
 	if ok {
 		cq.mu.Lock()
+		q.mu.Unlock()
 		cq.dropped = true
+		if cq.timer != nil {
+			cq.timer.Stop()
+			cq.timer = nil
+		}
 		cq.movedTo = next
 		close(cq.wakeCh)
 		cq.wakeCh = make(chan struct{})
 		cq.mu.Unlock()
+	} else {
+		q.mu.Unlock()
+	}
+}
+
+func (q *queues) close() {
+	q.mu.Lock()
+	q.closed = true
+	ids := make([]string, 0, len(q.m))
+	for id := range q.m {
+		ids = append(ids, id)
+	}
+	q.mu.Unlock()
+	for _, id := range ids {
+		q.end(id, "")
 	}
 }
 
