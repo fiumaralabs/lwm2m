@@ -180,6 +180,23 @@ type Write struct {
 	Nodes []lwm2m.Node
 }
 
+// SequenceKind identifies an operation in an ordered bootstrap session.
+type SequenceKind string
+
+const (
+	SequenceDiscover SequenceKind = "discover"
+	SequenceRead     SequenceKind = "read"
+	SequenceDelete   SequenceKind = "delete"
+	SequenceWrite    SequenceKind = "write"
+)
+
+// SequenceStep selects an operation. Write sends all configured writes; Read
+// and Delete use Path. Finish is always sent after the sequence.
+type SequenceStep struct {
+	Kind SequenceKind
+	Path string
+}
+
 // BootstrapConfig is what the Bootstrap-Server provisions on one endpoint. Map keys
 // are instance IDs. The JSON form is Leshan's BootstrapConfig (the
 // Leshan-compatible REST layer decodes straight into it); fields tagged
@@ -197,8 +214,12 @@ type BootstrapConfig struct {
 	ACLs                    map[uint16]ACLConfig      `json:"acls"`
 	OSCORE                  map[uint16]OSCOREConfig   `json:"oscore"`
 
-	Writes   []Write `json:"-"` // sent after the typed instances
-	Discover bool    `json:"-"` // Bootstrap-Discover "/" before the deletes (BS-05)
+	// Sequence opts into ordered operations instead of the legacy phases. A non-nil
+	// empty sequence sends only Finish. It cannot be used with implicit phases,
+	// auto IDs, or ACL validation requiring discovery of existing accounts.
+	Sequence []SequenceStep `json:"-"`
+	Writes   []Write        `json:"-"` // sent after the typed instances
+	Discover bool           `json:"-"` // Bootstrap-Discover "/" before the deletes (BS-05)
 	// DiscoverAfterWrites sends an additional Discover after writes, before reads
 	// and Finish. It also writes typed OSCORE instances before Server instances.
 	// ACL validation and automatic Security IDs may still require an earlier Discover.
@@ -229,6 +250,26 @@ func validSSID(id uint16) bool { return id != 0 && id != 65535 } // BS-17, Core 
 // Validate checks the config against the rules a Bootstrap-Server must
 // follow when it provisions a client.
 func (c *BootstrapConfig) Validate() error {
+	if c.Sequence != nil {
+		if c.Discover || c.DiscoverAfterWrites || c.AutoIDForSecurityObject || len(c.ToDelete) > 0 || len(c.Read) > 0 || (len(c.ACLs) > 0 && len(c.Servers) == 0) {
+			return invalid("ordered sequence conflicts with implicit phases or discovery-dependent validation")
+		}
+		for _, step := range c.Sequence {
+			switch step.Kind {
+			case SequenceDiscover, SequenceWrite:
+				if step.Path != "" {
+					return invalid("%s does not take a path", step.Kind)
+				}
+			case SequenceDelete, SequenceRead:
+				p, err := lwm2m.ParsePath(step.Path)
+				if err != nil || (step.Kind == SequenceDelete && p.Len() > 2) || (step.Kind == SequenceRead && (p.Len() < 1 || p.Len() > 2 || (p.Object() != 1 && p.Object() != 2))) {
+					return invalid("invalid %s path %q", step.Kind, step.Path)
+				}
+			default:
+				return invalid("unknown sequence operation %q", step.Kind)
+			}
+		}
+	}
 	if c.ContentFormat != nil && !multiFormat(*c.ContentFormat) {
 		return invalid("content format %d cannot carry instances (BS-03)", *c.ContentFormat)
 	}
@@ -574,7 +615,7 @@ func (c *BootstrapConfig) plan(bsIDs []uint16, pack bool) (deletes []lwm2m.Path,
 // and nothing else (BS-15), so it needs a Server Account, and every delete
 // and raw write must be within an object the Pack replaces as a whole.
 func (c *BootstrapConfig) packable(writes []Write) string {
-	if c.RefusePack {
+	if c.RefusePack || c.Sequence != nil {
 		return "refused by config"
 	}
 	if !c.hasServerAccount() {

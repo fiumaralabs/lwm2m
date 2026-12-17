@@ -94,6 +94,13 @@ var schema = model.Default().Schema(map[uint16]model.Version{
 func (ss *session) run() {
 	defer ss.s.wg.Done()
 	defer ss.finish()
+	if ss.cfg.Sequence != nil {
+		if err := ss.runSequence(); err != nil {
+			return
+		}
+		ss.sendFinish()
+		return
+	}
 	var bsIDs []uint16
 	checkACLs := len(ss.cfg.ACLs) > 0 && len(ss.cfg.Servers) == 0
 	if ss.cfg.Discover || ss.cfg.AutoIDForSecurityObject || checkACLs {
@@ -155,6 +162,44 @@ func (ss *session) run() {
 			return
 		}
 	}
+	ss.sendFinish()
+}
+
+func (ss *session) runSequence() error {
+	_, writes := ss.cfg.plan(nil, false)
+	for _, step := range ss.cfg.Sequence {
+		switch step.Kind {
+		case SequenceDiscover:
+			lf := lwm2m.FormatLinkFormat
+			r, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
+			if err != nil {
+				return err
+			}
+			if r.Code == codes.Content {
+				if links, err := link.Parse(string(r.Payload)); err == nil {
+					ss.res.Discover, _ = link.ParseDiscover(links, "")
+				}
+			}
+		case SequenceRead:
+			if err := ss.read(lwm2m.MustParsePath(step.Path)); err != nil {
+				return err
+			}
+		case SequenceDelete:
+			if _, err := ss.do(codes.DELETE, lwm2m.MustParsePath(step.Path), nil, nil, nil); err != nil {
+				return err
+			}
+		case SequenceWrite:
+			for _, w := range writes {
+				if err := ss.write(w); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (ss *session) sendFinish() {
 	// Bootstrap-Finish: POST /bs, empty payload (BS-07).
 	r, err := ss.do(codes.POST, lwm2m.Root, nil, nil, nil)
 	if err == nil && r.Code != codes.Changed {
