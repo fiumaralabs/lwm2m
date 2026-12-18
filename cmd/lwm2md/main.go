@@ -504,7 +504,16 @@ func main() {
 	}
 
 	models := server.NewModels(model.Default())
-	api := leshanapi.New(leshanapi.Options{Prefix: *prefix, Schema: models.Schema, ServerCertificate: info.certificateLeaf})
+	var leshanOSCORE store.OSCORECredentials
+	if durable, ok := devices.(*sqlite.Devices); ok {
+		leshanOSCORE = sqlite.OSCORECredentials(durable)
+	}
+	api := leshanapi.New(leshanapi.Options{Prefix: *prefix, Schema: models.Schema, ServerCertificate: info.certificateLeaf,
+		OSCORECredentials: leshanOSCORE, OSCORETenant: "default", InvalidateOSCORE: func(ep string) {
+			if info.invalidateOSCORE != nil {
+				info.invalidateOSCORE(ep)
+			}
+		}})
 	// Schema only, no Validator: like Leshan, writes go to the device and
 	// its answer (e.g. 4.05 on a read-only resource, int-256) is reported.
 	onEvent := api.OnEvent

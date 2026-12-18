@@ -35,6 +35,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
@@ -56,6 +57,10 @@ type Options struct {
 	Bootstrap http.Handler
 	// ServerCertificate is the public leaf certificate advertised to clients.
 	ServerCertificate *x509.Certificate
+	// OSCORECredentials optionally enables OSCORE security information.
+	OSCORECredentials store.OSCORECredentials
+	OSCORETenant      string
+	InvalidateOSCORE  func(endpoint string)
 }
 
 // API is the Leshan-compatible REST handler.
@@ -688,18 +693,41 @@ func (a *API) serveSecurity(w http.ResponseWriter, r *http.Request) {
 		textError(w, http.StatusServiceUnavailable, "server not attached")
 		return
 	}
-	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration, a.opts.ServerCertificate)
+	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration, a.opts.ServerCertificate, a.opts)
 }
 
 // serveSecurity is Leshan's SecurityServlet over store, shared by the
 // server API (:8080) and the bootstrap API (:8081).
-func serveSecurity(w http.ResponseWriter, r *http.Request, store server.SecurityStore, prefix string, evict func(string) bool, certificate *x509.Certificate) {
+func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.SecurityStore, prefix string, evict func(string) bool, certificate *x509.Certificate, options ...Options) {
+	var opts Options
+	if len(options) > 0 {
+		opts = options[0]
+	}
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
 		out := []securityJSON{}
-		for _, si := range store.All() {
+		for _, si := range securityStore.All() {
 			out = append(out, newSecurityJSON(si))
+		}
+		if opts.OSCORECredentials != nil {
+			for _, rec := range opts.OSCORECredentials.All() {
+				if rec.Tenant != opts.OSCORETenant {
+					continue
+				}
+				j := securityJSON{Endpoint: rec.Endpoint, OSCORE: encodeOSCORE(rec.Credential.Params)}
+				found := false
+				for i := range out {
+					if out[i].Endpoint == rec.Endpoint {
+						out[i].OSCORE = j.OSCORE
+						found = true
+						break
+					}
+				}
+				if !found {
+					out = append(out, j)
+				}
+			}
 		}
 		writeJSON(w, out)
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "server":
@@ -720,22 +748,63 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, store server.Security
 			textError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
 		}
+		if opts.OSCORECredentials != nil && len(j.OSCORE) > 0 && string(j.OSCORE) != "null" {
+			if j.TLS != nil {
+				textError(w, 400, "mixed TLS and OSCORE credentials are not supported")
+				return
+			}
+			if j.Endpoint == "" {
+				textError(w, 400, "Missing endpoint")
+				return
+			}
+			p, err := decodeLeshanOSCORE(j.OSCORE)
+			if err != nil {
+				textError(w, 400, "Invalid OSCORE parameters")
+				return
+			}
+			if _, err = opts.OSCORECredentials.Put(opts.OSCORETenant, j.Endpoint, p); err != nil {
+				if errors.Is(err, store.ErrDuplicateOSCORERecipient) || errors.Is(err, store.ErrDuplicateOSCORESender) || errors.Is(err, store.ErrEqualOSCOREIDs) {
+					textError(w, 400, err.Error())
+				} else {
+					textError(w, 500, "credential storage failed")
+				}
+				return
+			}
+			if opts.InvalidateOSCORE != nil {
+				opts.InvalidateOSCORE(j.Endpoint)
+			}
+			w.WriteHeader(http.StatusOK)
+			return
+		}
 		si, err := j.info()
 		if err != nil {
 			textError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
 		}
-		if err := store.Put(si); err != nil {
+		if err := securityStore.Put(si); err != nil {
 			textError(w, http.StatusBadRequest, err.Error()) // NonUniqueSecurityInfoException
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodDelete && len(segs) >= 2 && segs[0] == "clients":
 		ep := strings.Join(segs[1:], "/")
-		_, ok, err := store.Remove(ep)
+		_, ok, err := securityStore.Remove(ep)
 		if err != nil {
 			textError(w, http.StatusInternalServerError, "credential removal failed")
 			return
+		}
+		if opts.OSCORECredentials != nil {
+			_, existed := opts.OSCORECredentials.Get(opts.OSCORETenant, ep)
+			if existed && !opts.OSCORECredentials.Delete(opts.OSCORETenant, ep) {
+				textError(w, http.StatusInternalServerError, "credential removal failed")
+				return
+			}
+			if existed {
+				ok = true
+				if opts.InvalidateOSCORE != nil {
+					opts.InvalidateOSCORE(ep)
+				}
+			}
 		}
 		if !ok {
 			writeJSON(w, map[string]string{"message": "not_found"})

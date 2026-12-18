@@ -43,7 +43,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 ## 3. Feature gaps and known limits (P1)
 
 **Security and transports**
-- OSCORE-only security information cannot be provisioned through the Leshan API: `server.SecurityInfo` does not carry OSCORE credentials, and `leshanapi` rejects security JSON without TLS information (`leshanapi/json.go:537`).
+- The Leshan API supports OSCORE-only security information when an OSCORE credential store is configured. Mixed TLS and OSCORE writes are rejected because there is no cross-store atomic write contract.
 - TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`).
 - PSK pattern checks reject obvious weak credentials but cannot establish entropy (`security/psk.go:5`).
 - SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts (`transport/sms/securedpacket.go:90`).
