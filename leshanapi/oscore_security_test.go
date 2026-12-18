@@ -84,6 +84,48 @@ func TestOSCORESecurityLifecycle(t *testing.T) {
 	}
 }
 
+func TestSecurityKindChangeRequiresDelete(t *testing.T) {
+	const tls = `{"endpoint":"device","tls":{"mode":"psk","details":{"identity":"device","key":"0102"}}}`
+	const osc = `{"endpoint":"device","oscore":{"rid":"01","sid":"02","msec":"000102030405060708090a0b0c0d0e0f","aead":10,"hkdf":-10}}`
+	for _, tc := range []struct{ name, first, second string }{
+		{"TLS to OSCORE", tls, osc}, {"OSCORE to TLS", osc, tls},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			credentials := oscoreFake{}
+			api := New(Options{OSCORECredentials: credentials, OSCORETenant: "default"})
+			srv := server.New(server.Config{})
+			defer srv.Close()
+			api.Attach(srv)
+			call := func(method, path, body string) *httptest.ResponseRecorder {
+				w := httptest.NewRecorder()
+				api.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+				return w
+			}
+			path := "/api/security/clients"
+			if w := call(http.MethodPut, path, tc.first); w.Code != http.StatusOK {
+				t.Fatalf("initial PUT: %d %s", w.Code, w.Body)
+			}
+			if w := call(http.MethodPut, path, tc.second); w.Code != http.StatusConflict {
+				t.Fatalf("cross-kind PUT: %d %s", w.Code, w.Body)
+			}
+			w := call(http.MethodGet, path, "")
+			var records []json.RawMessage
+			if err := json.Unmarshal(w.Body.Bytes(), &records); err != nil || len(records) != 1 {
+				t.Fatalf("GET: %s (%v)", w.Body, err)
+			}
+			if w := call(http.MethodPut, path, string(records[0])); w.Code != http.StatusOK {
+				t.Fatalf("round-trip PUT: %d %s", w.Code, w.Body)
+			}
+			if w := call(http.MethodDelete, path+"/device", ""); w.Code != http.StatusOK {
+				t.Fatalf("DELETE: %d %s", w.Code, w.Body)
+			}
+			if w := call(http.MethodPut, path, tc.second); w.Code != http.StatusOK {
+				t.Fatalf("PUT after DELETE: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
 func TestOSCORESecurityRejections(t *testing.T) {
 	body := `{"endpoint":"device","oscore":{"rid":"01","sid":"02","msec":"000102030405060708090a0b0c0d0e0f"}}`
 	credentials := oscoreFake{}
