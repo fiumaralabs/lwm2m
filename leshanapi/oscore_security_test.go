@@ -100,6 +100,49 @@ func TestSecurityGETCoherentDuringKindChange(t *testing.T) {
 	}
 }
 
+type stalledResponse struct {
+	*httptest.ResponseRecorder
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (w *stalledResponse) Write(p []byte) (int, error) {
+	close(w.entered)
+	<-w.resume
+	return w.ResponseRecorder.Write(p)
+}
+
+func TestStalledSecurityGETDoesNotBlockDelete(t *testing.T) {
+	api := New(Options{OSCORECredentials: &memory.OSCORECredentials{}, OSCORETenant: "default"})
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	api.Attach(srv)
+	const path = "/api/security/clients"
+	w := &stalledResponse{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), resume: make(chan struct{})}
+	getDone := make(chan struct{})
+	go func() {
+		api.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		close(getDone)
+	}()
+	<-w.entered
+	deleteDone := make(chan int, 1)
+	go func() {
+		response := httptest.NewRecorder()
+		api.ServeHTTP(response, httptest.NewRequest(http.MethodDelete, path+"/device", nil))
+		deleteDone <- response.Code
+	}()
+	select {
+	case code := <-deleteDone:
+		if code != http.StatusOK {
+			t.Errorf("DELETE: %d", code)
+		}
+	case <-time.After(time.Second):
+		t.Error("stalled GET response blocked DELETE")
+	}
+	close(w.resume)
+	<-getDone
+}
+
 func TestOSCORESecurityLifecycle(t *testing.T) {
 	credentials := oscoreFake{}
 	var invalidated []string

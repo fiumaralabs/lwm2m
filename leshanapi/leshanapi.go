@@ -709,6 +709,7 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
+		securityMutationMu.Lock()
 		out := []securityJSON{}
 		for _, si := range securityStore.All() {
 			out = append(out, newSecurityJSON(si))
@@ -732,6 +733,7 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 				}
 			}
 		}
+		securityMutationMu.Unlock()
 		writeJSON(w, out)
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "server":
 		out := map[string]any{}
