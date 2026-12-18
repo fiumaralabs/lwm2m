@@ -707,10 +707,6 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 		opts = options[0]
 	}
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
-	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
-		securityMutationMu.Lock()
-		defer securityMutationMu.Unlock()
-	}
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
 		out := []securityJSON{}
@@ -755,6 +751,8 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			textError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
 		}
+		securityMutationMu.Lock()
+		defer securityMutationMu.Unlock()
 		if opts.OSCORECredentials != nil && len(j.OSCORE) > 0 && string(j.OSCORE) != "null" {
 			if j.TLS != nil {
 				textError(w, 400, "mixed TLS and OSCORE credentials are not supported")
@@ -804,6 +802,8 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 		}
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodDelete && len(segs) >= 2 && segs[0] == "clients":
+		securityMutationMu.Lock()
+		defer securityMutationMu.Unlock()
 		ep := strings.Join(segs[1:], "/")
 		_, ok, err := securityStore.Remove(ep)
 		if err != nil {
