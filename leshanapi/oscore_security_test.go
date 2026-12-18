@@ -6,11 +6,13 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
+	"github.com/fiumaralabs/lwm2m/store/memory"
 )
 
 type oscoreFake map[string]store.OSCORECredential
@@ -123,6 +125,46 @@ func TestSecurityKindChangeRequiresDelete(t *testing.T) {
 				t.Fatalf("PUT after DELETE: %d %s", w.Code, w.Body)
 			}
 		})
+	}
+}
+
+func TestConcurrentSecurityKindPUTs(t *testing.T) {
+	credentials := &memory.OSCORECredentials{}
+	api := New(Options{OSCORECredentials: credentials, OSCORETenant: "default"})
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	api.Attach(srv)
+	bodies := []string{
+		`{"endpoint":"device","tls":{"mode":"psk","details":{"identity":"device","key":"0102"}}}`,
+		`{"endpoint":"device","oscore":{"rid":"01","sid":"02","msec":"000102030405060708090a0b0c0d0e0f","aead":10,"hkdf":-10}}`,
+	}
+	start := make(chan struct{})
+	results := make(chan int, 2)
+	var wg sync.WaitGroup
+	for _, body := range bodies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			w := httptest.NewRecorder()
+			api.ServeHTTP(w, httptest.NewRequest(http.MethodPut, "/api/security/clients", strings.NewReader(body)))
+			results <- w.Code
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+	counts := map[int]int{}
+	for code := range results {
+		counts[code]++
+	}
+	if counts[http.StatusOK] != 1 || counts[http.StatusConflict] != 1 {
+		t.Fatalf("concurrent PUT statuses: %v", counts)
+	}
+	_, tlsExists := srv.Security().ByEndpoint("device")
+	_, oscoreExists := credentials.Get("default", "device")
+	if tlsExists == oscoreExists {
+		t.Fatalf("TLS exists=%v, OSCORE exists=%v", tlsExists, oscoreExists)
 	}
 }
 

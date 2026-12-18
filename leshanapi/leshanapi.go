@@ -696,6 +696,9 @@ func (a *API) serveSecurity(w http.ResponseWriter, r *http.Request) {
 	serveSecurity(w, r, srv.Security(), a.opts.Prefix, srv.RemoveRegistration, a.opts.ServerCertificate, a.opts)
 }
 
+// Serialize adapter mutations across handlers sharing credential stores.
+var securityMutationMu sync.Mutex
+
 // serveSecurity is Leshan's SecurityServlet over store, shared by the
 // server API (:8080) and the bootstrap API (:8081).
 func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.SecurityStore, prefix string, evict func(string) bool, certificate *x509.Certificate, options ...Options) {
@@ -704,6 +707,10 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 		opts = options[0]
 	}
 	segs := segments(strings.TrimPrefix(r.URL.Path, prefix+"/security"))
+	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+		securityMutationMu.Lock()
+		defer securityMutationMu.Unlock()
+	}
 	switch {
 	case r.Method == http.MethodGet && len(segs) == 1 && segs[0] == "clients":
 		out := []securityJSON{}
@@ -762,6 +769,10 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 				textError(w, 400, "Invalid OSCORE parameters")
 				return
 			}
+			if _, exists := securityStore.ByEndpoint(j.Endpoint); exists {
+				textError(w, http.StatusConflict, "delete existing TLS credentials before adding OSCORE")
+				return
+			}
 			if _, err = opts.OSCORECredentials.Put(opts.OSCORETenant, j.Endpoint, p); err != nil {
 				if errors.Is(err, store.ErrDuplicateOSCORERecipient) || errors.Is(err, store.ErrDuplicateOSCORESender) || errors.Is(err, store.ErrEqualOSCOREIDs) {
 					textError(w, 400, err.Error())
@@ -780,6 +791,12 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 		if err != nil {
 			textError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
+		}
+		if opts.OSCORECredentials != nil {
+			if _, exists := opts.OSCORECredentials.Get(opts.OSCORETenant, j.Endpoint); exists {
+				textError(w, http.StatusConflict, "delete existing OSCORE credentials before adding TLS")
+				return
+			}
 		}
 		if err := securityStore.Put(si); err != nil {
 			textError(w, http.StatusBadRequest, err.Error()) // NonUniqueSecurityInfoException
