@@ -754,26 +754,30 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			return
 		}
 		securityMutationMu.Lock()
-		defer securityMutationMu.Unlock()
 		if opts.OSCORECredentials != nil && len(j.OSCORE) > 0 && string(j.OSCORE) != "null" {
 			if j.TLS != nil {
+				securityMutationMu.Unlock()
 				textError(w, 400, "mixed TLS and OSCORE credentials are not supported")
 				return
 			}
 			if j.Endpoint == "" {
+				securityMutationMu.Unlock()
 				textError(w, 400, "Missing endpoint")
 				return
 			}
 			p, err := decodeLeshanOSCORE(j.OSCORE)
 			if err != nil {
+				securityMutationMu.Unlock()
 				textError(w, 400, "Invalid OSCORE parameters")
 				return
 			}
 			if _, exists := securityStore.ByEndpoint(j.Endpoint); exists {
+				securityMutationMu.Unlock()
 				textError(w, http.StatusConflict, "delete existing TLS credentials before adding OSCORE")
 				return
 			}
 			if _, err = opts.OSCORECredentials.Put(opts.OSCORETenant, j.Endpoint, p); err != nil {
+				securityMutationMu.Unlock()
 				if errors.Is(err, store.ErrDuplicateOSCORERecipient) || errors.Is(err, store.ErrDuplicateOSCORESender) || errors.Is(err, store.ErrEqualOSCOREIDs) {
 					textError(w, 400, err.Error())
 				} else {
@@ -784,37 +788,43 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			if opts.InvalidateOSCORE != nil {
 				opts.InvalidateOSCORE(j.Endpoint)
 			}
+			securityMutationMu.Unlock()
 			w.WriteHeader(http.StatusOK)
 			return
 		}
 		si, err := j.info()
 		if err != nil {
+			securityMutationMu.Unlock()
 			textError(w, http.StatusBadRequest, "Invalid request body: "+err.Error())
 			return
 		}
 		if opts.OSCORECredentials != nil {
 			if _, exists := opts.OSCORECredentials.Get(opts.OSCORETenant, j.Endpoint); exists {
+				securityMutationMu.Unlock()
 				textError(w, http.StatusConflict, "delete existing OSCORE credentials before adding TLS")
 				return
 			}
 		}
 		if err := securityStore.Put(si); err != nil {
+			securityMutationMu.Unlock()
 			textError(w, http.StatusBadRequest, err.Error()) // NonUniqueSecurityInfoException
 			return
 		}
+		securityMutationMu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodDelete && len(segs) >= 2 && segs[0] == "clients":
 		securityMutationMu.Lock()
-		defer securityMutationMu.Unlock()
 		ep := strings.Join(segs[1:], "/")
 		_, ok, err := securityStore.Remove(ep)
 		if err != nil {
+			securityMutationMu.Unlock()
 			textError(w, http.StatusInternalServerError, "credential removal failed")
 			return
 		}
 		if opts.OSCORECredentials != nil {
 			_, existed := opts.OSCORECredentials.Get(opts.OSCORETenant, ep)
 			if existed && !opts.OSCORECredentials.Delete(opts.OSCORETenant, ep) {
+				securityMutationMu.Unlock()
 				textError(w, http.StatusInternalServerError, "credential removal failed")
 				return
 			}
@@ -826,12 +836,14 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			}
 		}
 		if !ok {
+			securityMutationMu.Unlock()
 			writeJSON(w, map[string]string{"message": "not_found"})
 			return
 		}
 		if evict != nil {
 			evict(ep)
 		}
+		securityMutationMu.Unlock()
 		w.WriteHeader(http.StatusOK)
 	default:
 		textError(w, http.StatusBadRequest, "")
