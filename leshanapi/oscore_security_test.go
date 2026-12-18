@@ -42,6 +42,64 @@ func (s oscoreFake) All() []store.OSCORECredentialRecord {
 	return out
 }
 
+type pausedOSCOREList struct {
+	*memory.OSCORECredentials
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (s *pausedOSCOREList) All() []store.OSCORECredentialRecord {
+	close(s.entered)
+	<-s.resume
+	return s.OSCORECredentials.All()
+}
+
+func TestSecurityGETCoherentDuringKindChange(t *testing.T) {
+	credentials := &pausedOSCOREList{OSCORECredentials: &memory.OSCORECredentials{}, entered: make(chan struct{}), resume: make(chan struct{})}
+	api := New(Options{OSCORECredentials: credentials, OSCORETenant: "default"})
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	api.Attach(srv)
+	const path = "/api/security/clients"
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		return w
+	}
+	if w := call(http.MethodPut, path, `{"endpoint":"device","tls":{"mode":"psk","details":{"identity":"device","key":"0102"}}}`); w.Code != http.StatusOK {
+		t.Fatalf("initial PUT: %d %s", w.Code, w.Body)
+	}
+	getDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() { getDone <- call(http.MethodGet, path, "") }()
+	<-credentials.entered
+	mutationDone := make(chan []int, 1)
+	go func() {
+		del := call(http.MethodDelete, path+"/device", "")
+		put := call(http.MethodPut, path, `{"endpoint":"device","oscore":{"rid":"01","sid":"02","msec":"000102030405060708090a0b0c0d0e0f","aead":10,"hkdf":-10}}`)
+		mutationDone <- []int{del.Code, put.Code}
+	}()
+	var statuses []int
+	select {
+	case statuses = <-mutationDone:
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(credentials.resume)
+	w := <-getDone
+	if statuses == nil {
+		statuses = <-mutationDone
+	}
+	if !reflect.DeepEqual(statuses, []int{http.StatusOK, http.StatusOK}) {
+		t.Fatalf("DELETE and PUT statuses: %v", statuses)
+	}
+	var records []map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &records); err != nil || len(records) != 1 {
+		t.Fatalf("GET: %s (%v)", w.Body, err)
+	}
+	if _, tls := records[0]["tls"]; !tls || len(records[0]["oscore"]) != 0 {
+		t.Fatalf("GET returned an incoherent TLS snapshot: %s", w.Body)
+	}
+}
+
 func TestOSCORESecurityLifecycle(t *testing.T) {
 	credentials := oscoreFake{}
 	var invalidated []string
