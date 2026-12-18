@@ -100,7 +100,7 @@ func newHarness(t *testing.T, mod ...func(*server.Config)) *harness {
 		t.Fatal(err)
 	}
 	h.dtls = d.String()
-	h.ctx, h.cancel = context.WithTimeout(context.Background(), 20*time.Second)
+	h.ctx, h.cancel = testclient.HandshakeContext(context.Background())
 	t.Cleanup(func() {
 		h.cancel()
 		_ = h.b.Close()

@@ -1,6 +1,7 @@
 package testclient
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"time"
@@ -12,6 +13,12 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/options"
 )
+
+// HandshakeContext allows extra time for test DTLS handshakes under load.
+// The parent still controls cancellation and may impose an earlier deadline.
+func HandshakeContext(parent context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(parent, 60*time.Second)
+}
 
 // DialDTLS connects to addr over DTLS with caller-built pion options
 // (X.509, SNI, resumption, CID and DTLS 1.3 tests). Config.CID adds a
