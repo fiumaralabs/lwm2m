@@ -112,6 +112,70 @@ func (w *stalledResponse) Write(p []byte) (int, error) {
 	return w.ResponseRecorder.Write(p)
 }
 
+type stalledHeader struct {
+	*httptest.ResponseRecorder
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (w *stalledHeader) WriteHeader(code int) {
+	close(w.entered)
+	<-w.resume
+	w.ResponseRecorder.WriteHeader(code)
+}
+
+func TestStalledSecurityPUTResponseDoesNotBlockDelete(t *testing.T) {
+	for _, body := range []string{
+		`{"endpoint":"device","tls":{"mode":"psk","details":{"identity":"device","key":"0102"}}}`,
+		`{"endpoint":"device","oscore":{"rid":"01","sid":"02","msec":"000102030405060708090a0b0c0d0e0f","aead":10,"hkdf":-10}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			credentials := &memory.OSCORECredentials{}
+			api := New(Options{OSCORECredentials: credentials, OSCORETenant: "default"})
+			srv := server.New(server.Config{})
+			defer srv.Close()
+			api.Attach(srv)
+			const path = "/api/security/clients"
+			w := &stalledHeader{httptest.NewRecorder(), make(chan struct{}), make(chan struct{})}
+			putDone := make(chan struct{})
+			go func() {
+				defer close(putDone)
+				api.ServeHTTP(w, httptest.NewRequest(http.MethodPut, path, strings.NewReader(body)))
+			}()
+			<-w.entered
+			deleteDone := make(chan int, 1)
+			go func() {
+				del := httptest.NewRecorder()
+				api.ServeHTTP(del, httptest.NewRequest(http.MethodDelete, path+"/device", nil))
+				deleteDone <- del.Code
+			}()
+			completed := false
+			select {
+			case code := <-deleteDone:
+				completed = true
+				if code != http.StatusOK {
+					t.Errorf("DELETE: %d", code)
+				}
+				_, tls := srv.Security().ByEndpoint("device")
+				_, oscore := credentials.Get("default", "device")
+				if tls || oscore {
+					t.Error("DELETE did not revoke credential")
+				}
+			case <-time.After(time.Second):
+				t.Error("stalled PUT response blocked DELETE")
+			}
+			close(w.resume)
+			<-putDone
+			if !completed {
+				<-deleteDone
+			}
+			if w.Code != http.StatusOK {
+				t.Errorf("PUT: %d", w.Code)
+			}
+		})
+	}
+}
+
 func TestStalledSecurityGETDoesNotBlockDelete(t *testing.T) {
 	api := New(Options{OSCORECredentials: &memory.OSCORECredentials{}, OSCORETenant: "default"})
 	srv := server.New(server.Config{})
