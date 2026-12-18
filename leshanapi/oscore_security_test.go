@@ -2,12 +2,14 @@ package leshanapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -165,6 +167,51 @@ func TestConcurrentSecurityKindPUTs(t *testing.T) {
 	_, oscoreExists := credentials.Get("default", "device")
 	if tlsExists == oscoreExists {
 		t.Fatalf("TLS exists=%v, OSCORE exists=%v", tlsExists, oscoreExists)
+	}
+}
+
+func TestStalledSecurityPUTDoesNotBlockDelete(t *testing.T) {
+	api := New(Options{OSCORECredentials: &memory.OSCORECredentials{}, OSCORETenant: "default"})
+	srv := server.New(server.Config{})
+	defer srv.Close()
+	api.Attach(srv)
+	const path = "/api/security/clients"
+	w := httptest.NewRecorder()
+	api.ServeHTTP(w, httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"endpoint":"device","tls":{"mode":"psk","details":{"identity":"device","key":"0102"}}}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("initial PUT: %d %s", w.Code, w.Body)
+	}
+
+	reader, writer := io.Pipe()
+	putDone := make(chan struct{})
+	go func() {
+		defer close(putDone)
+		api.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, path, reader))
+	}()
+	// The write completes only after the handler has started reading the body.
+	if _, err := writer.Write([]byte(`{"endpoint":`)); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		writer.Close()
+		<-putDone
+	}()
+	deleteDone := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		api.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, path+"/device", nil))
+		deleteDone <- w.Code
+	}()
+	select {
+	case code := <-deleteDone:
+		if code != http.StatusOK {
+			t.Fatalf("DELETE: %d", code)
+		}
+		if _, exists := srv.Security().ByEndpoint("device"); exists {
+			t.Fatal("DELETE did not revoke credential")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("DELETE blocked by stalled PUT body")
 	}
 }
 
