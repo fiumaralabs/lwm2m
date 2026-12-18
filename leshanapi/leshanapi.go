@@ -174,7 +174,11 @@ func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
 	ep := segs[0]
 	reg, ok := srv.Store().ByEndpoint(ep)
 	if !ok {
-		textError(w, http.StatusBadRequest, fmt.Sprintf("No registered client with id '%s'", ep))
+		status := http.StatusBadRequest
+		if r.Method == http.MethodGet && len(segs) == 1 {
+			status = http.StatusNotFound
+		}
+		textError(w, status, fmt.Sprintf("No registered client with id '%s'", ep))
 		return
 	}
 	last := segs[len(segs)-1]

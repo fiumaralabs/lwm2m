@@ -580,7 +580,7 @@ _From group D:_
 | test | behavior asserted | server-relevant? | edge-case notes |
 |---|---|---|---|
 | InMemoryRegistrationStoreTest#client_registration_sets_time_to_live `SRV/registration/InMemoryRegistrationStoreTest.java:79` | A registration with lt=10000 is alive just after add | yes | alive ⇔ lastUpdate + lt·1000 (+ grace) > now (`SRV/registration/Registration.java:287-315`) |
-| (no integration test drives expiry end to end; RegistrationTest uses lt=2s only to force Updates) | — | — | **Gap.** Cleaner behaviour is in the "Implied" list below |
+| `leshanapi/TestLifetimeExpiryEventStream` | Silent client expires and emits DEREGISTRATION; an updating client remains registered | yes | Real UDP registration and updates, observed through the HTTP event stream and client endpoints. |
 
 ### Multiple transports / endpoints
 

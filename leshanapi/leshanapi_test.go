@@ -233,7 +233,7 @@ func TestRegistrationJSON(t *testing.T) {
 		"secure":false,"additionalRegistrationAttributes":{},"queuemode":false,
 		"availableInstances":{"1":[0],"3":[0],"5":[0],"16":[0]}}`)
 
-	// Unknown endpoint: HTTP 400, which raises.
+	// Unknown endpoint: HTTP 404, which raises.
 	if _, err := e.l.get("/clients/nobody"); err == nil || !strings.Contains(err.Error(), "No registered client with id 'nobody'") {
 		t.Fatalf("unknown endpoint: %v", err)
 	}

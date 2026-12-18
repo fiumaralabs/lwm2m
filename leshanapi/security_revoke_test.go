@@ -17,7 +17,7 @@ func TestSecurityDeleteEvictsRegistration(t *testing.T) {
 	code, _ := e.raw(http.MethodDelete, "/security/clients/secure", "")
 	eq(t, "delete status", code, http.StatusOK)
 	code, body := e.raw(http.MethodGet, "/clients/secure", "")
-	eq(t, "deleted registration status", code, http.StatusBadRequest)
+	eq(t, "deleted registration status", code, http.StatusNotFound)
 	eq(t, "deleted registration message", body, "No registered client with id 'secure'")
 	eq(t, "deregistration event", nextSSE(t, ch, "DEREGISTRATION").(map[string]any)["endpoint"], "secure")
 }
