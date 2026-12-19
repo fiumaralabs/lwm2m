@@ -82,13 +82,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 ## 5. Spec work (P2)
 
-- Record, as A-entries in `spec/standards-1.2.md`, the gaps implementations had to fill:
-  - COSE plaintext and AAD in MQTT Outer_Wrapper;
-  - `/23` keys typed String;
-  - `pct` used for MQTT Bootstrap-Read and Pack;
-  - the `/0/x/7` length for SMS keys;
-  - the Execute argument for the binding override;
-  - DTLS 1.3 feature bits.
+- Implementation gap-fills are recorded in `spec/standards-1.2.md` A-32–A-37.
 - Track OMA LwM2M releases after 1.2.2 and new ETS versions, and re-run the requirement extraction for each.
 - Report the TS and ETS errata found (malformed TLV examples, the MQTT Send opcode, the stale HTTP Bootstrap-Read table, about 25 ETS errors) to OMA.
 
