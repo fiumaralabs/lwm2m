@@ -41,6 +41,10 @@ func FuzzDecode(f *testing.F) {
 			if err != nil || !bytes.Equal(out, b) {
 				t.Fatalf("opaque round trip: %v", err)
 			}
+			again, err := c.Decode(base, out, nil)
+			if err != nil || !lwm2m.NodesEqual(nodes, again) {
+				t.Fatalf("opaque node round trip: got %v, want %v, error %v", again, nodes, err)
+			}
 			if len(b) > 0 {
 				// Decode must own its bytes, not alias the caller's buffer.
 				nodes[0].Value.Bytes[0] ^= 0xff
