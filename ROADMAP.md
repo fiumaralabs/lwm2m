@@ -51,7 +51,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 **Device management and data model**
 - Leshan API ID-less Create reservations cover only concurrent requests through the same API instance, not explicit IDs or other writers.
 - CoAP downlink block size is configured server-wide rather than per endpoint (`server/server.go:49`, `transport/coap/coap.go:299`).
-- `model` leaves prose and unrecognized or malformed RangeEnumeration forms as free text (`model/schema.go`).
+- `model` enforces recognized numeric enumerations and ranges, but leaves unrecognized RangeEnumeration text unenforced (`model/schema.go:83`, `model/schema.go:99`).
 - `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds (`path.go:41`, `codec/omajson/omajson.go:234`).
 - OBS-04: the client restarting its notification timer cannot be seen from the server; it stays partly proven by design (`spec/standards-1.2.md:199`, `server/observe_test.go:26`).
 
@@ -78,7 +78,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
-- **Resource bounds.** OSCORE observation cleanup is bounded per registration ([#652](https://github.com/fiumaralabs/lwm2m/pull/652)). SMS lookup has bounded hints (#475) but still falls back to a scan (`transport/sms/sms.go:446`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
+- **Resource bounds.** OSCORE observation cleanup is bounded per registration ([#652](https://github.com/fiumaralabs/lwm2m/pull/652)). SMS OSCORE lookup uses the optional `server.SMSLookup` index; stores without it use bounded hints and fall back to a scan (`transport/sms/sms.go:434`, `transport/sms/sms.go:461`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
 
 ## 5. Spec work (P2)
 
@@ -88,5 +88,4 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 ## 6. Housekeeping (P2)
 
-- `testclient`: the TCP client's notify path (`testclient/tcpclient.go:26`).
 - Keep `doc/ARCHITECTURE.md`, `README.md` and the package docs in step with each item above.
