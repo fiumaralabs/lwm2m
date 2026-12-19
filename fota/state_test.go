@@ -193,7 +193,8 @@ func TestAutoUpgrade(t *testing.T) {
 	}
 
 	cl := testclient.New(testclient.Config{Endpoint: "v12-default", Version: "1.2"})
-	testclient.NewFirmware(cl, testclient.FirmwareConfig{Version: "1.1"})
+	fw := testclient.NewFirmware(cl, testclient.FirmwareConfig{Version: "1.1"})
+	t.Cleanup(fw.Close)
 	if err := cl.Dial(h.addr); err != nil {
 		t.Fatal(err)
 	}

@@ -93,6 +93,9 @@ func TestETSFirmwarePushInstall(t *testing.T) {
 	blocks := firmwareProxy(t, h)
 	verified := make(chan struct{})
 	continueVerify := make(chan struct{})
+	c := h.device(testclient.Config{Endpoint: "ets-770", Version: "1.1"})
+	f := testclient.NewFirmware(c, testclient.FirmwareConfig{Version: "1.1", Delivery: 1, Verify: func([]byte) int64 { close(verified); <-continueVerify; return 0 }})
+	t.Cleanup(f.Close)
 	t.Cleanup(func() {
 		select {
 		case <-continueVerify:
@@ -100,8 +103,6 @@ func TestETSFirmwarePushInstall(t *testing.T) {
 			close(continueVerify)
 		}
 	})
-	c := h.device(testclient.Config{Endpoint: "ets-770", Version: "1.1"})
-	f := testclient.NewFirmware(c, testclient.FirmwareConfig{Version: "1.1", Delivery: 1, Verify: func([]byte) int64 { close(verified); <-continueVerify; return 0 }})
 	r, err := f.Register(h.ctx)
 	mustCode(t, r, err, "2.01")
 	etsFirmwarePush(t, h, c, "ets-770", []byte{0})
