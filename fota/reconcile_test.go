@@ -37,6 +37,7 @@ func TestReconcileAfterUpdate(t *testing.T) {
 			}
 			return 1
 		}})
+	t.Cleanup(f.Close)
 	if err := c.Dial(h.addr); err != nil {
 		t.Fatal(err)
 	}

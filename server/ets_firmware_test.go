@@ -19,6 +19,7 @@ func etsFirmwareClient(t *testing.T, h *harness, endpoint string) *testclient.Cl
 	t.Helper()
 	c := h.device(testclient.Config{Endpoint: endpoint, Version: "1.1"})
 	f := testclient.NewFirmware(c, testclient.FirmwareConfig{Version: "1.1", Protocols: []int64{2}, Delivery: 0})
+	t.Cleanup(f.Close)
 	r, err := f.Register(h.ctx)
 	mustCode(t, r, err, "2.01")
 	return c
@@ -46,6 +47,7 @@ func etsFirmwarePushClient(t *testing.T, h *harness, endpoint string) (*testclie
 	t.Helper()
 	c := h.device(testclient.Config{Endpoint: endpoint, Version: "1.1"})
 	f := testclient.NewFirmware(c, testclient.FirmwareConfig{Version: "1.1", Delivery: 1})
+	t.Cleanup(f.Close)
 	r, err := f.Register(h.ctx)
 	mustCode(t, r, err, "2.01")
 	return c, f

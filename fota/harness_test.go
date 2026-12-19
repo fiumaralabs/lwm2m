@@ -73,6 +73,7 @@ func (h *harness) device(cfg testclient.Config, fw testclient.FirmwareConfig, ad
 	c.Set(lwm2m.MustParsePath("/1/0/1"), lwm2m.Integer(86400))
 	c.Set(lwm2m.MustParsePath("/3/0/0"), lwm2m.String("Open Mobile Alliance"))
 	f := testclient.NewFirmware(c, fw)
+	h.t.Cleanup(f.Close)
 	if addr == "" {
 		addr = h.addr
 	}

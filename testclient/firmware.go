@@ -59,12 +59,16 @@ type PullBlock struct {
 // no query; HTTP(S) when /5/0/8 lists it. It answers /5/0 through the
 // client's override, so other overrides must chain to Handle.
 type Firmware struct {
-	c    *Client
-	cfg  FirmwareConfig
-	mu   sync.Mutex
-	pkg  []byte
-	got  []PullBlock
-	work chan func()
+	c          *Client
+	cfg        FirmwareConfig
+	mu         sync.Mutex
+	pkg        []byte
+	got        []PullBlock
+	work       chan func()
+	workMu     sync.RWMutex
+	stop       chan struct{}
+	workerDone chan struct{}
+	closeOnce  sync.Once
 }
 
 var (
@@ -89,12 +93,16 @@ func NewFirmware(c *Client, cfg FirmwareConfig) *Firmware {
 	if cfg.BlockSize == 0 {
 		cfg.BlockSize = 512
 	}
-	f := &Firmware{c: c, cfg: cfg, work: make(chan func(), 64)}
-	// ponytail: the worker lives as long as the test binary; add a Close
-	// if a test ever creates thousands of these.
+	f := &Firmware{c: c, cfg: cfg, work: make(chan func(), 64), stop: make(chan struct{}), workerDone: make(chan struct{})}
 	go func() {
-		for fn := range f.work {
-			fn()
+		defer close(f.workerDone)
+		for {
+			select {
+			case <-f.stop:
+				return
+			case fn := <-f.work:
+				fn()
+			}
 		}
 	}()
 	c.Set(fwURI, lwm2m.String(""))
@@ -114,6 +122,34 @@ func NewFirmware(c *Client, cfg FirmwareConfig) *Firmware {
 	}
 	c.SetOverride(f.Handle)
 	return f
+}
+
+// Close stops the worker and waits for running work. Pending work may be
+// discarded. Callers must unblock Verify and Install callbacks before closing.
+// Close is safe to call more than once, including concurrently.
+func (f *Firmware) Close() {
+	f.closeOnce.Do(func() { close(f.stop) })
+	<-f.workerDone
+	// Wait for in-flight enqueues before dropping their queued closures.
+	f.workMu.Lock()
+	defer f.workMu.Unlock()
+	for len(f.work) > 0 {
+		<-f.work
+	}
+}
+
+func (f *Firmware) enqueue(fn func()) {
+	f.workMu.RLock()
+	defer f.workMu.RUnlock()
+	select {
+	case <-f.stop:
+		return
+	default:
+	}
+	select {
+	case <-f.stop:
+	case f.work <- fn:
+	}
 }
 
 func (f *Firmware) minor() int { return int(f.cfg.Version[len(f.cfg.Version)-1] - '0') }
@@ -157,13 +193,13 @@ func (f *Firmware) store(vals map[lwm2m.Path]lwm2m.Value) {
 		f.c.setLocked(fwChanged, lwm2m.TimeOf(time.Now()))
 	}
 	f.c.mu.Unlock()
-	f.work <- func() {
+	f.enqueue(func() {
 		for _, p := range []lwm2m.Path{fwState, fwResult} {
 			if _, ok := vals[p]; ok {
 				f.c.notify(p)
 			}
 		}
-	}
+	})
 }
 
 func setState(st, res int64) map[lwm2m.Path]lwm2m.Value {
@@ -237,7 +273,7 @@ func (f *Firmware) push(pkg []byte) codes.Code {
 	}
 	f.pkg = slices.Clone(pkg)
 	f.store(setState(1, 0))
-	f.work <- func() { f.downloaded(pkg) }
+	f.enqueue(func() { f.downloaded(pkg) })
 	return codes.Changed
 }
 
@@ -262,7 +298,7 @@ func (f *Firmware) setURI(uri string) codes.Code {
 	vals := setState(1, 0)
 	vals[fwURI] = lwm2m.String(uri)
 	f.store(vals)
-	f.work <- func() {
+	f.enqueue(func() {
 		pkg, res := f.pull(uri)
 		if res != 0 {
 			f.mu.Lock()
@@ -274,7 +310,7 @@ func (f *Firmware) setURI(uri string) codes.Code {
 		f.pkg = pkg
 		f.mu.Unlock()
 		f.downloaded(pkg)
-	}
+	})
 	return codes.Changed
 }
 
@@ -319,7 +355,7 @@ func (f *Firmware) execute() codes.Code {
 	}
 	f.store(setState(3, 0))
 	pkg := f.pkg
-	f.work <- func() {
+	f.enqueue(func() {
 		res := int64(1)
 		if f.cfg.Install != nil {
 			res = f.cfg.Install(pkg)
@@ -332,7 +368,7 @@ func (f *Firmware) execute() codes.Code {
 		} else {
 			f.store(setState(2, res))
 		}
-	}
+	})
 	return codes.Changed
 }
 
