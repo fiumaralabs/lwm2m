@@ -1,6 +1,7 @@
 package senml
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m"
@@ -35,7 +36,21 @@ func fuzzDecode(f *testing.F, c Codec, names ...string) {
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_, _ = c.DecodeRecords(b)
-		_, _ = c.Decode(lwm2m.Root, b, nil)
+		nodes, err := c.Decode(lwm2m.Root, b, nil)
+		if err == nil {
+			encoded, err := c.Encode(lwm2m.Root, nodes)
+			if err != nil {
+				t.Fatalf("encode decoded value: %v", err)
+			}
+			again, err := c.Decode(lwm2m.Root, encoded, nil)
+			if err != nil {
+				t.Fatalf("decode encoded value: %v", err)
+			}
+			reencoded, err := c.Encode(lwm2m.Root, again)
+			if err != nil || !bytes.Equal(encoded, reencoded) {
+				t.Fatalf("SenML round trip: %x != %x, error %v", encoded, reencoded, err)
+			}
+		}
 		_, _ = c.Decode(lwm2m.NewPath(3, 0), b, nil)
 		_, _ = c.WithRootPath("/d01").Decode(lwm2m.Root, b, nil)
 	})
