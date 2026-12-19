@@ -88,5 +88,5 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 ## 6. Housekeeping (P2)
 
-- `testclient`: the TCP client's notify path, and the firmware worker's lifetime (`testclient/tcpclient.go:26`, `testclient/firmware.go:93`).
+- `testclient`: the TCP client's notify path (`testclient/tcpclient.go:26`).
 - Keep `doc/ARCHITECTURE.md`, `README.md` and the package docs in step with each item above.

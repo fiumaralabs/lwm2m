@@ -38,6 +38,7 @@ func TestETSFirmwareErrorResults(t *testing.T) {
 				Version: "1.1", Delivery: 2, Protocols: []int64{2},
 				Verify: func([]byte) int64 { return tc.result },
 			})
+			t.Cleanup(f.Close)
 			r, err := f.Register(h.ctx)
 			mustCode(t, r, err, "2.01")
 			format := lwm2m.FormatTLV
