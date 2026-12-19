@@ -1,6 +1,7 @@
 package tlv_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m"
@@ -35,10 +36,29 @@ func FuzzDecode(f *testing.F) {
 		_, _ = tlv.ParseRaw(b)
 		for typ := lwm2m.TypeNone; typ <= lwm2m.TypeCorelnk; typ++ {
 			_, _ = tlv.DecodeValue(typ, b)
-			s := lwm2m.SchemaFunc(func(lwm2m.Path) (lwm2m.ResourceDef, bool) {
-				return lwm2m.ResourceDef{Type: typ}, true
-			})
-			_, _ = (tlv.Codec{}).Decode(lwm2m.NewPath(3, 0), b, s)
+			for _, multiple := range []bool{false, true} {
+				s := lwm2m.SchemaFunc(func(lwm2m.Path) (lwm2m.ResourceDef, bool) {
+					return lwm2m.ResourceDef{Type: typ, Multiple: multiple}, true
+				})
+				base := lwm2m.NewPath(3, 0)
+				c := tlv.Codec{}
+				nodes, err := c.Decode(base, b, s)
+				if err != nil {
+					continue
+				}
+				encoded, err := c.Encode(base, nodes)
+				if err != nil {
+					t.Fatalf("encode decoded %v: %v", typ, err)
+				}
+				again, err := c.Decode(base, encoded, s)
+				if err != nil {
+					t.Fatalf("decode encoded %v: %v", typ, err)
+				}
+				reencoded, err := c.Encode(base, again)
+				if err != nil || !bytes.Equal(encoded, reencoded) {
+					t.Fatalf("TLV %v round trip: %x != %x, error %v", typ, encoded, reencoded, err)
+				}
+			}
 		}
 		_, _ = (tlv.Codec{}).Decode(lwm2m.NewPath(3), b, nil)
 		_, _ = (tlv.Codec{}).Decode(lwm2m.NewPath(3, 0, 6), b, nil)
