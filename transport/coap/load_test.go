@@ -5,6 +5,7 @@ package coap
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"runtime"
 	"strconv"
@@ -18,6 +19,43 @@ import (
 	"github.com/fiumaralabs/lwm2m/testclient"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
+
+func registerLoadClient(ctx context.Context, c *testclient.Client) (*testclient.Response, error) {
+	stopClose := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stopClose()
+	return c.Register(ctx)
+}
+
+func TestLoadRegistrationDeadline(t *testing.T) {
+	blackhole, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blackhole.Close()
+	c := testclient.New(testclient.Config{Endpoint: "deadline", CID: true})
+	if err := c.DialDTLS(blackhole.LocalAddr().String(), pskConfig("deadline", []byte("0123456789abcdef"))...); err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := blackhole.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := blackhole.ReadFromUDP(make([]byte, 2048)); err != nil {
+		t.Fatalf("waiting for initial handshake: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := registerLoadClient(ctx, c); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("registration unexpectedly succeeded")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("registration did not stop after its deadline")
+	}
+}
 
 func TestLoadRebindStorm(t *testing.T) {
 	n := 50
@@ -42,7 +80,7 @@ func TestLoadRebindStorm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	type device struct {
 		client                *testclient.Client
@@ -63,7 +101,9 @@ func TestLoadRebindStorm(t *testing.T) {
 		if err := c.DialDTLS(px.Addr(), pskConfig(ep, key)...); err != nil {
 			t.Fatal(err)
 		}
-		r, err := c.Register(ctx)
+		regCtx, regCancel := context.WithTimeout(ctx, 5*time.Second)
+		r, err := registerLoadClient(regCtx, c)
+		regCancel()
 		if err != nil || r == nil || r.Code != codes.Created {
 			t.Fatalf("register %s: %v %v", ep, r, err)
 		}
