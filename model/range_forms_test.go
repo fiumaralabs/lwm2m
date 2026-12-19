@@ -56,7 +56,22 @@ func TestCheckValueRangeForms(t *testing.T) {
 		{"bounds beyond uint64", model.Resource{Type: lwm2m.TypeUnsigned, Range: "18446744073709551616-18446744073709551617"}, lwm2m.Unsigned(math.MaxUint64), model.ErrRange},
 		{"negative unsigned bounds", model.Resource{Type: lwm2m.TypeUnsigned, Range: "-2--1"}, lwm2m.Unsigned(0), model.ErrRange},
 		{"dot range exact", model.Resource{Type: lwm2m.TypeInteger, Range: "0..9007199254740992"}, lwm2m.Integer(9007199254740993), model.ErrRange},
+		{"enum decimal leading zeros", model.Resource{Type: lwm2m.TypeInteger, Range: "08,09"}, lwm2m.Integer(8), nil},
+		{"enum first", model.Resource{Type: lwm2m.TypeInteger, Range: "10,26"}, lwm2m.Integer(10), nil},
+		{"enum second", model.Resource{Type: lwm2m.TypeInteger, Range: "10,26"}, lwm2m.Integer(26), nil},
+		{"enum missing", model.Resource{Type: lwm2m.TypeInteger, Range: "10,26"}, lwm2m.Integer(11), model.ErrRange},
+		{"multipart first", model.Resource{Type: lwm2m.TypeInteger, Range: "0..5, 10..20"}, lwm2m.Integer(3), nil},
+		{"multipart second", model.Resource{Type: lwm2m.TypeInteger, Range: "0..5, 10..20"}, lwm2m.Integer(15), nil},
+		{"multipart gap", model.Resource{Type: lwm2m.TypeInteger, Range: "0..5, 10..20"}, lwm2m.Integer(7), model.ErrRange},
+		{"unsigned decimal precision", model.Resource{Type: lwm2m.TypeUnsigned, Range: "9007199254740992.0, 3"}, lwm2m.Unsigned(9007199254740993), model.ErrRange},
+		{"unsigned exact", model.Resource{Type: lwm2m.TypeUnsigned, Range: "9007199254740992, 18446744073709551615"}, lwm2m.Unsigned(9007199254740993), model.ErrRange},
+		{"float decimal", model.Resource{Type: lwm2m.TypeFloat, Range: "-1.5, 2.5..3.5, 7-9"}, lwm2m.Float(3), nil},
+		{"float gap", model.Resource{Type: lwm2m.TypeFloat, Range: "-1.5, 2.5..3.5, 7-9"}, lwm2m.Float(4), model.ErrRange},
+		{"malformed empty", model.Resource{Type: lwm2m.TypeInteger, Range: "1,,2"}, lwm2m.Integer(5), nil},
+		{"malformed suffix after match", model.Resource{Type: lwm2m.TypeInteger, Range: "1,2,prose"}, lwm2m.Integer(5), nil},
+		{"malformed text", model.Resource{Type: lwm2m.TypeInteger, Range: "a,b"}, lwm2m.Integer(5), nil},
 		{"ambiguous prose", model.Resource{Type: lwm2m.TypeInteger, Range: "8 bits or more"}, lwm2m.Integer(1000), nil},
+		{"string list remains free", model.Resource{Type: lwm2m.TypeString, Range: "1,2"}, lwm2m.String("abc"), nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

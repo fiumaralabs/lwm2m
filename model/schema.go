@@ -76,12 +76,13 @@ var (
 var rangeRE = regexp.MustCompile(`^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)(?i:\s*bytes?)?$`)
 var hyphenRangeRE = regexp.MustCompile(`^(-?\d+)-(-?\d+)(?i:\s*bytes?)?$`)
 var bitRangeRE = regexp.MustCompile(`^(\d+) bit$`)
+var numericPartRE = regexp.MustCompile(`^(?:-?\d+(?:\.\d+)?\.\.-?\d+(?:\.\d+)?|-?\d+--?\d+|-?\d+(?:\.\d+)?)$`)
+var numericValueRE = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
 
 // CheckValue type-checks v against the resource (Core App. C, DT-02) and
 // enforces inclusive numeric ranges and integer bit widths; for
 // String and Opaque the range is a length in octets (Core App. D.1).
-// ponytail: numeric enumerations, multi-part ranges and prose remain free text;
-// add parsers when their meaning can be determined unambiguously.
+// Unrecognized range text is not enforced.
 func (r *Resource) CheckValue(v lwm2m.Value) error {
 	if r.Type == lwm2m.TypeNone || v.Type != r.Type {
 		return fmt.Errorf("%w: resource %d is %s, value is %s", ErrType, r.ID, r.Type, v.Type)
@@ -94,6 +95,46 @@ func (r *Resource) CheckValue(v lwm2m.Value) error {
 			return fmt.Errorf("%w: resource %d: %q not in %s", ErrRange, r.ID, v.Str, r.Range)
 		}
 		return nil
+	}
+	if strings.Contains(r.Range, ",") && (v.Type == lwm2m.TypeInteger || v.Type == lwm2m.TypeUnsigned || v.Type == lwm2m.TypeFloat) {
+		parts := strings.Split(r.Range, ",")
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			if !numericPartRE.MatchString(part) {
+				return nil
+			}
+			if numericValueRE.MatchString(part) {
+				part += ".." + part
+			}
+			parts[i] = part
+		}
+		for _, part := range parts {
+			if v.Type == lwm2m.TypeInteger || v.Type == lwm2m.TypeUnsigned {
+				m := rangeRE.FindStringSubmatch(part)
+				if m == nil {
+					m = hyphenRangeRE.FindStringSubmatch(part)
+				}
+				lo, _ := new(big.Rat).SetString(m[1])
+				hi, _ := new(big.Rat).SetString(m[2])
+				value := new(big.Int)
+				if v.Type == lwm2m.TypeInteger {
+					value.SetInt64(v.Int)
+				} else {
+					value.SetUint64(v.Uint)
+				}
+				x := new(big.Rat).SetInt(value)
+				if x.Cmp(lo) >= 0 && x.Cmp(hi) <= 0 {
+					return nil
+				}
+				continue
+			}
+			resource := *r
+			resource.Range = part
+			if resource.CheckValue(v) == nil {
+				return nil
+			}
+		}
+		return fmt.Errorf("%w: resource %d: %s not in %s", ErrRange, r.ID, v, r.Range)
 	}
 	if m := bitRangeRE.FindStringSubmatch(r.Range); m != nil {
 		bits, err := strconv.Atoi(m[1])
