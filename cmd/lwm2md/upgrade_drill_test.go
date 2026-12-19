@@ -23,9 +23,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// The second fixture is an empty database made by sqlite.Open at a71a8e49,
+// The before043 fixture is an empty database made by sqlite.Open at a71a8e49,
 // the parent of migration 043. It includes 031 registrations; 043 and later
 // unnumbered additions are absent. Both schemas report user_version 23.
+// The version6 fixture predates the security updated_at migration and contains
+// every requested record type available at that version; registrations arrived later.
 func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 	dir := t.TempDir()
 	binary := filepath.Join(dir, "lwm2md")
@@ -37,11 +39,9 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_upgrade sha256:%x admin,devices:read,credentials:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, later := range []bool{false, true} {
-		name := "version1"
-		if later {
-			name = "before043"
-		}
+	for _, name := range []string{"version1", "version6", "before043"} {
+		later := name == "before043"
+		populated := name != "version1"
 		t.Run(name, func(t *testing.T) {
 			source, backup, restored := filepath.Join(dir, name+".db"), filepath.Join(dir, name+"-backup.db"), filepath.Join(dir, name+"-restored.db")
 			if later {
@@ -77,11 +77,17 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 				}
 			}
 			if !later {
-				ddl, err := os.ReadFile("../../store/sqlite/001_devices.sql")
-				if err != nil {
-					t.Fatal(err)
+				files := []string{"001_devices.sql"}
+				if populated {
+					files = append(files, "002_operations.sql", "003_events.sql", "004_webhooks_settings.sql", "005_api_keys.sql", "006_security.sql")
 				}
-				mustExec(string(ddl))
+				for _, file := range files {
+					ddl, err := os.ReadFile(filepath.Join("../../store/sqlite", file))
+					if err != nil {
+						t.Fatal(err)
+					}
+					mustExec(string(ddl))
+				}
 			}
 			now := time.Now().UTC().Truncate(time.Second)
 			device := fmt.Sprintf(`{"endpoint":"pump","name":"upgrade-pump","createdAt":%q,"updatedAt":%q,"profile":""}`, now.Format(time.RFC3339), now.Format(time.RFC3339))
@@ -96,7 +102,14 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 					t.Fatal(err)
 				}
 				mustExec("INSERT INTO registrations(id,endpoint,payload) VALUES(?,?,?)", "reg-upgrade", "pump", reg)
-				mustExec("INSERT INTO security(endpoint,psk_identity,psk_key,x509,updated_at) VALUES(?,?,?,?,?)", "pump", "upgrade-identity", []byte("0123456789abcdef"), 0, now.Format(time.RFC3339Nano))
+				queries = append(queries, "SELECT id,endpoint,hex(payload) FROM registrations")
+			}
+			if populated {
+				if later {
+					mustExec("INSERT INTO security(endpoint,psk_identity,psk_key,x509,updated_at) VALUES(?,?,?,?,?)", "pump", "upgrade-identity", []byte("0123456789abcdef"), 0, now.Format(time.RFC3339Nano))
+				} else {
+					mustExec("INSERT INTO security(endpoint,psk_identity,psk_key,x509) VALUES(?,?,?,?)", "pump", "upgrade-identity", []byte("0123456789abcdef"), 0)
+				}
 				op := operations.Operation{ID: "op_upgrade", Tenant: "default", Device: "pump", Type: "read", Status: operations.Succeeded, Request: json.RawMessage(`{"paths":["/3/0/0"]}`), CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
 				body, err := json.Marshal(op)
 				if err != nil {
@@ -116,9 +129,16 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 					t.Fatal(err)
 				}
 				mustExec("INSERT INTO api_keys(id,tenant,body) VALUES(?,?,?)", key.ID, key.Tenant, body)
-				queries = append(queries, "SELECT id,endpoint,hex(payload) FROM registrations", "SELECT endpoint,psk_identity,hex(psk_key),x509,updated_at FROM security", "SELECT tenant,id,device,status,seq,body FROM operations", "SELECT tenant,sequence,type,device,stamp,body,hex(data) FROM events", "SELECT id,tenant,hex(body) FROM api_keys")
+				securityQuery := "SELECT endpoint,psk_identity,hex(psk_key),x509 FROM security"
+				if later {
+					securityQuery = "SELECT endpoint,psk_identity,hex(psk_key),x509,updated_at FROM security"
+				}
+				queries = append(queries, securityQuery, "SELECT tenant,id,device,status,seq,body FROM operations", "SELECT tenant,sequence,type,device,stamp,body,hex(data) FROM events", "SELECT id,tenant,hex(body) FROM api_keys")
 			}
 			version := 1
+			if populated {
+				version = 6
+			}
 			if later {
 				version = 23
 			}
@@ -247,6 +267,8 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 			get("/v1/devices/pump", "upgrade-pump")
 			if later {
 				get("/v1/devices/pump/registration", "reg-upgrade")
+			}
+			if populated {
 				get("/v1/devices/pump/credentials", "upgrade-identity")
 				get("/v1/operations/op_upgrade", "op_upgrade")
 				get("/v1/devices/pump/events", "upgrade-event")
