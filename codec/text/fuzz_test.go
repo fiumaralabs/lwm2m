@@ -1,6 +1,7 @@
 package text_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m"
@@ -33,7 +34,23 @@ func FuzzDecode(f *testing.F) {
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, b []byte) {
 		for typ := lwm2m.TypeNone; typ <= lwm2m.TypeCorelnk; typ++ {
-			_, _ = (text.Codec{}).Decode(lwm2m.NewPath(3, 0, 0), b, singleSchema(typ))
+			base, s, c := lwm2m.NewPath(3, 0, 0), singleSchema(typ), text.Codec{}
+			nodes, err := c.Decode(base, b, s)
+			if err != nil {
+				continue
+			}
+			encoded, err := c.Encode(base, nodes)
+			if err != nil {
+				t.Fatalf("encode decoded %v: %v", typ, err)
+			}
+			again, err := c.Decode(base, encoded, s)
+			if err != nil {
+				t.Fatalf("decode encoded %v: %v", typ, err)
+			}
+			reencoded, err := c.Encode(base, again)
+			if err != nil || !bytes.Equal(encoded, reencoded) {
+				t.Fatalf("text %v round trip: %x != %x, error %v", typ, encoded, reencoded, err)
+			}
 		}
 		_, _ = (text.Codec{}).Decode(lwm2m.NewPath(3, 0, 6, 0), b, nil)
 		_, _ = text.ParseExecArgs(string(b))
