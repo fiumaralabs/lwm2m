@@ -29,6 +29,9 @@ func TestFirmwareCloseConcurrentEnqueue(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	f.enqueue(func() { close(started); <-release })
 	<-started
+	for i := 0; i < cap(f.work); i++ {
+		f.enqueue(func() {})
+	}
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)

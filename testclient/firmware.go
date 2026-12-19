@@ -65,6 +65,7 @@ type Firmware struct {
 	pkg        []byte
 	got        []PullBlock
 	work       chan func()
+	workMu     sync.RWMutex
 	stop       chan struct{}
 	workerDone chan struct{}
 	closeOnce  sync.Once
@@ -129,9 +130,22 @@ func NewFirmware(c *Client, cfg FirmwareConfig) *Firmware {
 func (f *Firmware) Close() {
 	f.closeOnce.Do(func() { close(f.stop) })
 	<-f.workerDone
+	// Wait for in-flight enqueues before dropping their queued closures.
+	f.workMu.Lock()
+	defer f.workMu.Unlock()
+	for len(f.work) > 0 {
+		<-f.work
+	}
 }
 
 func (f *Firmware) enqueue(fn func()) {
+	f.workMu.RLock()
+	defer f.workMu.RUnlock()
+	select {
+	case <-f.stop:
+		return
+	default:
+	}
 	select {
 	case <-f.stop:
 	case f.work <- fn:
