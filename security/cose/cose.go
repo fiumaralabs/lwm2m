@@ -5,13 +5,12 @@ package cose
 
 import (
 	"bytes"
-	"crypto/aes"
 	"crypto/cipher"
 	"errors"
 	"fmt"
 
+	"github.com/fiumaralabs/lwm2m/internal/aead"
 	"github.com/fxamacker/cbor/v2"
-	"github.com/pion/dtls/v4/pkg/crypto/ccm"
 )
 
 // AEAD algorithms (RFC 8152 Tbls 9, 10), the values of /23/x/1.
@@ -36,46 +35,28 @@ const (
 	HdrIV  = 5
 )
 
-type algInfo struct{ key, nonce, tag int }
-
-// ponytail: same table as oscore's (unexported there); merge if a third user appears.
-var algs = map[int64]algInfo{
-	A128GCM: {16, 12, 16}, A192GCM: {24, 12, 16}, A256GCM: {32, 12, 16},
-	AESCCM16_64_128: {16, 13, 8}, AESCCM16_64_256: {32, 13, 8},
-	AESCCM64_64_128: {16, 7, 8}, AESCCM64_64_256: {32, 7, 8},
-	AESCCM16_128_128: {16, 13, 16}, AESCCM16_128_256: {32, 13, 16},
-	AESCCM64_128_128: {16, 7, 16}, AESCCM64_128_256: {32, 7, 16},
-}
-
 // ErrDecrypt is returned when authentication of a message fails.
 var ErrDecrypt = errors.New("cose: decryption failed")
 
 // NonceSize returns the IV length alg needs (RFC 8152 §10.1, §10.2).
 func NonceSize(alg int64) (int, error) {
-	a, ok := algs[alg]
+	a, ok := aead.Lookup(alg)
 	if !ok {
 		return 0, fmt.Errorf("cose: unsupported AEAD algorithm %d", alg)
 	}
-	return a.nonce, nil
+	return a.Nonce, nil
 }
 
 // AEAD returns the cipher for alg with key, checking the key length.
 func AEAD(alg int64, key []byte) (cipher.AEAD, error) {
-	a, ok := algs[alg]
+	a, ok := aead.Lookup(alg)
 	if !ok {
 		return nil, fmt.Errorf("cose: unsupported AEAD algorithm %d", alg)
 	}
-	if len(key) != a.key {
-		return nil, fmt.Errorf("cose: algorithm %d needs a %d-byte key, have %d", alg, a.key, len(key))
+	if len(key) != a.Key {
+		return nil, fmt.Errorf("cose: algorithm %d needs a %d-byte key, have %d", alg, a.Key, len(key))
 	}
-	b, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	if alg <= A256GCM {
-		return cipher.NewGCM(b)
-	}
-	return ccm.NewCCM(b, a.tag, a.nonce)
+	return aead.New(int(alg), key)
 }
 
 var enc, _ = cbor.CoreDetEncOptions().EncMode()
