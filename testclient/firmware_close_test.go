@@ -16,6 +16,12 @@ func TestFirmwareClose(t *testing.T) {
 	}
 	f.Close()
 	f.store(setState(0, 0))
+	for i := 0; i < 128; i++ {
+		f.enqueue(func() {})
+	}
+	if n := len(f.work); n != 0 {
+		t.Fatalf("after Close, queue retained %d items", n)
+	}
 }
 
 func TestFirmwareCloseConcurrentEnqueue(t *testing.T) {
@@ -47,5 +53,8 @@ func TestFirmwareCloseConcurrentEnqueue(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close did not return")
+	}
+	if n := len(f.work); n != 0 {
+		t.Fatalf("after concurrent enqueue and Close, queue retained %d items", n)
 	}
 }
