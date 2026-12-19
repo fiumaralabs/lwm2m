@@ -1,6 +1,7 @@
 package sqlite_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"path/filepath"
@@ -66,10 +67,19 @@ func TestFirmwareUpdatesWaitForWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer lock.Close()
-	if _, err := lock.Exec("BEGIN IMMEDIATE"); err != nil {
+	ctx := context.Background()
+	conn, err := lock.Conn(ctx)
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer lock.Exec("ROLLBACK")
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout=5000"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(ctx, "ROLLBACK")
 	result := make(chan any, 1)
 	go func() {
 		defer func() {
@@ -84,7 +94,7 @@ func TestFirmwareUpdatesWaitForWriter(t *testing.T) {
 		t.Fatalf("update finished while writer held lock: %v", r)
 	case <-time.After(100 * time.Millisecond):
 	}
-	if _, err := lock.Exec("COMMIT"); err != nil {
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		t.Fatal(err)
 	}
 	select {
