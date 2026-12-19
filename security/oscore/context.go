@@ -6,7 +6,6 @@
 package oscore
 
 import (
-	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
 	"crypto/sha256"
@@ -17,8 +16,8 @@ import (
 	"hash"
 	"sync"
 
+	"github.com/fiumaralabs/lwm2m/internal/aead"
 	"github.com/fxamacker/cbor/v2"
-	"github.com/pion/dtls/v4/pkg/crypto/ccm"
 )
 
 // COSE AEAD algorithms (RFC 8152 Tbl 10, 9). AES-CCM-16-64-128 is the
@@ -48,26 +47,7 @@ const (
 	HMAC512    = 7
 )
 
-type aeadAlg struct{ key, nonce, tag int }
-
-var aeads = map[int]aeadAlg{
-	AESCCM16_64_128: {16, 13, 8}, AESCCM16_64_256: {32, 13, 8},
-	AESCCM64_64_128: {16, 7, 8}, AESCCM64_64_256: {32, 7, 8},
-	AESCCM16_128_128: {16, 13, 16}, AESCCM16_128_256: {32, 13, 16},
-	AESCCM64_128_128: {16, 7, 16}, AESCCM64_128_256: {32, 7, 16},
-	A128GCM: {16, 12, 16}, A192GCM: {24, 12, 16}, A256GCM: {32, 12, 16},
-}
-
-func (a aeadAlg) new(alg int, key []byte) (cipher.AEAD, error) {
-	b, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	if alg >= A128GCM && alg <= A256GCM {
-		return cipher.NewGCM(b)
-	}
-	return ccm.NewCCM(b, a.tag, a.nonce)
-}
+var aeads = aead.Algorithms
 
 // Params are the pre-established input parameters (RFC 8613 §3.2).
 // MasterSecret, SenderID and RecipientID are mandatory; the rest default.
@@ -101,7 +81,7 @@ func (p Params) Reverse() Params {
 // updating the Replay Window are atomic (§7.2, §7.4).
 type Context struct {
 	p                 Params
-	alg               aeadAlg
+	alg               aead.Info
 	SenderKey         []byte
 	RecipientKey      []byte
 	CommonIV          []byte
@@ -150,7 +130,7 @@ func New(p Params) (*Context, error) {
 	if len(p.MasterSecret) == 0 {
 		return nil, errors.New("oscore: master secret is mandatory")
 	}
-	maxID := alg.nonce - 6
+	maxID := alg.Nonce - 6
 	if len(p.SenderID) > maxID || len(p.RecipientID) > maxID {
 		return nil, fmt.Errorf("oscore: Sender/Recipient ID longer than %d bytes (§3.3)", maxID)
 	}
@@ -167,19 +147,19 @@ func New(p Params) (*Context, error) {
 		return hkdf.Key(h, p.MasterSecret, p.MasterSalt, string(info), l)
 	}
 	var err error
-	if c.SenderKey, err = derive(p.SenderID, "Key", alg.key); err != nil {
+	if c.SenderKey, err = derive(p.SenderID, "Key", alg.Key); err != nil {
 		return nil, err
 	}
-	if c.RecipientKey, err = derive(p.RecipientID, "Key", alg.key); err != nil {
+	if c.RecipientKey, err = derive(p.RecipientID, "Key", alg.Key); err != nil {
 		return nil, err
 	}
-	if c.CommonIV, err = derive(nil, "IV", alg.nonce); err != nil {
+	if c.CommonIV, err = derive(nil, "IV", alg.Nonce); err != nil {
 		return nil, err
 	}
-	if c.sender, err = alg.new(p.AEAD, c.SenderKey); err != nil {
+	if c.sender, err = aead.New(p.AEAD, c.SenderKey); err != nil {
 		return nil, err
 	}
-	if c.recipient, err = alg.new(p.AEAD, c.RecipientKey); err != nil {
+	if c.recipient, err = aead.New(p.AEAD, c.RecipientKey); err != nil {
 		return nil, err
 	}
 	if p.SequenceStore != nil {
@@ -276,10 +256,10 @@ func decodePIV(b []byte) uint64 {
 // Nonce computes the AEAD nonce from the ID of the endpoint that generated
 // the Partial IV and the Partial IV (§5.2).
 func (c *Context) Nonce(idPIV, piv []byte) []byte {
-	n := make([]byte, c.alg.nonce)
+	n := make([]byte, c.alg.Nonce)
 	n[0] = byte(len(idPIV))
-	copy(n[c.alg.nonce-5-len(idPIV):], idPIV)
-	copy(n[c.alg.nonce-len(piv):], piv)
+	copy(n[c.alg.Nonce-5-len(idPIV):], idPIV)
+	copy(n[c.alg.Nonce-len(piv):], piv)
 	for i := range n {
 		n[i] ^= c.CommonIV[i]
 	}
