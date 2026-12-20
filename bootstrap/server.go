@@ -67,6 +67,13 @@ type Config struct {
 	Retries int
 	// DisablePack answers Bootstrap-Pack-Request with 5.01 (BS-12).
 	DisablePack bool
+	// CorrectFinish is called after a 4.06 Finish and a successful Discover.
+	// Return nil to give up, or a configuration of corrective deletes and writes.
+	// Sequence and Read are not supported. The callback runs in the session
+	// goroutine, must respect ctx, and may be called concurrently for endpoints.
+	CorrectFinish func(ctx context.Context, endpoint string, result codes.Code, links []link.Entry) *BootstrapConfig
+	// FinishRetries bounds corrective cycles. Zero defaults to one; negative disables.
+	FinishRetries int
 }
 
 // Server is an LwM2M Bootstrap-Server.

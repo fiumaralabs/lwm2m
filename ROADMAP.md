@@ -56,7 +56,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - OBS-04: the client restarting its notification timer cannot be seen from the server; it stays partly proven by design (`spec/standards-1.2.md:199`, `server/observe_test.go:26`).
 
 **Bootstrap**
-- When a client rejects Bootstrap-Finish with 4.06, the server reports it but does not correct the config and retry (`bootstrap/session.go:146`).
+- Bootstrap-Finish 4.06 is reported by default. An optional corrective callback can use Bootstrap-Discover to supply deletes and writes, followed by a bounded Finish retry (`bootstrap.Config.CorrectFinish`).
 - LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented (`bootstrap/server.go:311`).
 - If Bootstrap-Discover is unsupported, ACL account checks against existing client accounts are skipped with a warning (`bootstrap/session.go:98`).
 - Typed Bootstrap configuration is planned as whole-instance writes, including over HTTP; raw writes can target a resource (`bootstrap/config.go:175`, `bootstrap/config.go:526`). Tbl 7.1.2-1 shows per-resource writes.

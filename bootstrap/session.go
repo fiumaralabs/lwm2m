@@ -203,10 +203,81 @@ func (ss *session) runSequence() error {
 }
 
 func (ss *session) sendFinish() {
-	// Bootstrap-Finish: POST /bs, empty payload (BS-07).
-	r, err := ss.do(codes.POST, lwm2m.Root, nil, nil, nil)
-	if err == nil && r.Code != codes.Changed {
+	limit := ss.s.cfg.FinishRetries
+	if limit == 0 {
+		limit = 1
+	}
+	for attempt := 0; ; attempt++ {
+		r, err := ss.do(codes.POST, lwm2m.Root, nil, nil, nil)
+		if err != nil {
+			return
+		}
+		if r.Code == codes.Changed {
+			ss.res.Err = nil
+			return
+		}
 		ss.res.Err = fmt.Errorf("%w: %s", ErrFinishRejected, server.CodeString(r.Code))
+		if r.Code != codes.NotAcceptable || ss.s.cfg.CorrectFinish == nil || attempt >= limit {
+			return
+		}
+
+		lf := lwm2m.FormatLinkFormat
+		ss.res.Discover = nil
+		d, err := ss.do(codes.GET, lwm2m.Root, nil, &lf, nil)
+		if err != nil {
+			return
+		}
+		if d.Code != codes.Content {
+			return
+		}
+		links, err := link.Parse(string(d.Payload))
+		if err != nil {
+			return
+		}
+		ss.res.Discover, err = link.ParseDiscover(links, "")
+		if err != nil {
+			return
+		}
+		cfg := ss.s.cfg.CorrectFinish(ss.ctx, ss.ep, r.Code, ss.res.Discover)
+		if cause := context.Cause(ss.ctx); cause != nil {
+			ss.res.Err = cause
+			return
+		}
+		if cfg == nil {
+			return
+		}
+		if err := cfg.Validate(); err != nil {
+			ss.res.Err = err
+			return
+		}
+		if cfg.Sequence != nil || len(cfg.Read) != 0 {
+			ss.res.Err = invalid("corrective config must contain only deletes and writes")
+			return
+		}
+		ss.cfg = cfg
+		if len(cfg.ACLs) > 0 && len(cfg.Servers) == 0 {
+			if err := ss.checkDiscoveredACLs(); err != nil {
+				ss.res.Err = err
+				return
+			}
+		}
+		var bsIDs []uint16
+		for _, e := range ss.res.Discover {
+			if e.Path.IsInstance() && e.Path.Object() == 0 && !hasAttr(e, "ssid") {
+				bsIDs = append(bsIDs, e.Path.Instance())
+			}
+		}
+		deletes, writes := cfg.plan(bsIDs, false)
+		for _, p := range deletes {
+			if _, err := ss.do(codes.DELETE, p, nil, nil, nil); err != nil {
+				return
+			}
+		}
+		for _, w := range writes {
+			if err := ss.write(w); err != nil {
+				return
+			}
+		}
 	}
 }
 
