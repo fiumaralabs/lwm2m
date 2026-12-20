@@ -9,6 +9,7 @@ import (
 	"os"
 	"reflect"
 	"strconv"
+	"time"
 )
 
 // Pointer fields distinguish an omitted setting from an explicit zero value.
@@ -92,6 +93,21 @@ func applyConfig(fs *flag.FlagSet, path string) error {
 	fs.Visit(func(f *flag.Flag) { explicit[f.Name] = true })
 	v := reflect.ValueOf(cfg)
 	typ := v.Type()
+	// Validate duration flag values before setting any flag: flag.Duration's Set
+	// resets its value on parse failure, and earlier flags may already be set.
+	for _, field := range []struct {
+		name  string
+		value *string
+	}{
+		{"job-tick-interval", cfg.JobTickInterval},
+		{"admission-timeout", cfg.AdmissionTimeout},
+	} {
+		if field.value != nil && !explicit[field.name] {
+			if _, err := time.ParseDuration(*field.value); err != nil {
+				return fmt.Errorf("config %q: %s: %w", path, field.name, err)
+			}
+		}
+	}
 	for i := 0; i < v.NumField(); i++ {
 		name := typ.Field(i).Tag.Get("json")
 		value := v.Field(i)
