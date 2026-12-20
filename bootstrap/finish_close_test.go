@@ -37,6 +37,7 @@ func TestFinishResponseBeforeDTLSClose(t *testing.T) {
 		resp.SetMessageID(m.MessageID())
 		resp.SetToken(m.Token())
 		err := cc.Session().WriteMessage(resp)
+		cc.ReleaseMessage(resp)
 		if err == nil {
 			err = cc.Close()
 		}
@@ -66,6 +67,7 @@ func TestFinishResponseBeforeDTLSClose(t *testing.T) {
 	if resp.Code() != codes.Changed {
 		t.Fatalf("bootstrap request: %v", resp.Code())
 	}
+	cc.ReleaseMessage(resp)
 	select {
 	case err := <-sent:
 		if err != nil {

@@ -71,7 +71,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Write-Composite | unsupported | pass (SenML CBOR/JSON, LwM2M CBOR; atomic on error) | pass |
 | Observe-Composite | unsupported | pass | unsupported (off by default) |
 | Send | pass (SenML JSON) | pass (timestamps present) | pass (SenML CBOR, LwM2M CBOR) |
-| Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (pct 112 honoured) |
+| Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (NoSec, pct 112 honoured; DTLS PSK with provisioned DM identity) |
 | Bootstrap-Pack | unsupported | pass; refused-Pack fallback pass (T73) | unsupported |
 | Server-initiated bootstrap (/1/x/9) | n/r | pass | n/r |
 | Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / n/r |
@@ -98,4 +98,4 @@ Each fix has a regression test in the regular suite.
 
 ## Remaining gaps
 
-Anjay Lite's test object has no executable resource; Execute is tested on its Server and FOTA objects instead. Server-initiated Disable on Anjay Lite is not run. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
+Anjay Lite bootstrap results are from the pinned host test app, not physical hardware. Its test object has no executable resource; Execute is tested on its Server and FOTA objects instead. Server-initiated Disable on Anjay Lite is not run. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
