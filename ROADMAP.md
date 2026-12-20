@@ -48,7 +48,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts (`transport/sms/securedpacket.go:90`).
 
 **Device management and data model**
-- Leshan API ID-less Create reservations cover only concurrent requests through the same API instance, not explicit IDs or other writers.
+- Leshan API Create reservations cover ID-less and explicit-ID requests through the same API instance, not other writers.
 - CoAP downlink block size is configured server-wide rather than per endpoint (`server/server.go:49`, `transport/coap/coap.go:299`).
 - `model` enforces recognized numeric enumerations and ranges, but leaves unrecognized RangeEnumeration text unenforced (`model/schema.go:83`, `model/schema.go:99`).
 - `lwm2m.ParsePath` rejects ID 65535, so codecs carry workarounds (`path.go:41`, `codec/omajson/omajson.go:234`).

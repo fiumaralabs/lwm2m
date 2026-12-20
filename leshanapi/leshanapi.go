@@ -533,18 +533,16 @@ func (a *API) create(srv *server.Server, reg *server.Registration, r *http.Reque
 	if j.Kind != "instance" && j.Resources == nil {
 		return nil, fmt.Errorf("payload must contain an object instance")
 	}
-	iid, ok := j.id()
-	var cleanup func()
-	if !ok {
-		// Reserve against other in-flight ID-less Creates on this API.
-		key := createKey{reg.Endpoint, p.Object()}
-		a.createMu.Lock()
-		if a.creates == nil {
-			a.creates = make(map[createKey]map[uint16]bool)
-		}
-		if a.creates[key] == nil {
-			a.creates[key] = make(map[uint16]bool)
-		}
+	iid, explicit := j.id()
+	key := createKey{reg.Endpoint, p.Object()}
+	a.createMu.Lock()
+	if a.creates == nil {
+		a.creates = make(map[createKey]map[uint16]bool)
+	}
+	if a.creates[key] == nil {
+		a.creates[key] = make(map[uint16]bool)
+	}
+	if !explicit {
 		o, _ := reg.Object(p.Object())
 		for iid < lwm2m.MaxID && (slices.Contains(o.Instances, iid) || a.creates[key][iid]) {
 			iid++
@@ -556,19 +554,22 @@ func (a *API) create(srv *server.Server, reg *server.Registration, r *http.Reque
 			a.createMu.Unlock()
 			return nil, fmt.Errorf("no free instance ID")
 		}
-		a.creates[key][iid] = true
+	} else if a.creates[key][iid] {
 		a.createMu.Unlock()
-		var once sync.Once
-		cleanup = func() {
-			once.Do(func() {
-				a.createMu.Lock()
-				defer a.createMu.Unlock()
-				delete(a.creates[key], iid)
-				if len(a.creates[key]) == 0 {
-					delete(a.creates, key)
-				}
-			})
-		}
+		return nil, fmt.Errorf("instance ID %d is already being created", iid)
+	}
+	a.creates[key][iid] = true
+	a.createMu.Unlock()
+	var once sync.Once
+	cleanup := func() {
+		once.Do(func() {
+			a.createMu.Lock()
+			defer a.createMu.Unlock()
+			delete(a.creates[key], iid)
+			if len(a.creates[key]) == 0 {
+				delete(a.creates, key)
+			}
+		})
 	}
 	inst := p.Append(iid)
 	nodes, err := j.nodes(inst)
