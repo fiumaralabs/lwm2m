@@ -11,6 +11,7 @@ import (
 	"hash/adler32"
 	"io"
 	"net"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -289,6 +290,37 @@ func TestAnjayLitePSK(t *testing.T) {
 	if v := readText(t, e, ep, "/1234/0/1"); v == "" {
 		t.Error("empty read over DTLS")
 	}
+}
+
+func TestAnjayLiteSecurity(t *testing.T) {
+	t.Run("x509", func(t *testing.T) {
+		sc := newServerCert(t)
+		e := newEnv(t, withX509(sc))
+		ep := "al-x509"
+		dir := t.TempDir()
+		certFile, keyFile := sc.clientCert(t, dir, ep)
+		srvFile := filepath.Join(dir, "server.der")
+		write(t, srvFile, sc.leafDER)
+		if err := e.sec.Put(server.SecurityInfo{Endpoint: ep, X509: true}); err != nil {
+			t.Fatal(err)
+		}
+		l := startLite(t)
+		l.callOK("init", map[string]any{"endpoint": ep, "servers": []liteServer{{URI: uri("coaps", e.dtls), Lifetime: 60,
+			Security: map[string]string{"kind": "cert", "client_cert_path": certFile, "client_key_path": keyFile, "server_public_key_path": srvFile}}}})
+		reg := e.registered(ep)
+		if reg.Identity.Mode != server.ModeX509 || reg.Identity.CertCN != ep {
+			t.Fatalf("identity %+v", reg.Identity)
+		}
+		r := ok(t, "read /3/0 over DTLS")(e.srv.Read(e.ctx, ep, p("/3/0"), server.ReadOptions{Accept: cf(lwm2m.FormatSenMLCBOR)}))
+		if !hasNode(r.Nodes, "/3/0/0") {
+			t.Errorf("read /3/0: %s", lwm2m.FormatNodes(r.Nodes))
+		}
+		l.callOK("disable_server", 60)
+		d := e.ev.wait(t, evTimeout, "De-register", isDeregistered(ep)).(server.Deregistered)
+		if d.Reason != server.ReasonDeregistered {
+			t.Errorf("reason %v", d.Reason)
+		}
+	})
 }
 
 func TestAnjayLiteBootstrap(t *testing.T) {
