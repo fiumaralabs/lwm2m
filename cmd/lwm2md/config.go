@@ -14,6 +14,8 @@ import (
 
 // Pointer fields distinguish an omitted setting from an explicit zero value.
 type fileConfig struct {
+	LogFormat               *string `json:"log-format"`
+	LogLevel                *string `json:"log-level"`
 	CoAP                    *string `json:"coap"`
 	CoAPS                   *string `json:"coaps"`
 	AdvertiseCoAP           *string `json:"advertise-coap"`

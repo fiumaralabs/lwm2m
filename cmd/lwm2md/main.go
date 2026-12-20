@@ -401,11 +401,16 @@ func main() {
 	advertiseFWCoaps := flag.String("advertise-fw-coaps", "", "public firmware CoAPS origin")
 	verbose := flag.Bool("v", false, "log registration, notification and bootstrap events")
 	configPath := flag.String("config", "", "load settings from a JSON file")
+	logFormat := flag.String("log-format", "text", "log format: text or json")
+	logLevel := flag.String("log-level", "info", "minimum log level: debug, info, warn, or error")
 	flag.Parse()
 	if *configPath != "" {
 		if err := applyConfig(flag.CommandLine, *configPath); err != nil {
 			log.Fatal(err)
 		}
+	}
+	if err := configureLogging(*logFormat, *logLevel); err != nil {
+		log.Fatal(err)
 	}
 	if *blockSize < 16 || *blockSize > 1024 || *blockSize&(*blockSize-1) != 0 {
 		log.Fatal("block-size must be a power of two between 16 and 1024")
