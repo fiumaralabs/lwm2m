@@ -88,6 +88,8 @@ type Server struct {
 	dtls      []*dtlsServer.Server
 	closers   []func() error
 	afters    sync.Map // mux.Conn -> func(), started once the response is out
+	pendingMu sync.Mutex
+	pending   map[responseKey]*pendingResponse
 	wg        sync.WaitGroup
 	closed    bool
 	closeDone chan struct{}
@@ -218,6 +220,17 @@ func (s *Server) Close() error {
 type coapPeer struct {
 	cc      mux.Conn
 	binding string
+	server  *Server
+}
+
+type responseKey struct {
+	conn  mux.Conn
+	token string
+}
+
+type pendingResponse struct {
+	ready chan struct{}
+	value *server.Message
 }
 
 func (p coapPeer) Identity() server.Identity {
@@ -249,8 +262,38 @@ func (p coapPeer) Exchange(ctx context.Context, req *server.Message) (*server.Me
 	if req.Payload != nil {
 		m.SetBody(bytes.NewReader(req.Payload))
 	}
+	key := responseKey{p.cc, string(tok)}
+	slot := &pendingResponse{ready: make(chan struct{})}
+	p.server.pendingMu.Lock()
+	if p.server.pending == nil {
+		p.server.pending = make(map[responseKey]*pendingResponse)
+	}
+	p.server.pending[key] = slot
+	p.server.pendingMu.Unlock()
+	defer func() {
+		p.server.pendingMu.Lock()
+		delete(p.server.pending, key)
+		p.server.pendingMu.Unlock()
+	}()
 	res, err := p.cc.Do(m)
 	if err != nil {
+		// A queued response may reach our hook just after connection closure.
+		// Bound the wait and never turn a missing response into success.
+		if p.cc.Context().Err() != nil && ctx.Err() == nil {
+			timer := time.NewTimer(100 * time.Millisecond)
+			select {
+			case <-slot.ready:
+			case <-ctx.Done():
+			case <-timer.C:
+			}
+			timer.Stop()
+		}
+		p.server.pendingMu.Lock()
+		captured := slot.value
+		p.server.pendingMu.Unlock()
+		if captured != nil {
+			return captured, nil
+		}
 		return nil, err
 	}
 	defer p.cc.ReleaseMessage(res)
@@ -259,7 +302,7 @@ func (p coapPeer) Exchange(ctx context.Context, req *server.Message) (*server.Me
 
 func (s *Server) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	cc := w.Conn()
-	peer := coapPeer{cc, "U"}
+	peer := coapPeer{cc: cc, binding: "U", server: s}
 	if _, tcp := cc.(*tcpClient.Conn); tcp {
 		peer.binding = "T"
 	}
@@ -302,6 +345,34 @@ func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.Hand
 		return
 	}
 	defer s.wg.Done()
+	// Raw block-wise fragments are not complete responses and must be left
+	// to go-coap's reassembly instead of being returned on connection failure.
+	if req.Code() >= 64 && req.Code() < 192 && req.Type() != message.Reset &&
+		!req.Options().HasOption(message.Block1) && !req.Options().HasOption(message.Block2) {
+		key := responseKey{cc, string(req.Token())}
+		s.pendingMu.Lock()
+		if slot := s.pending[key]; slot != nil && slot.value == nil {
+			body := req.Body()
+			var pos int64
+			var err error
+			if body != nil {
+				pos, err = body.Seek(0, io.SeekCurrent)
+			}
+			var captured *server.Message
+			if err == nil {
+				captured, err = coap.FromPool(req)
+				if body != nil {
+					_, seekErr := body.Seek(pos, io.SeekStart)
+					err = errors.Join(err, seekErr)
+				}
+			}
+			if err == nil {
+				slot.value = captured
+				close(slot.ready)
+			}
+		}
+		s.pendingMu.Unlock()
+	}
 	cc.ProcessReceivedMessageWithHandler(req, handler)
 	if f, ok := s.afters.LoadAndDelete(cc); ok {
 		f.(func())()

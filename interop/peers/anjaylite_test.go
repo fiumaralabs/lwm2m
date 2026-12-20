@@ -407,6 +407,39 @@ func TestAnjayLiteBootstrap(t *testing.T) {
 	}
 }
 
+func TestAnjayLiteBootstrapPSK(t *testing.T) {
+	e := newEnv(t)
+	b := newBS(t)
+	ep := "al-bs-psk"
+	bsID, bsKey := "bs-"+ep, "bootstrap-psk-key-01"
+	dmID, dmKey := "dm-"+ep, "dm-psk-key-0123456"
+	if err := b.sec.Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: bsID, PSKKey: []byte(bsKey)}); err != nil {
+		t.Fatal(err)
+	}
+	e.putPSK(ep, dmID, []byte(dmKey))
+	ssid := uint16(1)
+	if err := b.configs.Put(ep, &bootstrap.BootstrapConfig{
+		ToDelete:                []string{"/0", "/1"},
+		AutoIDForSecurityObject: true,
+		Security: map[uint16]bootstrap.SecurityConfig{1: {URI: uri("coaps", e.dtls), SecurityMode: bootstrap.ModePSK,
+			PublicKeyOrID: bootstrap.Bytes(dmID), SecretKey: bootstrap.Bytes(dmKey), ServerID: &ssid}},
+		Servers: map[uint16]bootstrap.ServerConfig{1: {ShortID: ssid, Lifetime: 55, Binding: "U"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	l := startLite(t)
+	l.callOK("init", map[string]any{"endpoint": ep, "servers": []liteServer{{Bootstrap: true, URI: uri("coaps", b.dtls),
+		Security: map[string]string{"kind": "psk", "psk_identity": bsID, "psk_key": bsKey}}}})
+	res := b.session(t)
+	if res.Err != nil || res.Identity.Mode != server.ModePSK || res.Identity.PSKIdentity != bsID {
+		t.Fatalf("bootstrap: err %v identity %+v steps %+v", res.Err, res.Identity, res.Steps)
+	}
+	reg := e.registered(ep)
+	if reg.Identity.Mode != server.ModePSK || reg.Identity.PSKIdentity != dmID || reg.Lifetime != 55*time.Second {
+		t.Fatalf("registration identity %+v lifetime %v", reg.Identity, reg.Lifetime)
+	}
+}
+
 func TestAnjayLiteQueueMode(t *testing.T) {
 	e := newEnv(t, withConfig(func(c *server.Config) { c.QueueAwake = 2 * time.Second }))
 	ep := "al-queue"
