@@ -60,7 +60,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Read: OMA JSON / CBOR 60 | pass / unsupported (1.0 only) | pass (output only) / pass | unsupported / n/r |
 | Write (replace) in each format the client decodes | pass (text, TLV, SenML JSON, OMA JSON) | pass (text, TLV, CBOR, SenML JSON/CBOR, LwM2M CBOR, opaque) | pass (text, CBOR, SenML CBOR, LwM2M CBOR, TLV) |
 | Partial Update / multi-instance resource | pass / n/r | pass / n/r | pass / pass |
-| Execute | pass | pass (counter increments; 4.05 on non-executable) | n/r (no executable resource) |
+| Execute | pass | pass (counter increments; 4.05 on non-executable) | pass (Registration Update Trigger and FOTA Update) |
 | Create / Delete | pass (Update follows, T38) | pass (TLV, SenML CBOR) | pass |
 | Discover / depth (1.2) | pass / unsupported | pass / pass (0, 1, 2) | pass / pass (1) |
 | Block1 / Block2 | pass up to 2048 B (4.13 above, client limit) | pass (5000 B both ways) | pass (5 KiB FOTA push) |
@@ -74,7 +74,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (pct 112 honoured) |
 | Bootstrap-Pack | unsupported | pass; refused-Pack fallback pass (T73) | unsupported |
 | Server-initiated bootstrap (/1/x/9) | n/r | pass | n/r |
-| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | n/r |
+| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / n/r |
 | Queue mode | unsupported ("Q" sent, no behaviour) | pass (wake by re-Register, T24) | pass |
 | FOTA push (/5/0/0 Block1, Execute) | pass (stub object) | pass (image CRC-checked by the client) | pass |
 | FOTA pull (/5/0/1 CoAP, our `fota.FileServer`) | unsupported (/5/0/9 = push only) | pass | pass |
@@ -98,4 +98,4 @@ Each fix has a regression test in the regular suite.
 
 ## Remaining gaps
 
-Execute on Anjay Lite is not run; its test object has no executable resource. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
+Anjay Lite's test object has no executable resource; Execute is tested on its Server and FOTA objects instead. Server-initiated Disable on Anjay Lite is not run. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
