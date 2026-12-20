@@ -139,6 +139,20 @@ func TestAnjayLiteRegistration(t *testing.T) {
 	}
 }
 
+func TestAnjayLiteServerTriggers(t *testing.T) {
+	e := newEnv(t)
+	ep := "al-trig"
+	liteDM(t, e, ep)
+	reg := e.registered(ep)
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	ok(t, "update trigger")(e.srv.TriggerUpdate(ctx, ep, ""))
+	up := e.ev.wait(t, 10*time.Second, "Update after trigger", isUpdated(ep)).(server.Updated)
+	if up.Registration.ID != reg.ID {
+		t.Errorf("update moved the registration")
+	}
+}
+
 func TestAnjayLiteDeviceManagement(t *testing.T) {
 	e := newEnv(t)
 	ep := "al-dm"
