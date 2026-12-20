@@ -31,6 +31,13 @@ func TestInFlightPSKHandshakeRejectedAfterRotation(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			backing := &pausedPSKStore{SecurityStore: server.NewMemorySecurityStore(), lookup: make(chan struct{}), resume: make(chan struct{})}
+			defer func() {
+				select {
+				case <-backing.resume:
+				default:
+					close(backing.resume)
+				}
+			}()
 			h := newHarness(t, func(cfg *server.Config) { cfg.Security = backing })
 			key := []byte("0123456789abcdef")
 			if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: "device", PSKIdentity: "identity", PSKKey: key}); err != nil {
@@ -45,14 +52,16 @@ func TestInFlightPSKHandshakeRejectedAfterRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- conn.HandshakeContext(ctx) }()
 			select {
 			case <-backing.lookup:
-			case <-ctx.Done():
-				t.Fatal("PSK lookup did not start")
+			case err := <-done:
+				t.Fatalf("handshake ended before PSK lookup: %v", err)
+			case <-time.After(15 * time.Second):
+				t.Fatal("PSK lookup did not start within 15 seconds")
 			}
 			if remove {
 				if _, ok, err := h.srv.Security().Remove("device"); err != nil || !ok {
@@ -62,7 +71,18 @@ func TestInFlightPSKHandshakeRejectedAfterRotation(t *testing.T) {
 				t.Fatal(err)
 			}
 			close(backing.resume)
-			if err := <-done; err == nil {
+			// Match the original five-second observation window, starting only
+			// after the paused lookup has been revoked and released.
+			timer := time.NewTimer(5 * time.Second)
+			defer timer.Stop()
+			var handshakeErr error
+			select {
+			case handshakeErr = <-done:
+			case <-timer.C:
+				cancel()
+				handshakeErr = <-done
+			}
+			if handshakeErr == nil {
 				t.Fatal("handshake succeeded after revocation")
 			}
 		})
