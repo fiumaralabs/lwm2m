@@ -48,8 +48,8 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Register / Update / De-register (NoSec) | pass (1.1) | pass (1.0, 1.1, 1.2) | pass (1.2; De-register via Disable) |
 | DTLS PSK | pass; a wrong key does not register | pass; also CCM_8-only (T68) | pass (CCM_8 only) |
 | DTLS RPK (the server has none: pion/dtls lacks RFC 7250) | unsupported (tinydtls example) | unsupported (OSS rejects mode 1) | unsupported |
-| DTLS X.509 | unsupported | pass (client cert CN = ep, server cert pinned, DANE usage 3) | pass (client cert CN = ep, server cert pinned, DANE usage 3) |
-| DTLS Connection ID (NAT rebinding, no re-handshake) | unsupported | pass | pass |
+| DTLS X.509 | unsupported | pass (client cert CN = ep, server cert pinned, DANE usage 3) | pass (client cert CN = ep, server cert pinned, DANE usage 3; `TestAnjayLiteSecurity/x509`) |
+| DTLS Connection ID (NAT rebinding, no re-handshake) | unsupported | pass | pass (`TestAnjayLiteSecurity/cid-rebinding`) |
 | New handshake from the same port (T74) | n/r | pass (after bootstrap) | n/r |
 | CoAP over TCP | unsupported | pass (Register, Read, Observe, Update, De-register) | unsupported (removed in 2.0) |
 | Read: text / opaque | pass / pass (via /5/0/0) | pass / pass | pass / n/r |
@@ -71,10 +71,10 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Write-Composite | unsupported | pass (SenML CBOR/JSON, LwM2M CBOR; atomic on error) | pass |
 | Observe-Composite | unsupported | pass | unsupported (off by default) |
 | Send | pass (SenML JSON) | pass (timestamps present) | pass (SenML CBOR, LwM2M CBOR) |
-| Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (NoSec, pct 112 honoured; DTLS PSK with provisioned DM identity) |
+| Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (NoSec, pct 112 honoured, `TestAnjayLiteBootstrap`; DTLS PSK with provisioned DM identity, `TestAnjayLiteBootstrapPSK`) |
 | Bootstrap-Pack | unsupported | pass; refused-Pack fallback pass (T73) | unsupported |
 | Server-initiated bootstrap (/1/x/9) | n/r | pass | n/r |
-| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / pass (de-register and re-register) |
+| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / pass (de-register and re-register; `TestAnjayLiteServerTriggers` / `TestAnjayLiteServerDisable`) |
 | Queue mode | unsupported ("Q" sent, no behaviour) | pass (wake by re-Register, T24) | pass |
 | FOTA push (/5/0/0 Block1, Execute) | pass (stub object) | pass (image CRC-checked by the client) | pass |
 | FOTA pull (/5/0/1 CoAP, our `fota.FileServer`) | unsupported (/5/0/9 = push only) | pass | pass |
