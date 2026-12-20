@@ -57,7 +57,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 **Bootstrap**
 - Bootstrap-Finish 4.06 is reported by default. An optional corrective callback can use Bootstrap-Discover to supply deletes and writes, followed by a bounded Finish retry (`bootstrap.Config.CorrectFinish`).
-- LwM2M 1.0-style server-initiated bootstrap (Bootstrap-Server writes without a `/bs` request) is not implemented (`bootstrap/server.go:311`).
+- LwM2M 1.0-style server-initiated bootstrap is available through `bootstrap.Server.StartServerInitiated` with an application-supplied live peer. Client support and reachability are required.
 - If Bootstrap-Discover is unsupported, ACL account checks against existing client accounts are skipped with a warning (`bootstrap/session.go:98`).
 - Typed Bootstrap configuration is planned as whole-instance writes, including over HTTP; raw writes can target a resource (`bootstrap/config.go:175`, `bootstrap/config.go:526`). Tbl 7.1.2-1 shows per-resource writes.
 

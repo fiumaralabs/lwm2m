@@ -308,6 +308,51 @@ func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.Hand
 	}
 }
 
+// StartServerInitiated starts a bootstrap session without a Bootstrap-Request.
+// The caller must supply a live peer for the endpoint and ensure the client
+// accepts server-initiated bootstrap. The peer identity is checked against the
+// configured security store. Completion is reported through OnSession and Recorder.
+// A new session replaces any existing session for the endpoint.
+func (s *Server) StartServerInitiated(peer server.Peer, endpoint string) error {
+	if peer == nil || endpoint == "" {
+		return errors.New("bootstrap: peer and endpoint are required")
+	}
+	id := peer.Identity()
+	ep, cfg, ok, err := s.endpoint(id, endpoint)
+	if err != nil {
+		return fmt.Errorf("bootstrap: lookup endpoint: %w", err)
+	}
+	if !ok {
+		return errors.New("bootstrap: unknown or unauthorized endpoint")
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("bootstrap: invalid configuration: %w", err)
+	}
+	format := lwm2m.FormatTLV
+	if cfg.ContentFormat != nil {
+		format = *cfg.ContentFormat
+	}
+	ss := s.newSession(ep, id, tokenPeer{peer}, cfg, format, nil)
+	if ss == nil {
+		return errors.New("bootstrap: server closed")
+	}
+	go ss.run()
+	return nil
+}
+
+// tokenPeer supplies the request token expected by server transport peers.
+type tokenPeer struct{ server.Peer }
+
+func (p tokenPeer) Exchange(ctx context.Context, req *server.Message) (*server.Message, error) {
+	token, err := message.GetToken()
+	if err != nil {
+		return nil, err
+	}
+	copy := *req
+	copy.Token = token
+	return p.Peer.Exchange(ctx, &copy)
+}
+
 // --- uplink -------------------------------------------------------------
 
 func status(c codes.Code) *server.Message { return &server.Message{Code: c} }

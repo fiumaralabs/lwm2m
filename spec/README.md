@@ -189,7 +189,7 @@ Requirement IDs are defined in standards.md §3.
 | BS-05 Discover | later | – | bootstrap | – |
 | BS-07/08 Finish, < 247 s | M2b | int-1, int-6, int-7 | bootstrap | session timeout |
 | BS-10 PSK bootstrap | M2b | int-1 (port 5784) | bootstrap, PSK | – |
-| BS-11 server-initiated (/1/x/9) | M3 | int-5, int-4 | bootstrap | – |
+| BS-11 server-initiated (/1/x/9) | M3 | int-5, int-4 | bootstrap | 1.0 direct BS initiation is separately exercised by `TestServerInitiatedWithoutBootstrapRequest` |
 
 ### 5.7 Security
 | Req | Phase | Interop | Leshan area | Own test needed |
