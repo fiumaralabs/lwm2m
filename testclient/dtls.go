@@ -3,6 +3,7 @@ package testclient
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"net"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
@@ -22,12 +23,27 @@ func (c *Client) DialDTLS(addr string, opts ...piondtls.ClientOption) error {
 	}
 	r := mux.NewRouter()
 	r.DefaultHandle(mux.HandlerFunc(c.handle))
-	conn, err := dtlscoap.Dial(addr, opts, options.WithMux(r), options.WithBlockwise(!c.cfg.DisableBlockwise, 0x6, 30*time.Second),
-		options.WithProcessReceivedMessageFunc(c.process))
+	remote, err := net.ResolveUDPAddr("udp", addr)
 	if err != nil {
 		return err
 	}
-	c.conn = conn
+	// Match the peer's address family so a dual-stack wildcard cannot share
+	// a loopback proxy's IPv4 port on platforms that permit that overlap.
+	network := "udp6"
+	if remote.IP.To4() != nil {
+		network = "udp4"
+	}
+	pc, err := net.ListenUDP(network, nil)
+	if err != nil {
+		return err
+	}
+	dtlsConn, err := piondtls.Client(pc, remote, opts...)
+	if err != nil {
+		_ = pc.Close()
+		return err
+	}
+	c.conn = dtlscoap.Client(dtlsConn, options.WithCloseSocket(), options.WithMux(r), options.WithBlockwise(!c.cfg.DisableBlockwise, 0x6, 30*time.Second),
+		options.WithProcessReceivedMessageFunc(c.process))
 	return nil
 }
 
