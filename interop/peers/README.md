@@ -74,7 +74,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Client-initiated bootstrap | pass (with Discover) | pass (NoSec and PSK over DTLS) | pass (NoSec, pct 112 honoured; DTLS PSK with provisioned DM identity) |
 | Bootstrap-Pack | unsupported | pass; refused-Pack fallback pass (T73) | unsupported |
 | Server-initiated bootstrap (/1/x/9) | n/r | pass | n/r |
-| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / n/r |
+| Registration Update Trigger / Disable (/1/x/8, /1/x/4) | n/r | pass | pass / pass (de-register and re-register) |
 | Queue mode | unsupported ("Q" sent, no behaviour) | pass (wake by re-Register, T24) | pass |
 | FOTA push (/5/0/0 Block1, Execute) | pass (stub object) | pass (image CRC-checked by the client) | pass |
 | FOTA pull (/5/0/1 CoAP, our `fota.FileServer`) | unsupported (/5/0/9 = push only) | pass | pass |
@@ -98,4 +98,4 @@ Each fix has a regression test in the regular suite.
 
 ## Remaining gaps
 
-Anjay Lite bootstrap results are from the pinned host test app, not physical hardware. Its test object has no executable resource; Execute is tested on its Server and FOTA objects instead. Server-initiated Disable on Anjay Lite is not run. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
+Anjay Lite results are from the pinned host test app, not physical hardware. Its test object has no executable resource; Execute is tested on its Server and FOTA objects instead. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).

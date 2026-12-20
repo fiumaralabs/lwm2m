@@ -153,6 +153,35 @@ func TestAnjayLiteServerTriggers(t *testing.T) {
 	}
 }
 
+func TestAnjayLiteServerDisable(t *testing.T) {
+	e := newEnv(t)
+	ep := "al-disable"
+	liteDM(t, e, ep)
+	reg := e.registered(ep)
+	srv1, exists := reg.Object(1)
+	if !exists || len(srv1.Instances) != 1 {
+		t.Fatalf("expected one Server instance, got %+v", srv1)
+	}
+	dt := lwm2m.NewPath(1, srv1.Instances[0], 5)
+	ctx, cancel := context.WithTimeout(e.ctx, 10*time.Second)
+	defer cancel()
+	ok(t, "disable timeout")(e.srv.Write(ctx, ep, dt, []lwm2m.Node{lwm2m.ValueNode(dt, lwm2m.Integer(3))},
+		server.WriteOptions{Format: cf(lwm2m.FormatText)}))
+	t0 := time.Now()
+	ok(t, "disable")(e.srv.Disable(ctx, ep))
+	d := e.ev.wait(t, evTimeout, "De-register after Disable", isDeregistered(ep)).(server.Deregistered)
+	if d.Reason != server.ReasonDeregistered {
+		t.Errorf("reason %v", d.Reason)
+	}
+	again := e.registered(ep)
+	if elapsed := time.Since(t0); elapsed < 2*time.Second {
+		t.Errorf("re-registered %v after Disable, want at least 2 s", elapsed)
+	}
+	if again.ID == reg.ID {
+		t.Error("same registration ID after Disable")
+	}
+}
+
 func TestAnjayLiteDeviceManagement(t *testing.T) {
 	e := newEnv(t)
 	ep := "al-dm"
