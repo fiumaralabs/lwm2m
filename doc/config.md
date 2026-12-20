@@ -37,6 +37,12 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 
 `block-size` sets the device-management CoAP block-wise transfer size in bytes for UDP, DTLS and TCP. It defaults to 512 and must be a power of two from 16 to 1024. It is also available as `-block-size`. The separate bootstrap and firmware file servers retain their own block-wise settings.
 
+## Logging
+
+`log-format` selects `text` (default) or `json`. `log-level` selects `debug`, `info` (default), `warn`, or `error`. Both settings are available as flags and JSON configuration keys. For example, `-log-format=json -log-level=debug` writes structured logs to standard error. Invalid values stop startup.
+
+The default text and info settings retain the existing log format. With another setting, standard-library `log` messages are treated as info, including messages emitted by `log.Fatal`. Choosing `warn` or `error` therefore suppresses those messages even when the daemon exits. Library `slog` messages use their own levels. The `-v` flag still controls registration and notification event messages.
+
 ## JWT bearer authentication
 
 JWT authentication is off when all JWT settings are unset. Configure `jwt-issuer`, `jwt-audience`, `jwt-tenant-claim` and `jwt-roles-claim`, plus exactly one of `jwt-jwks-url` or `jwt-jwks-file`. The file contains a public JWKS and is read at startup; the URL is fetched by the validator. Set `jwt-role-scopes` to a JSON object encoded as a string, for example `"{\"reader\":[\"devices:read\"]}"`. Each role maps to an array of API scopes. These settings are also flags with a leading `-`; explicit flags override the corresponding JSON settings. Invalid configuration stops startup. API keys remain available alongside JWTs. Protect bearer credentials with HTTPS.
