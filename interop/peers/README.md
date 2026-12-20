@@ -7,7 +7,7 @@ These tests run our LwM2M Server and Bootstrap-Server in-process (packages `serv
 | Eclipse Wakaama `lwm2mclient` (NoSec, client-initiated bootstrap) | eclipse-wakaama/wakaama | `94ff56f77a2d24a5890e0e703809a47633aa7d4b` | `wakaama-client` | CLI flags + stdin |
 | Eclipse Wakaama `lwm2mclient_tinydtls` (PSK) | same | same | `wakaama-client-dtls` | CLI flags + stdin |
 | AVSystem Anjay demo, LwM2M 1.2, mbedTLS 3.6.7 (PSK, X.509, CID), CoAP/TCP, Bootstrap-Pack, FOTA | AVSystem/Anjay | tag `3.15.0` = `fdd70854c46f676acda179ad3a1b760eceada4db` | `anjay-demo` | CLI flags + stdin |
-| AVSystem Anjay Lite integration `test_app`, LwM2M 1.2, mbedTLS 3.6.7 (PSK) | AVSystem/Anjay-lite | `b33821b042637315c83c548e0bc8286d6dbf7316` (3.0.2) | `anjay-lite-app` | its JSON-RPC socket |
+| AVSystem Anjay Lite integration `test_app`, LwM2M 1.2, mbedTLS 3.6.7 (PSK, X.509) | AVSystem/Anjay-lite | `b33821b042637315c83c548e0bc8286d6dbf7316` (3.0.2) | `anjay-lite-app` | its JSON-RPC socket |
 
 mbedTLS is built from `v3.6.7` because the distro's 2.28 has no RFC 9146 Connection ID.
 
@@ -48,7 +48,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | Register / Update / De-register (NoSec) | pass (1.1) | pass (1.0, 1.1, 1.2) | pass (1.2; De-register via Disable) |
 | DTLS PSK | pass; a wrong key does not register | pass; also CCM_8-only (T68) | pass (CCM_8 only) |
 | DTLS RPK (the server has none: pion/dtls lacks RFC 7250) | unsupported (tinydtls example) | unsupported (OSS rejects mode 1) | unsupported |
-| DTLS X.509 | unsupported | pass (client cert CN = ep, server cert pinned, DANE usage 3) | n/r |
+| DTLS X.509 | unsupported | pass (client cert CN = ep, server cert pinned, DANE usage 3) | pass (client cert CN = ep, server cert pinned, DANE usage 3) |
 | DTLS Connection ID (NAT rebinding, no re-handshake) | unsupported | pass | n/r |
 | New handshake from the same port (T74) | n/r | pass (after bootstrap) | n/r |
 | CoAP over TCP | unsupported | pass (Register, Read, Observe, Update, De-register) | unsupported (removed in 2.0) |
@@ -98,4 +98,4 @@ Each fix has a regression test in the regular suite.
 
 ## Remaining gaps
 
-X.509, CID and Execute on Anjay Lite are not run: `test_app` supports X.509, but the test is not written yet, and its test object has no executable resource. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
+CID and Execute on Anjay Lite are not run; its test object has no executable resource. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
