@@ -293,6 +293,47 @@ func TestAnjayLitePSK(t *testing.T) {
 }
 
 func TestAnjayLiteSecurity(t *testing.T) {
+	t.Run("cid-rebinding", func(t *testing.T) {
+		e := newEnv(t)
+		ep, identity, key := "al-cid", "al-cid-id", "anjay-lite-psk-key"
+		e.putPSK(ep, identity, []byte(key))
+		px := newNATProxy(t, e.dtls)
+		l := startLite(t)
+		l.callOK("init", map[string]any{"endpoint": ep, "servers": []liteServer{{URI: uri("coaps", px.port()), Lifetime: 60,
+			Security: map[string]string{"kind": "psk", "psk_identity": identity, "psk_key": key}}}})
+		reg := e.registered(ep)
+		if reg.Identity.Mode != server.ModePSK || reg.Identity.PSKIdentity != identity {
+			t.Fatalf("identity %+v", reg.Identity)
+		}
+		// A successful read confirms the client received the Register response.
+		if readText(t, e, ep, "/3/0/0") == "" {
+			t.Fatal("empty read before rebinding")
+		}
+		before := px.backPort()
+		px.rebind(t)
+		if px.backPort() == before {
+			t.Fatal("rebind kept the port")
+		}
+		l.call("send_update")
+		up := e.ev.wait(t, evTimeout, "Update after rebinding", isUpdated(ep)).(server.Updated)
+		if up.Registration.ID != reg.ID {
+			t.Errorf("update: id %s, want %s", up.Registration.ID, reg.ID)
+		}
+		r := ok(t, "read /3/0 after rebinding")(e.srv.Read(e.ctx, ep, p("/3/0"), server.ReadOptions{Accept: cf(lwm2m.FormatSenMLCBOR)}))
+		if !hasNode(r.Nodes, "/3/0/0") {
+			t.Errorf("read /3/0: %s", lwm2m.FormatNodes(r.Nodes))
+		}
+		cur, found := e.srv.Store().ByEndpoint(ep)
+		if !found {
+			t.Fatal("registration missing after rebinding")
+		}
+		if port(cur.RemoteAddr()) != px.backPort() {
+			t.Errorf("address after rebinding: %v, want port %d", cur.RemoteAddr(), px.backPort())
+		}
+		if ev := e.ev.take(isRegistered(ep)); ev != nil {
+			t.Errorf("client re-registered after rebinding: %+v", ev)
+		}
+	})
 	t.Run("x509", func(t *testing.T) {
 		sc := newServerCert(t)
 		e := newEnv(t, withX509(sc))

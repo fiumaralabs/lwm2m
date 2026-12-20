@@ -49,7 +49,7 @@ Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the 
 | DTLS PSK | pass; a wrong key does not register | pass; also CCM_8-only (T68) | pass (CCM_8 only) |
 | DTLS RPK (the server has none: pion/dtls lacks RFC 7250) | unsupported (tinydtls example) | unsupported (OSS rejects mode 1) | unsupported |
 | DTLS X.509 | unsupported | pass (client cert CN = ep, server cert pinned, DANE usage 3) | pass (client cert CN = ep, server cert pinned, DANE usage 3) |
-| DTLS Connection ID (NAT rebinding, no re-handshake) | unsupported | pass | n/r |
+| DTLS Connection ID (NAT rebinding, no re-handshake) | unsupported | pass | pass |
 | New handshake from the same port (T74) | n/r | pass (after bootstrap) | n/r |
 | CoAP over TCP | unsupported | pass (Register, Read, Observe, Update, De-register) | unsupported (removed in 2.0) |
 | Read: text / opaque | pass / pass (via /5/0/0) | pass / pass | pass / n/r |
@@ -98,4 +98,4 @@ Each fix has a regression test in the regular suite.
 
 ## Remaining gaps
 
-CID and Execute on Anjay Lite are not run; its test object has no executable resource. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
+Execute on Anjay Lite is not run; its test object has no executable resource. OSCORE, EST, DTLS 1.3, SMS, NIDD, MQTT, HTTP and the Gateway object have no open-source client peer (spec/client-ecosystem.md §4.3).
