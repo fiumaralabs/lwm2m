@@ -480,7 +480,7 @@ The `#` column continues README §3: these rows become T-numbered entries there.
 | T63 | BS-Read outside /1 and /2 → 4.00 | Wakaama, Anjay, Leshan | Read only /1 and /2 (README C6) | N/A |
 | T64 | `DELETE /` deleting the Device object or all of /0 except the BS account | Wakaama | Re-write every object the session needs after `DELETE /` | No |
 | T65 | Reconnect gap or modem offline after a Security write | NCS / nRF91 | Don't expect the DM Register within N seconds of Finish. Use no BS-session watchdog shorter than ~5 min | No |
-| T66 | Server-initiated bootstrap (1.0 legacy): BS writes without a `/bs` request | Anjay (min 1.0), BC66 | Support BS-server-initiated sessions to registered 1.0 clients (Core 1.0 §5.2.x §?) | No |
+| T66 | Server-initiated bootstrap (1.0 legacy): BS writes without a `/bs` request | Anjay (min 1.0), BC66 | `bootstrap.Server.StartServerInitiated` accepts a live peer and endpoint; simulated UDP coverage in `TestServerInitiatedWithoutBootstrapRequest` | Yes, simulated; client support and reachability required |
 | T67 | Non-default BS ports (T-Mobile 5584; AVSystem 5693/5694) | T-Mobile modems, Lite defaults | Bind BS on configurable ports. Never derive the BS URI from the DM URI | No |
 | T73 | Bootstrap-Pack-Request without `acc` (pre-1.2.1); BS account kept at `/0/1`, and a Pack instance on that ID replaces it | Anjay 3.15 | With `AutoIDForSecurityObject`, refuse a Pack without `acc` (4.05, BS-12). The client then falls back to Bootstrap-Request, whose Discover finds the account. With `acc`, renumber around it | No. 4.05 is the spec's "supported but refused", and fallback is mandatory (BS-15) |
 
