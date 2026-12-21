@@ -23,6 +23,13 @@ type AsyncResult struct {
 	Err      error
 }
 
+// AsyncStats returns the current in-flight count and cumulative limit rejections.
+func (s *Server) AsyncStats() (int, uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asyncPending, s.asyncRejections
+}
+
 // Async starts one typed downlink for ep and returns a buffered channel that
 // receives exactly one result and then closes, even if nobody reads it. It pins
 // delivery to the current registration, so a handover drops queued work.
@@ -41,6 +48,7 @@ func (s *Server) Async(ctx context.Context, ep string, operation func(context.Co
 		return nil, ErrServerClosed
 	}
 	if s.asyncPending >= s.cfg.AsyncLimit {
+		s.asyncRejections++
 		s.mu.Unlock()
 		return nil, &AsyncLimitError{Limit: s.cfg.AsyncLimit}
 	}
