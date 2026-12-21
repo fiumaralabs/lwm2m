@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,59 @@ func TestQueueSerialisesRequests(t *testing.T) {
 		if !queue && peer.max.Load() < 2 {
 			t.Fatalf("non-queue client serialised (max %d)", peer.max.Load())
 		}
+	}
+}
+
+func TestQueueSerialWaitHonoursDeadline(t *testing.T) {
+	queued := make(chan struct{}, 1)
+	h := newHarness(t, func(c *server.Config) {
+		c.OnQueued = func(*server.Registration) { queued <- struct{}{} }
+	})
+	reg := &server.Registration{ID: "deadline", Endpoint: "deadline", QueueMode: true,
+		Objects: []link.Object{{ID: 3, Instances: []uint16{0}}}}
+	server.SetPeer(reg, &slowPeer{})
+	h.srv.Store().Add(reg)
+	h.clock.Add(time.Hour)
+	first := make(chan error, 1)
+	go func() {
+		_, err := h.srv.Read(h.ctx, "deadline", p("/3/0/0"), server.ReadOptions{})
+		first <- err
+	}()
+	defer h.srv.Wake("deadline")
+	select {
+	case <-queued:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first request was not queued")
+	}
+
+	ctx, cancel := context.WithTimeout(h.ctx, 100*time.Millisecond)
+	defer cancel()
+	second := make(chan error, 1)
+	go func() {
+		_, err := h.srv.Read(ctx, "deadline", p("/3/0/0"), server.ReadOptions{})
+		second <- err
+	}()
+	select {
+	case err := <-second:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("second request: got %v, want deadline exceeded", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("second request did not return after its deadline while first remained queued")
+	}
+	select {
+	case err := <-first:
+		t.Fatalf("first request finished before wake: %v", err)
+	default:
+	}
+	h.srv.Wake("deadline")
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Fatalf("first request after wake: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("first request did not finish after wake")
 	}
 }
 
