@@ -41,6 +41,8 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 
 `log-format` selects `text` (default) or `json`. `log-level` selects `debug`, `info` (default), `warn`, or `error`. Both settings are available as flags and JSON configuration keys. For example, `-log-format=json -log-level=debug` writes structured logs to standard error. Invalid values stop startup.
 
+Each completed native `/v1` request emits an info-level `http access` record with `request_id`, `method`, `route`, `status`, and `duration_ms`. Authenticated requests also include `tenant_id`. The route is the request path when no route pattern is available; query strings, request bodies and authorization headers are not logged. Streaming requests are logged when they finish.
+
 The default text and info settings retain the existing log format. With another setting, standard-library `log` messages are treated as info, including messages emitted by `log.Fatal`. Choosing `warn` or `error` therefore suppresses those messages even when the daemon exits. Library `slog` messages use their own levels. The `-v` flag still controls registration and notification event messages.
 
 ## JWT bearer authentication

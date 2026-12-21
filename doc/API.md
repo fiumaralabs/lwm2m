@@ -15,6 +15,8 @@ It replaces nothing: `leshanapi` stays, only so the Zephyr interop suite runs un
 
 ## 2. Conventions
 
+Every `/v1` response includes `X-Request-Id`. A supplied ID is echoed if it contains 1–128 ASCII letters, digits, `.`, `_` or `-`; otherwise the server generates a random ID. Use it to correlate a response with its access log entry.
+
 | Topic | Rule |
 |---|---|
 | Base URL | `https://<host>/v1`. Health and metrics live outside `/v1` (§18). |
