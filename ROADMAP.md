@@ -74,7 +74,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - **Operations.** Extend metrics to cover remaining operational needs and improve structured logs, tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1). Server-observed inbound confirmable duplicates are counted by `lwm2m_coap_retransmissions_total` (#582).
 - **Hardening.**
   - Expand fuzzing of parsers and protocols beyond the existing codec targets and fuzz smoke runner (#553).
-  - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms.
+  - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms. The opt-in load harness also exercises SQLite registration persistence across a store reopen.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
 - **Resource bounds.** OSCORE observation cleanup is bounded per registration ([#652](https://github.com/fiumaralabs/lwm2m/pull/652)). SMS OSCORE lookup uses the optional `server.SMSLookup` index; stores without it use bounded hints and fall back to a scan (`transport/sms/sms.go:434`, `transport/sms/sms.go:461`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
