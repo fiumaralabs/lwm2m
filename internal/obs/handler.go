@@ -19,6 +19,7 @@ type Handler struct {
 	ready      atomic.Bool
 	counters   *Counters
 	queueDepth func(context.Context) (int, error)
+	asyncStats func() (int, uint64)
 }
 
 // New starts unready. A nil checker means no dependency check.
@@ -35,6 +36,9 @@ func (h *Handler) SetReady(ready bool) { h.ready.Store(ready) }
 
 // SetQueueDepth sets the scrape-time queue source before serving requests.
 func (h *Handler) SetQueueDepth(count func(context.Context) (int, error)) { h.queueDepth = count }
+
+// SetAsyncStats sets the scrape-time async source before serving requests.
+func (h *Handler) SetAsyncStats(stats func() (int, uint64)) { h.asyncStats = stats }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -77,6 +81,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if h.queueDepth != nil {
 			fmt.Fprintf(w, "# HELP lwm2m_operation_queue_depth Operations awaiting dispatch.\n# TYPE lwm2m_operation_queue_depth gauge\nlwm2m_operation_queue_depth %d\n", depth)
+		}
+		if h.asyncStats != nil {
+			pending, rejected := h.asyncStats()
+			fmt.Fprintf(w, "# HELP lwm2m_async_inflight Asynchronous downlinks in flight.\n# TYPE lwm2m_async_inflight gauge\nlwm2m_async_inflight %d\n", pending)
+			fmt.Fprintf(w, "# HELP lwm2m_async_rejections_total Asynchronous downlinks rejected at the limit.\n# TYPE lwm2m_async_rejections_total counter\nlwm2m_async_rejections_total %d\n", rejected)
 		}
 		return
 	}

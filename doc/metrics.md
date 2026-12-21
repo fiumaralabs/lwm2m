@@ -53,9 +53,13 @@ clock skew are recorded as zero.
 retries and test deliveries. `result` is `success` for a 2xx response and
 `failure` otherwise. Neither metric contains device or tenant labels.
 
+`lwm2m_async_inflight` is a gauge of accepted `server.Async` requests that
+have not returned, including requests waiting for a sleeping device.
+`lwm2m_async_rejections_total` counts calls rejected with `ErrAsyncFull`.
+Both are scoped to the daemon's server, have no labels, and reset on restart.
+
 These counters are process-local and reset when the daemon restarts. Only
 observed label combinations are emitted; metadata remains visible before the
 first event. Scrapes may observe a committed operation immediately before its
-counter increment. No other request, observation, queue, or transport
-metrics are emitted. A handler without a count callback emits no registration
+counter increment. A handler without a count callback emits no registration
 series.

@@ -100,6 +100,7 @@ type Server struct {
 	live              sync.Map // Peer -> struct{}: sessions of live registrations (Registered)
 	closed            bool
 	asyncPending      int
+	asyncRejections   uint64
 	asyncCtx          context.Context
 	asyncCancel       context.CancelFunc
 	uplinkClock       time.Time // protected by uplinkInflight
