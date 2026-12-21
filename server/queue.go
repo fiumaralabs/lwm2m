@@ -20,7 +20,7 @@ type queues struct {
 }
 
 type clientQueue struct {
-	serial     sync.Mutex // NSTART=1: one outstanding request (QM-02)
+	serial     chan struct{} // NSTART=1: one outstanding request (QM-02)
 	mu         sync.Mutex
 	awakeUntil time.Time
 	wakeCh     chan struct{}
@@ -35,7 +35,7 @@ func (q *queues) get(id string) *clientQueue {
 	defer q.mu.Unlock()
 	cq, ok := q.m[id]
 	if !ok {
-		cq = &clientQueue{wakeCh: make(chan struct{})}
+		cq = &clientQueue{serial: make(chan struct{}, 1), wakeCh: make(chan struct{})}
 		q.m[id] = cq
 	}
 	return cq
@@ -136,8 +136,12 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(*Regist
 		return nil, fn(reg)
 	}
 	cq := q.get(reg.ID)
-	cq.serial.Lock()
-	defer cq.serial.Unlock()
+	select {
+	case cq.serial <- struct{}{}:
+		defer func() { <-cq.serial }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	notified := false
 	for {
 		cq.mu.Lock()
