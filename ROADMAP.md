@@ -73,7 +73,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - **Native northbound API.** Continue implementing and validating the contract in [doc/API.md](doc/API.md), including queued commands, events, webhooks, tenancy and authorisation. The native API exists; `leshanapi` remains available for compatibility.
 - **Operations.** Extend metrics to cover remaining operational needs and improve structured logs, tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1). Server-observed inbound confirmable duplicates are counted by `lwm2m_coap_retransmissions_total` (#582).
 - **Hardening.**
-  - Expand fuzzing of parsers and protocols beyond the existing codec targets and fuzz smoke runner (#553).
+  - Expand fuzzing of parsers and protocols beyond the existing codec targets and fuzz smoke runner (#553), including ACL decoding and firmware URI protocol selection.
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms. The opt-in load harness also exercises SQLite registration persistence across a store reopen.
   - Get an external security review of the DTLS demux, OSCORE, SMS Secured mode and the bootstrap paths.
   - The nightly `-race` stress job guards against the one race seen once before.
