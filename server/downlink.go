@@ -100,7 +100,7 @@ func (s *Server) exchange(ctx context.Context, reg *Registration, rq request) (*
 	// Waiting for a sleeping client is bounded by the caller's ctx (QM-02);
 	// each transmission by RequestTimeout (RFC 7252 §4.8.2).
 	var resp *Response
-	err := s.queues.run(ctx, reg, func(cur *Registration) error {
+	err := s.queues.run(ctx, reg, func(ctx context.Context, cur *Registration) error {
 		if id != "" && cur.ID != id {
 			return ErrQueueDropped
 		}

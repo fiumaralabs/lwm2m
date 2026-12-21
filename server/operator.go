@@ -18,7 +18,7 @@ func (s *Server) Do(ctx context.Context, ep string, req *Message) (*Message, err
 		return nil, err
 	}
 	var out *Message
-	err = s.queues.run(ctx, reg, func(cur *Registration) error {
+	err = s.queues.run(ctx, reg, func(ctx context.Context, cur *Registration) error {
 		if cur.peer == nil {
 			return ErrNotRegistered
 		}

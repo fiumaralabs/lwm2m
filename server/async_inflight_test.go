@@ -1,0 +1,53 @@
+package server_test
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/fiumaralabs/lwm2m/server"
+)
+
+type asyncBlockingPeer struct{ started chan struct{} }
+
+func (p *asyncBlockingPeer) Exchange(ctx context.Context, _ *server.Message) (*server.Message, error) {
+	close(p.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+func (*asyncBlockingPeer) Identity() server.Identity { return server.Identity{} }
+func (*asyncBlockingPeer) RemoteAddr() net.Addr      { return &net.UDPAddr{} }
+func (*asyncBlockingPeer) Binding() string           { return "U" }
+
+func TestAsyncInflightDropCancels(t *testing.T) {
+	h := newHarness(t)
+	peer := &asyncBlockingPeer{started: make(chan struct{})}
+	reg := &server.Registration{ID: "inflight", Endpoint: "inflight", QueueMode: true}
+	server.SetPeer(reg, peer)
+	h.srv.Store().Add(reg)
+	h.srv.Wake("inflight")
+	result, err := h.srv.Async(h.ctx, "inflight", func(ctx context.Context) (*server.Response, error) {
+		return h.srv.Read(ctx, "inflight", p("/3/0/0"), server.ReadOptions{})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-peer.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not sent")
+	}
+	if !h.srv.RemoveRegistration("inflight") {
+		t.Fatal("remove")
+	}
+	select {
+	case got := <-result:
+		if !errors.Is(got.Err, server.ErrQueueDropped) {
+			t.Fatalf("got %v", got.Err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("in-flight exchange did not end")
+	}
+}
