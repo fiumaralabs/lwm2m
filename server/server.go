@@ -16,6 +16,7 @@
 package server
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -69,6 +70,8 @@ type Config struct {
 	// queue-mode client, so the application can wake it (e.g. an SMS
 	// trigger, T §6.6). It must not block.
 	OnQueued func(*Registration)
+	// AsyncLimit bounds concurrent Async requests. Zero selects 128.
+	AsyncLimit int
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 	// UplinkClockFloor seeds the receipt clock after a restart. Zero is unseeded.
@@ -96,6 +99,9 @@ type Server struct {
 	modelStates       sync.Map // registration ID -> *registrationModels, independent of Store snapshots
 	live              sync.Map // Peer -> struct{}: sessions of live registrations (Registered)
 	closed            bool
+	asyncPending      int
+	asyncCtx          context.Context
+	asyncCancel       context.CancelFunc
 	uplinkClock       time.Time // protected by uplinkInflight
 	uplinkClockBehind bool
 }
@@ -103,6 +109,9 @@ type Server struct {
 // New returns a Server. Connect transports to it (e.g. coap.New) to serve
 // clients.
 func New(cfg Config) *Server {
+	if cfg.AsyncLimit <= 0 {
+		cfg.AsyncLimit = 128
+	}
 	if cfg.Store == nil {
 		cfg.Store = NewMemoryStore()
 	}
@@ -134,6 +143,7 @@ func New(cfg Config) *Server {
 		uplinkClock: cfg.UplinkClockFloor.Round(0),
 	}
 	s.queues = newQueues(s)
+	s.asyncCtx, s.asyncCancel = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.expiryLoop()
 	return s
@@ -165,6 +175,7 @@ func (s *Server) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.asyncCancel()
 	close(s.stop)
 	s.mu.Unlock()
 	s.wg.Wait()

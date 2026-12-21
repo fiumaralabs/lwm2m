@@ -24,6 +24,7 @@ type clientQueue struct {
 	mu         sync.Mutex
 	awakeUntil time.Time
 	wakeCh     chan struct{}
+	ended      chan struct{}
 	dropped    bool
 	movedTo    string // ID of the registration that replaced this one, if any
 }
@@ -35,7 +36,7 @@ func (q *queues) get(id string) *clientQueue {
 	defer q.mu.Unlock()
 	cq, ok := q.m[id]
 	if !ok {
-		cq = &clientQueue{serial: make(chan struct{}, 1), wakeCh: make(chan struct{})}
+		cq = &clientQueue{serial: make(chan struct{}, 1), wakeCh: make(chan struct{}), ended: make(chan struct{})}
 		q.m[id] = cq
 	}
 	return cq
@@ -93,6 +94,7 @@ func (q *queues) end(id, next string) {
 		cq.mu.Lock()
 		cq.dropped = true
 		cq.movedTo = next
+		close(cq.ended)
 		close(cq.wakeCh)
 		cq.wakeCh = make(chan struct{})
 		cq.mu.Unlock()
@@ -119,7 +121,7 @@ func (s *Server) Awake(ep string) bool {
 // whose connection may have changed while waiting.
 // A request queued for a registration that a re-Register replaced follows
 // the replacement (handover).
-func (q *queues) run(ctx context.Context, reg *Registration, fn func(*Registration) error) error {
+func (q *queues) run(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) error {
 	for {
 		next, err := q.runOnce(ctx, reg, fn)
 		if next == nil {
@@ -131,16 +133,32 @@ func (q *queues) run(ctx context.Context, reg *Registration, fn func(*Registrati
 
 // runOnce is run for one registration. A non-nil registration means reg was
 // replaced before fn ran: retry on it.
-func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(*Registration) error) (*Registration, error) {
+func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) (*Registration, error) {
 	if !reg.QueueMode {
-		return nil, fn(reg)
+		if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
+			cq := q.get(reg.ID)
+			if _, ok := q.s.store.ByID(id); !ok {
+				return nil, ErrQueueDropped
+			}
+			return nil, cq.runBound(ctx, reg, fn)
+		}
+		return nil, fn(ctx, reg)
 	}
 	cq := q.get(reg.ID)
+	var ended <-chan struct{}
+	if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
+		if _, ok := q.s.store.ByID(id); !ok {
+			return nil, ErrQueueDropped
+		}
+		ended = cq.ended
+	}
 	select {
 	case cq.serial <- struct{}{}:
 		defer func() { <-cq.serial }()
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-ended:
+		return nil, ErrQueueDropped
 	}
 	notified := false
 	for {
@@ -148,6 +166,9 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(*Regist
 		dropped, awake, ch, moved := cq.dropped, !q.s.cfg.Now().After(cq.awakeUntil), cq.wakeCh, cq.movedTo
 		cq.mu.Unlock()
 		if dropped {
+			if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
+				return nil, ErrQueueDropped
+			}
 			if next, ok := q.s.store.ByID(moved); ok && moved != "" {
 				return next, nil
 			}
@@ -170,9 +191,37 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(*Regist
 	if !ok {
 		return nil, ErrQueueDropped
 	}
-	err := fn(cur)
+	var err error
+	if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
+		err = cq.runBound(ctx, cur, fn)
+	} else {
+		err = fn(ctx, cur)
+	}
 	if err == nil {
 		q.wake(cur) // a response is a message from the client
 	}
 	return nil, err
+}
+
+func (cq *clientQueue) runBound(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-cq.ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	err := fn(ctx, reg)
+	if err != nil {
+		select {
+		case <-cq.ended:
+			return ErrQueueDropped
+		default:
+		}
+	}
+	return err
 }
