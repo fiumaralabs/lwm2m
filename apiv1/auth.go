@@ -51,6 +51,9 @@ func authenticate(keys Keys, validator *JWTValidator, next http.Handler) http.Ha
 						return
 					}
 					entry := credential{hash: key.Hash, scopes: "," + strings.Join(key.Scopes, ",") + ",", tenant: key.Tenant}
+					if access, ok := r.Context().Value(accessStateKey{}).(*accessState); ok {
+						access.tenant = entry.tenant
+					}
 					ctx := context.WithValue(r.Context(), keyStoreContext{}, state)
 					next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, credentialKey{}, entry)))
 					return
@@ -60,6 +63,9 @@ func authenticate(keys Keys, validator *JWTValidator, next http.Handler) http.Ha
 		}
 		if validator != nil && len(headers) == 1 && strings.HasPrefix(headers[0], "Bearer ") && !strings.HasPrefix(headers[0], "Bearer lwm_") && !strings.ContainsAny(headers[0][7:], " 	\r\n,") {
 			if entry, err := validator.validate(r.Context(), headers[0][7:]); err == nil {
+				if access, ok := r.Context().Value(accessStateKey{}).(*accessState); ok {
+					access.tenant = entry.tenant
+				}
 				ctx := context.WithValue(r.Context(), keyStoreContext{}, state)
 				next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, credentialKey{}, entry)))
 				return

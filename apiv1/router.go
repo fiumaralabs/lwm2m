@@ -364,11 +364,11 @@ func newHandler(o Options, deviceEvents *func(server.Event)) http.Handler {
 		}
 		WriteProblem(w, 404, "not_found", "Unknown API path")
 	}))))
-	return openAPIGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return accessLog(openAPIGate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/openapi.json" {
 			serveOpenAPI(w, r)
 			return
 		}
 		secured.ServeHTTP(w, r)
-	}))
+	})))
 }
