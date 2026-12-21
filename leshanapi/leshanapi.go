@@ -4,9 +4,9 @@
 //
 // It is a thin adapter: every device operation goes through the native
 // server API, and its outcome is returned as HTTP 200 with Leshan's
-// response object ("status": "NAME(code)"). Requests to a queue-mode client
-// block until delivered or until the request timeout (spec C3); the
-// "delayed" answer of Leshan is never produced.
+// response object ("status": "NAME(code)"). By default requests to a sleeping
+// queue-mode client block until delivery or timeout. DelayedQueueMode opts in
+// to an immediate delayed answer and a subsequent REQUEST_RESPONSE event.
 //
 //	api := leshanapi.New(leshanapi.Options{})
 //	srv := server.New(server.Config{OnEvent: api.OnEvent, ...})
@@ -17,6 +17,7 @@ package leshanapi
 import (
 	"context"
 	"crypto/ecdsa"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
@@ -41,6 +42,11 @@ import (
 
 // Options configures the REST API. Zero values select Leshan's defaults.
 type Options struct {
+	// DelayedQueueMode returns immediately for sleeping queue-mode clients.
+	// Results are emitted on the event stream; timeouts, dropped registrations,
+	// transport errors and render errors do not emit an event. The request
+	// timeout starts at submission, including time spent waiting for wakeup.
+	DelayedQueueMode bool
 	// Prefix is the mount point, default "/api".
 	Prefix string
 	// Timeout applies when a request carries no valid ?timeout= (seconds);
@@ -149,10 +155,11 @@ func segments(p string) []string {
 // call is one device operation: fn talks to the device, render fills the
 // type-specific fields of the response object.
 type call struct {
-	paths   []lwm2m.Path // targets, for the Security-object rule
-	fn      func(ctx context.Context) (*server.Response, error)
-	render  func(resp *server.Response, j *responseJSON) error
-	cleanup func()
+	paths        []lwm2m.Path // targets, for the Security-object rule
+	skipReserved bool         // cancellation already refers to an existing observation
+	fn           func(ctx context.Context) (*server.Response, error)
+	render       func(resp *server.Response, j *responseJSON) error
+	cleanup      func()
 }
 
 func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +255,7 @@ func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
 		textError(w, http.StatusBadRequest, "Invalid request: "+err.Error())
 		return
 	}
-	a.run(w, r, c)
+	a.run(w, r, c, reg)
 }
 
 func (a *API) registration(srv *server.Server, reg *server.Registration) registrationJSON {
@@ -281,12 +288,18 @@ func reservedObject(paths []lwm2m.Path) bool {
 	return false
 }
 
-func (a *API) run(w http.ResponseWriter, r *http.Request, c *call) {
-	if c.cleanup != nil {
-		defer c.cleanup()
-	}
-	if reservedObject(c.paths) {
+func (a *API) run(w http.ResponseWriter, r *http.Request, c *call, reg *server.Registration) {
+	defer func() {
+		if c.cleanup != nil {
+			c.cleanup()
+		}
+	}()
+	if !c.skipReserved && reservedObject(c.paths) {
 		writeJSON(w, newResponse(codes.Unauthorized, nil))
+		return
+	}
+	if a.opts.DelayedQueueMode && reg.QueueMode && !a.srv.Load().Awake(reg.Endpoint) {
+		a.runDelayed(w, r, c, reg)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), a.timeout(r))
@@ -314,6 +327,63 @@ func (a *API) run(w http.ResponseWriter, r *http.Request, c *call) {
 		}
 	}
 	writeJSON(w, j)
+}
+
+type delayedResponse struct {
+	Endpoint string        `json:"ep"`
+	Path     *string       `json:"path,omitempty"`
+	ID       string        `json:"requestId"`
+	Response *responseJSON `json:"response,omitempty"`
+	Delayed  bool          `json:"delayed"`
+}
+
+func (a *API) runDelayed(w http.ResponseWriter, r *http.Request, c *call, reg *server.Registration) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		textError(w, http.StatusInternalServerError, "Unexpected exception: "+err.Error())
+		return
+	}
+	id[6] = id[6]&0x0f | 0x40
+	id[8] = id[8]&0x3f | 0x80
+	d := delayedResponse{Endpoint: reg.Endpoint, ID: fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), Delayed: true}
+	segs := segments(strings.TrimPrefix(r.URL.Path, a.opts.Prefix+"/clients"))
+	composite := len(segs) > 1 && segs[1] == "composite"
+	if !composite && len(c.paths) == 1 {
+		path := c.paths[0].String()
+		d.Path = &path
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), a.timeout(r))
+	cleanup := c.cleanup
+	c.cleanup = nil
+	_, err := a.srv.Load().Async(ctx, reg.Endpoint, func(ctx context.Context) (*server.Response, error) {
+		defer cancel()
+		if cleanup != nil {
+			defer cleanup()
+		}
+		resp, err := c.fn(server.WithRegistration(ctx, reg.ID))
+		if err != nil || resp == nil {
+			return resp, err
+		}
+		j := newResponse(resp.Code, resp.Payload)
+		if resp.Success() && c.render != nil {
+			if err := c.render(resp, &j); err != nil {
+				return resp, err
+			}
+		}
+		event := d
+		event.Response = &j
+		a.hub.publish("REQUEST_RESPONSE", reg.Endpoint, event)
+		return resp, nil
+	})
+	if err != nil {
+		cancel()
+		if cleanup != nil {
+			cleanup()
+		}
+		textError(w, http.StatusServiceUnavailable, "Unable to queue request: "+err.Error())
+		return
+	}
+	writeJSON(w, d)
 }
 
 func parsePath(segs []string) (lwm2m.Path, error) {
@@ -646,7 +716,7 @@ func (a *API) cancel(w http.ResponseWriter, r *http.Request, srv *server.Server,
 			obs = append(obs, ob)
 		}
 	}
-	a.cancelObservations(w, r, srv, obs, a.content(reg, p),
+	a.cancelObservations(w, r, srv, reg, []lwm2m.Path{p}, obs, a.content(reg, p),
 		fmt.Sprintf("no observation for path %s for  client '%s'", p, reg.Endpoint))
 }
 
@@ -664,12 +734,12 @@ func (a *API) cancelComposite(w http.ResponseWriter, r *http.Request, srv *serve
 			obs = append(obs, ob)
 		}
 	}
-	a.cancelObservations(w, r, srv, obs, a.compositeRender(reg, paths),
+	a.cancelObservations(w, r, srv, reg, paths, obs, a.compositeRender(reg, paths),
 		fmt.Sprintf("no composite observation for paths %v for  client '%s'", paths, reg.Endpoint))
 }
 
 func (a *API) cancelObservations(w http.ResponseWriter, r *http.Request, srv *server.Server,
-	obs []*server.Observation, render func(*server.Response, *responseJSON) error, notFound string) {
+	reg *server.Registration, paths []lwm2m.Path, obs []*server.Observation, render func(*server.Response, *responseJSON) error, notFound string) {
 	if _, active := r.URL.Query()["active"]; !active {
 		for _, ob := range obs {
 			_, _ = srv.CancelObservation(r.Context(), ob, false)
@@ -681,9 +751,9 @@ func (a *API) cancelObservations(w http.ResponseWriter, r *http.Request, srv *se
 		textError(w, http.StatusNotFound, notFound)
 		return
 	}
-	a.run(w, r, &call{render: render, fn: func(ctx context.Context) (*server.Response, error) {
+	a.run(w, r, &call{paths: paths, skipReserved: true, render: render, fn: func(ctx context.Context) (*server.Response, error) {
 		return srv.CancelObservation(ctx, obs[0], true)
-	}})
+	}}, reg)
 }
 
 // --- /security -------------------------------------------------------------
