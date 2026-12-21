@@ -135,6 +135,13 @@ func (q *queues) run(ctx context.Context, reg *Registration, fn func(context.Con
 // replaced before fn ran: retry on it.
 func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) (*Registration, error) {
 	if !reg.QueueMode {
+		if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
+			cq := q.get(reg.ID)
+			if _, ok := q.s.store.ByID(id); !ok {
+				return nil, ErrQueueDropped
+			}
+			return nil, cq.runBound(ctx, reg, fn)
+		}
 		return nil, fn(ctx, reg)
 	}
 	cq := q.get(reg.ID)
@@ -184,32 +191,37 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context
 	if !ok {
 		return nil, ErrQueueDropped
 	}
+	var err error
 	if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			select {
-			case <-cq.ended:
-				cancel()
-			case <-ctx.Done():
-			}
-		}()
-		defer func() { cancel(); <-done }()
-	}
-	err := fn(ctx, cur)
-	if err != nil {
-		if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
-			select {
-			case <-cq.ended:
-				return nil, ErrQueueDropped
-			default:
-			}
-		}
+		err = cq.runBound(ctx, cur, fn)
+	} else {
+		err = fn(ctx, cur)
 	}
 	if err == nil {
 		q.wake(cur) // a response is a message from the client
 	}
 	return nil, err
+}
+
+func (cq *clientQueue) runBound(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-cq.ended:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	defer func() { cancel(); <-done }()
+	err := fn(ctx, reg)
+	if err != nil {
+		select {
+		case <-cq.ended:
+			return ErrQueueDropped
+		default:
+		}
+	}
+	return err
 }
