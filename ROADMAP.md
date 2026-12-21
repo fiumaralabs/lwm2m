@@ -64,7 +64,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 - EST's router supports explicitly configured ArbitraryLabel routes and opt-in `/.well-known/core` discovery (`security/est/est.go`).
 - Leshan API:
   - The configured server certificate is exposed; server RPK is not exposed.
-  - The SLEEPING, COAPLOG and REQUEST_RESPONSE events are not emitted (`leshanapi/events.go:48`).
+  - REQUEST_RESPONSE is emitted for completed delayed queue-mode requests when `leshanapi.Options.DelayedQueueMode` is enabled. SLEEPING and COAPLOG are not emitted.
 
 ## 4. Production readiness (P1)
 
