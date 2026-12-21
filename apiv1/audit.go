@@ -18,14 +18,15 @@ import (
 
 // AuditEntry is a secret-free record of an authenticated mutation attempt.
 type AuditEntry struct {
-	ID       string            `json:"id"`
-	Time     time.Time         `json:"time"`
-	Actor    AuditActor        `json:"actor"`
-	Action   string            `json:"action"`
-	Resource string            `json:"resource"`
-	Status   int               `json:"status"`
-	IP       string            `json:"ip"`
-	Summary  map[string]string `json:"summary"`
+	ID        string            `json:"id"`
+	RequestID string            `json:"requestId,omitempty"`
+	Time      time.Time         `json:"time"`
+	Actor     AuditActor        `json:"actor"`
+	Action    string            `json:"action"`
+	Resource  string            `json:"resource"`
+	Status    int               `json:"status"`
+	IP        string            `json:"ip"`
+	Summary   map[string]string `json:"summary"`
 }
 type AuditActor struct {
 	Kind string `json:"kind"`
@@ -166,6 +167,9 @@ func recordAudit(s AuditStore, next http.Handler) http.Handler {
 		}
 		// Never copy request or response data into summaries: even innocent-looking fields may contain secrets.
 		e := AuditEntry{ID: "aud_" + hex.EncodeToString(random[:]), Time: time.Now().UTC(), Actor: actor, Action: auditAction(r), Resource: auditResource(r.URL.EscapedPath(), aw.status), Status: aw.status, IP: ip, Summary: map[string]string{}}
+		if state, ok := r.Context().Value(accessStateKey{}).(*accessState); ok {
+			e.RequestID = state.requestID
+		}
 		if err := s.Append(tenant, e); err != nil {
 			slog.Error("Cannot append audit entry", "error", err)
 		}

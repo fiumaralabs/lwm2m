@@ -1035,10 +1035,12 @@ The current native API returns `{"devices":0,"registered":0,"daily":{"2026-01-01
 ```json
 {"id": "aud_...", "time": "...", "actor": {"kind": "user", "id": "user_123", "name": "ana@example.com"},
  "action": "operation.create", "resource": "/v1/devices/urn:imei:.../operations/op_...",
- "status": 202, "ip": "198.51.100.4", "summary": {"type": "execute", "path": "/3/0/4"}}
+ "status": 202, "ip": "198.51.100.4", "requestId": "abc-123", "summary": {"type": "execute", "path": "/3/0/4"}}
 ```
 
 Secrets never appear in `summary`. Successful recognized mutation paths are recorded as resource paths; failed or unrecognized paths are recorded as `/[redacted]` because path segments may contain credentials. Do not use secrets as resource identifiers. Filters: `actor`, `action`, `resource`, `from`, `to`.
+
+When present, `requestId` matches the `X-Request-Id` response header and access-log request ID; older entries may omit it.
 
 ## 18. Server
 

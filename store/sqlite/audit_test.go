@@ -28,6 +28,7 @@ func TestAuditStoreContract(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := tc.open(t)
 			a := apiv1.AuditEntry{ID: "same", Time: time.Date(2024, 1, 1, 0, 0, 0, 123, time.UTC), Actor: apiv1.AuditActor{Kind: "apikey", ID: "id", Name: "name"}, Action: "create", Resource: "/v1/devices", Status: 201, IP: "127.0.0.1", Summary: map[string]string{"x": "original"}}
+			a.RequestID = "abc-123"
 			b := a
 			b.ID = "second"
 			b.Time = a.Time.Add(-time.Hour)
