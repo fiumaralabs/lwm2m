@@ -42,13 +42,13 @@ func TestCheckValueRangeForms(t *testing.T) {
 		{"fixed byte length invalid", model.Resource{Type: lwm2m.TypeString, Range: "12 bytes"}, lwm2m.String("abc"), model.ErrRange},
 		{"fixed opaque length invalid", model.Resource{Type: lwm2m.TypeOpaque, Range: "6 bytes"}, lwm2m.Opaque([]byte{1}), model.ErrRange},
 		{"8-Bits in range", model.Resource{Type: lwm2m.TypeInteger, Range: "8-Bits"}, lwm2m.Integer(127), nil},
-		{"8-Bits out of range", model.Resource{Type: lwm2m.TypeInteger, Range: "8-Bits"}, lwm2m.Integer(128), model.ErrRange},
+		{"8-Bits out of range", model.Resource{Type: lwm2m.TypeInteger, Range: "8-Bits"}, lwm2m.Integer(256), model.ErrRange},
 		{"8 bits unsigned max", model.Resource{Type: lwm2m.TypeUnsigned, Range: "8 bits"}, lwm2m.Unsigned(255), nil},
 		{"8 bits unsigned high", model.Resource{Type: lwm2m.TypeUnsigned, Range: "8 bits"}, lwm2m.Unsigned(256), model.ErrRange},
 		{"signed bits min", bits, lwm2m.Integer(-128), nil},
 		{"signed bits max", bits, lwm2m.Integer(127), nil},
 		{"signed bits low", bits, lwm2m.Integer(-129), model.ErrRange},
-		{"signed bits high", bits, lwm2m.Integer(128), model.ErrRange},
+		{"signed bits high", bits, lwm2m.Integer(256), model.ErrRange},
 		{"negative hyphen min", model.Resource{Type: lwm2m.TypeInteger, Range: "-128-127"}, lwm2m.Integer(-128), nil},
 		{"negative hyphen low", model.Resource{Type: lwm2m.TypeInteger, Range: "-128-127"}, lwm2m.Integer(-129), model.ErrRange},
 		{"negative hyphen high", model.Resource{Type: lwm2m.TypeInteger, Range: "-128-127"}, lwm2m.Integer(128), model.ErrRange},
@@ -91,5 +91,41 @@ func TestCheckValueRangeForms(t *testing.T) {
 				t.Errorf("got %v, want %v", err, c.want)
 			}
 		})
+	}
+}
+
+func TestBundledBitmapAndLengthChoices(t *testing.T) {
+	for _, version := range []model.Version{v(1, 0), v(2, 0), v(2, 1), v(3, 0), v(3, 1)} {
+		obj, ok := model.Default().Get(20, version)
+		if !ok {
+			t.Fatalf("object 20 version %v missing", version)
+		}
+		r := obj.Resources[4013]
+		for _, n := range []int64{128, 255} {
+			if err := r.CheckValue(lwm2m.Integer(n)); err != nil {
+				t.Errorf("version %v bitmap %d: %v", version, n, err)
+			}
+		}
+		if err := r.CheckValue(lwm2m.Integer(256)); !errors.Is(err, model.ErrRange) {
+			t.Errorf("version %v bitmap 256: %v", version, err)
+		}
+	}
+	obj, ok := model.Default().Get(0, v(1, 0))
+	if !ok {
+		t.Fatal("object 0 missing")
+	}
+	r := obj.Resources[8]
+	if r.Range != "16-32-48 bytes" {
+		t.Fatalf("unexpected range %q", r.Range)
+	}
+	for _, n := range []int{16, 32, 48} {
+		if err := r.CheckValue(lwm2m.Opaque(make([]byte, n))); err != nil {
+			t.Errorf("length %d: %v", n, err)
+		}
+	}
+	for _, n := range []int{0, 1, 17, 33, 49} {
+		if err := r.CheckValue(lwm2m.Opaque(make([]byte, n))); !errors.Is(err, model.ErrRange) {
+			t.Errorf("length %d: %v", n, err)
+		}
 	}
 }
