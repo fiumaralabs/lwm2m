@@ -282,9 +282,12 @@ POST /v1/devices/urn:imei:350000000000001/operations?wait=30
 
 `?wait=N` (0 to 60 seconds) holds the response until the operation ends or N seconds pass. If it ends in time the reply is **200** with the finished operation; otherwise **202** with its current state and a `Location` header. Without `wait`, the reply is always 202.
 
+`requestId`, when present, is the creating `/v1` request's `X-Request-Id`; older or non-HTTP operations may omit it.
+
 ```json
 {
   "id": "op_01J9Z0...",
+  "requestId": "abc-123",
   "device": "urn:imei:350000000000001",
   "type": "read",
   "request": {"paths": ["/3/0"]},
