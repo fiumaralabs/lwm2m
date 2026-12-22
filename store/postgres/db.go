@@ -31,5 +31,8 @@ func (d *DB) Webhooks() *Webhooks { return &Webhooks{db: d.db} }
 // WebhookDeliveries returns a delivery history store using the shared connection pool.
 func (d *DB) WebhookDeliveries() *WebhookDeliveries { return &WebhookDeliveries{db: d.db} }
 
+// Operations returns an operations store using the shared connection pool.
+func (d *DB) Operations() *Operations { return &Operations{db: d.db} }
+
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
