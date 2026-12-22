@@ -34,6 +34,17 @@ func TestCheckValueRangeForms(t *testing.T) {
 		{"hyphen upper", hyphen, lwm2m.Integer(999), nil},
 		{"hyphen low", hyphen, lwm2m.Integer(-1), model.ErrRange},
 		{"hyphen high", hyphen, lwm2m.Integer(1000), model.ErrRange},
+		{"alternative byte length valid", model.Resource{Type: lwm2m.TypeString, Range: "0 or 26 Bytes"}, lwm2m.String(""), nil},
+		{"alternative byte length second", model.Resource{Type: lwm2m.TypeString, Range: "0 or 26 Bytes"}, lwm2m.String("abcdefghijklmnopqrstuvwxyz"), nil},
+		{"alternative byte length invalid", model.Resource{Type: lwm2m.TypeString, Range: "0 or 26 Bytes"}, lwm2m.String("x"), model.ErrRange},
+		{"comma opaque length invalid", model.Resource{Type: lwm2m.TypeOpaque, Range: "16,32,48"}, lwm2m.Opaque([]byte{1}), model.ErrRange},
+		{"fixed byte length", model.Resource{Type: lwm2m.TypeString, Range: "12 bytes"}, lwm2m.String("abcdefghijkl"), nil},
+		{"fixed byte length invalid", model.Resource{Type: lwm2m.TypeString, Range: "12 bytes"}, lwm2m.String("abc"), model.ErrRange},
+		{"fixed opaque length invalid", model.Resource{Type: lwm2m.TypeOpaque, Range: "6 bytes"}, lwm2m.Opaque([]byte{1}), model.ErrRange},
+		{"8-Bits in range", model.Resource{Type: lwm2m.TypeInteger, Range: "8-Bits"}, lwm2m.Integer(127), nil},
+		{"8-Bits out of range", model.Resource{Type: lwm2m.TypeInteger, Range: "8-Bits"}, lwm2m.Integer(128), model.ErrRange},
+		{"8 bits unsigned max", model.Resource{Type: lwm2m.TypeUnsigned, Range: "8 bits"}, lwm2m.Unsigned(255), nil},
+		{"8 bits unsigned high", model.Resource{Type: lwm2m.TypeUnsigned, Range: "8 bits"}, lwm2m.Unsigned(256), model.ErrRange},
 		{"signed bits min", bits, lwm2m.Integer(-128), nil},
 		{"signed bits max", bits, lwm2m.Integer(127), nil},
 		{"signed bits low", bits, lwm2m.Integer(-129), model.ErrRange},
@@ -71,7 +82,7 @@ func TestCheckValueRangeForms(t *testing.T) {
 		{"malformed suffix after match", model.Resource{Type: lwm2m.TypeInteger, Range: "1,2,prose"}, lwm2m.Integer(5), nil},
 		{"malformed text", model.Resource{Type: lwm2m.TypeInteger, Range: "a,b"}, lwm2m.Integer(5), nil},
 		{"ambiguous prose", model.Resource{Type: lwm2m.TypeInteger, Range: "8 bits or more"}, lwm2m.Integer(1000), nil},
-		{"string list remains free", model.Resource{Type: lwm2m.TypeString, Range: "1,2"}, lwm2m.String("abc"), nil},
+		{"string list invalid length", model.Resource{Type: lwm2m.TypeString, Range: "1,2"}, lwm2m.String("abc"), model.ErrRange},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

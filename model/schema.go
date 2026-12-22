@@ -75,14 +75,16 @@ var (
 
 var rangeRE = regexp.MustCompile(`^(-?\d+(?:\.\d+)?)\.\.(-?\d+(?:\.\d+)?)(?i:\s*bytes?)?$`)
 var hyphenRangeRE = regexp.MustCompile(`^(-?\d+)-(-?\d+)(?i:\s*bytes?)?$`)
-var bitRangeRE = regexp.MustCompile(`^(\d+) bit$`)
+var fixedLengthRE = regexp.MustCompile(`^(\d+)(?i:\s*bytes?)?$`)
+var lengthChoicesRE = regexp.MustCompile(`^(\d+(?:(?:,\s*| or )\d+)+)(?i:\s*bytes?)?$`)
+var bitRangeRE = regexp.MustCompile(`^(\d+)(?:-|\s+)(?i:bits?)$`)
 var numericPartRE = regexp.MustCompile(`^(?:-?\d+(?:\.\d+)?\.\.-?\d+(?:\.\d+)?|-?\d+--?\d+|-?\d+(?:\.\d+)?)$`)
 var numericValueRE = regexp.MustCompile(`^-?\d+(?:\.\d+)?$`)
 
 // CheckValue type-checks v against the resource (Core App. C, DT-02) and
-// enforces inclusive numeric ranges and integer bit widths; for
-// String and Opaque the range is a length in octets (Core App. D.1).
-// Unrecognized range text is not enforced.
+// enforces inclusive numeric ranges and integer bit widths (including N-Bits);
+// for String and Opaque it enforces recognized octet lengths and alternatives
+// (Core App. D.1). Unrecognized range text is not enforced.
 func (r *Resource) CheckValue(v lwm2m.Value) error {
 	if r.Type == lwm2m.TypeNone || v.Type != r.Type {
 		return fmt.Errorf("%w: resource %d is %s, value is %s", ErrType, r.ID, r.Type, v.Type)
@@ -95,6 +97,27 @@ func (r *Resource) CheckValue(v lwm2m.Value) error {
 			return fmt.Errorf("%w: resource %d: %q not in %s", ErrRange, r.ID, v.Str, r.Range)
 		}
 		return nil
+	}
+	if v.Type == lwm2m.TypeString || v.Type == lwm2m.TypeOpaque {
+		if m := lengthChoicesRE.FindStringSubmatch(r.Range); m != nil {
+			length := len(v.Str)
+			if v.Type == lwm2m.TypeOpaque {
+				length = len(v.Bytes)
+			}
+			choices := strings.ReplaceAll(m[1], " or ", ",")
+			for _, choice := range strings.Split(choices, ",") {
+				n, err := strconv.ParseUint(strings.TrimSpace(choice), 10, 64)
+				if err == nil && n == uint64(length) {
+					return nil
+				}
+			}
+			return fmt.Errorf("%w: resource %d: length %d not in %s", ErrRange, r.ID, length, r.Range)
+		}
+		if m := fixedLengthRE.FindStringSubmatch(r.Range); m != nil {
+			resource := *r
+			resource.Range = m[1] + ".." + m[1]
+			return resource.CheckValue(v)
+		}
 	}
 	if strings.Contains(r.Range, ",") && (v.Type == lwm2m.TypeInteger || v.Type == lwm2m.TypeUnsigned || v.Type == lwm2m.TypeFloat) {
 		parts := strings.Split(r.Range, ",")
