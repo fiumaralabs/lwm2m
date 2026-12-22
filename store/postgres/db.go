@@ -25,5 +25,8 @@ func (d *DB) Settings() *Settings { return &Settings{db: d.db} }
 // APIKeys returns an API key store using the shared connection pool.
 func (d *DB) APIKeys() *APIKeys { return &APIKeys{db: d.db} }
 
+// Webhooks returns a webhook store using the shared connection pool.
+func (d *DB) Webhooks() *Webhooks { return &Webhooks{db: d.db} }
+
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
