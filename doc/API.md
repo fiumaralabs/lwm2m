@@ -338,7 +338,7 @@ The `error.code` values for device answers: `bad_request` (4.00), `unauthorized`
 | Method | Path | Description |
 |---|---|---|
 | `POST` | `/v1/devices/{ep}/operations` | Create |
-| `GET` | `/v1/devices/{ep}/operations` | List for a device. Filters: `status`, `type`, `job`. Newest first. |
+| `GET` | `/v1/devices/{ep}/operations` | List for a device. Filters: `status`, `type`, `job`, `requestId` (exact match, 1–128 characters from `[A-Za-z0-9._-]`). Newest first. |
 | `GET` | `/v1/operations` | List across devices, same filters plus `device`, `selector` |
 | `GET` | `/v1/operations/{id}` | Get. Also takes `?wait=N`, to long-poll for the end. |
 | `DELETE` | `/v1/operations/{id}` | Cancel a queued operation |
@@ -1041,7 +1041,7 @@ The current native API returns `{"devices":0,"registered":0,"daily":{"2026-01-01
  "status": 202, "ip": "198.51.100.4", "requestId": "abc-123", "summary": {"type": "execute", "path": "/3/0/4"}}
 ```
 
-Secrets never appear in `summary`. Successful recognized mutation paths are recorded as resource paths; failed or unrecognized paths are recorded as `/[redacted]` because path segments may contain credentials. Do not use secrets as resource identifiers. Filters: `actor`, `action`, `resource`, `from`, `to`.
+Secrets never appear in `summary`. Successful recognized mutation paths are recorded as resource paths; failed or unrecognized paths are recorded as `/[redacted]` because path segments may contain credentials. Do not use secrets as resource identifiers. Filters: `actor`, `action`, `resource`, `from`, `to`, `requestId` (exact match, 1–128 characters from `[A-Za-z0-9._-]`).
 
 When present, `requestId` matches the `X-Request-Id` response header and access-log request ID; older entries may omit it.
 

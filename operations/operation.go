@@ -18,6 +18,7 @@ type ListFilter struct {
 	Status        []Status
 	Type          string
 	Job           string
+	RequestID     string `json:",omitempty"`
 }
 
 type Status string
