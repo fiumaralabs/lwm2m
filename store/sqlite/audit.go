@@ -14,29 +14,32 @@ var _ apiv1.AuditStore = (*Audit)(nil)
 
 func (s *Devices) Audit() *Audit { return &Audit{db: s.db} }
 func (s *Audit) Append(tenant string, entry apiv1.AuditEntry) error {
+	requestID := entry.RequestID
+	entry.RequestID = ""
 	body, err := json.Marshal(entry)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec("INSERT INTO audit_log(tenant,body) VALUES(?,?)", tenant, string(body))
+	_, err = s.db.Exec("INSERT INTO audit_log(tenant,body,request_id) VALUES(?,?,?)", tenant, string(body), requestID)
 	return err
 }
 func (s *Audit) List(tenant string) ([]apiv1.AuditEntry, error) {
-	rows, err := s.db.Query("SELECT body FROM audit_log WHERE tenant=? ORDER BY sequence", tenant)
+	rows, err := s.db.Query("SELECT body,request_id FROM audit_log WHERE tenant=? ORDER BY sequence", tenant)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []apiv1.AuditEntry
 	for rows.Next() {
-		var body string
-		if err := rows.Scan(&body); err != nil {
+		var body, requestID string
+		if err := rows.Scan(&body, &requestID); err != nil {
 			return nil, err
 		}
 		var entry apiv1.AuditEntry
 		if err := json.Unmarshal([]byte(body), &entry); err != nil {
 			return nil, err
 		}
+		entry.RequestID = requestID
 		out = append(out, entry)
 	}
 	return out, rows.Err()

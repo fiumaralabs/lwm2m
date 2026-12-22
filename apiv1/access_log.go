@@ -10,7 +10,7 @@ import (
 )
 
 type accessStateKey struct{}
-type accessState struct{ tenant string }
+type accessState struct{ tenant, requestID string }
 
 type accessWriter struct {
 	http.ResponseWriter
@@ -43,7 +43,7 @@ func accessLog(next http.Handler) http.Handler {
 			id = rand.Text()
 		}
 		w.Header().Set("X-Request-Id", id)
-		state := &accessState{}
+		state := &accessState{requestID: id}
 		r = r.WithContext(context.WithValue(r.Context(), accessStateKey{}, state))
 		rw := &accessWriter{ResponseWriter: w}
 		defer func() {
