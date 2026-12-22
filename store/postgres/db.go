@@ -40,5 +40,8 @@ func (d *DB) Events() *Events { return &Events{db: d.db} }
 // Devices returns a device store using the shared connection pool.
 func (d *DB) Devices() *Devices { return &Devices{db: d.db} }
 
+// Security returns a security store using the shared connection pool.
+func (d *DB) Security() *SecurityStore { return &SecurityStore{db: d.db} }
+
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
