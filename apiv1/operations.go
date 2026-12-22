@@ -165,6 +165,9 @@ func (o Options) serveOperations(w http.ResponseWriter, r *http.Request) {
 			Suite           *uint8                     `json:"suite,omitempty"`
 		}{input.Attributes, input.Paths, input.Path, input.Depth, input.Values, input.Mode, input.Arguments, input.LifetimeSeconds, input.Binding, input.Suite})
 		op := operations.New(tenant, ep, input.Type, request, input.TTL, time.Now().UTC())
+		if state, ok := r.Context().Value(accessStateKey{}).(*accessState); ok {
+			op.RequestID = state.requestID
+		}
 		keyID := strings.SplitN(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer lwm_"), "_", 2)[0]
 		op.CreatedBy = operations.Actor{Kind: "apiKey", ID: "key_" + keyID}
 		if input.WhenOffline != "" {

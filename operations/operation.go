@@ -52,6 +52,7 @@ type Operation struct {
 	JobStep     *int            `json:"-"`
 	Tenant      string          `json:"-"`
 	ID          string          `json:"id"`
+	RequestID   string          `json:"requestId,omitempty"`
 	Device      string          `json:"device"`
 	Type        string          `json:"type"`
 	Request     json.RawMessage `json:"request"`
