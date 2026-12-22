@@ -19,18 +19,17 @@ func TestBundledRangeClassification(t *testing.T) {
 		"0-100", "0-255", "0-255 bytes", "0-4", "0-50", "0-6", "0-7", "0-8", "0-999",
 		"0..1", "0..100", "0..11", "0..111", "0..15", "0..2", "0..200", "0..255", "0..255 bytes", "0..3", "0..31", "0..32", "0..4", "0..5", "0..50", "0..6", "0..65535", "0..7", "0..8", "0..9", "0..999",
 		"1-65534", "1-65535", "1..15", "1..25", "1..256", "1..256 Bytes", "1..3", "1..32", "1..32 Bytes", "1..4", "1..63", "1..64", "1..64 Bytes", "1..65534", "1..9",
-		"0 or 26 Bytes", "10 or 26 Bytes", "10,26", "16,32,48",
+		"0 or 26 Bytes", "10 or 26 Bytes", "10,26", "16,32,48", "16-32-48 bytes",
 		"12", "12 Bytes", "12 bytes", "16-bit", "3", "3 Bytes", "32 bytes", "6", "6 bytes", "64", "64 Bytes", "8 bit", "8-Bits",
 	} {
 		enforced[text] = true
 	}
 	unenforced := map[string]string{
-		"":               "No range specified.",
-		"16-32-48 bytes": "Multiple opaque lengths are not parsed.",
-		"1 bytes":        "Integer byte-width semantics are not explicit.",
-		"2 bytes":        "Integer byte-width semantics are not explicit.",
-		"255":            "A single integer could be a limit or an enumerated value.",
-		"[1:4]":          "The notation does not specify inclusive bounds.",
+		"":        "No range specified.",
+		"1 bytes": "Integer byte-width semantics are not explicit.",
+		"2 bytes": "Integer byte-width semantics are not explicit.",
+		"255":     "A single integer could be a limit or an enumerated value.",
+		"[1:4]":   "The notation does not specify inclusive bounds.",
 		"The possible values are those listed in the LwM2M Core Specification": "Values are specified externally.",
 		"The possible values of Resource are listed in 5.3.1.1":                "Values are specified externally.",
 	}
