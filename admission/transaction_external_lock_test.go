@@ -16,7 +16,7 @@ func TestCommitRestoredConcurrentExternalWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	other, err := sql.Open("sqlite", path)
+	other, err := openExternalWriter(path)
 	if err != nil {
 		t.Fatal(err)
 	}

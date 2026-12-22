@@ -67,6 +67,22 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lwm2m
+          POSTGRES_PASSWORD: test-only
+          POSTGRES_DB: lwm2m
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lwm2m -d lwm2m"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      LWM2M_POSTGRES_TEST_DSN: postgres://lwm2m:test-only@localhost:5432/lwm2m?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -78,6 +94,8 @@ jobs:
           if [ -n "$out" ]; then echo "unformatted:"; echo "$out"; exit 1; fi
       - name: vet
         run: go vet ./...
+      - name: postgres conformance
+        run: go test -v -count=1 ./store/postgres
       - name: test (race)
         run: go test -race -count=1 ./...
       - name: spec coverage
