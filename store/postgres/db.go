@@ -1,0 +1,29 @@
+package postgres
+
+import "database/sql"
+
+// DB owns the connection pool shared by the PostgreSQL stores.
+type DB struct{ db *sql.DB }
+
+// OpenDB connects and applies pending migrations.
+func OpenDB(dsn string) (*DB, error) {
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &DB{db: db}, nil
+}
+
+// Settings returns a settings store using the shared connection pool.
+// Closing it also closes the shared pool; prefer DB.Close when sharing stores.
+func (d *DB) Settings() *Settings { return &Settings{db: d.db} }
+
+// APIKeys returns an API key store using the shared connection pool.
+func (d *DB) APIKeys() *APIKeys { return &APIKeys{db: d.db} }
+
+// Close releases the shared connection pool and invalidates its stores.
+func (d *DB) Close() error { return d.db.Close() }

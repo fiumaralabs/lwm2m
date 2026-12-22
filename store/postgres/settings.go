@@ -24,15 +24,11 @@ type envelope struct {
 
 // Open connects and applies pending migrations before returning a settings store.
 func Open(dsn string) (*Settings, error) {
-	db, err := sql.Open("pgx", dsn)
+	db, err := OpenDB(dsn)
 	if err != nil {
 		return nil, err
 	}
-	if err := migrate(db); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return &Settings{db: db}, nil
+	return db.Settings(), nil
 }
 
 func migrate(db *sql.DB) error {
