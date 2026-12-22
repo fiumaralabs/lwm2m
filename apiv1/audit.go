@@ -176,7 +176,10 @@ func recordAudit(s AuditStore, next http.Handler) http.Handler {
 	})
 }
 
-type auditCursor struct{ Tenant, Actor, Action, Resource, From, To, Before string }
+type auditCursor struct {
+	Tenant, Actor, Action, Resource, From, To, Before string
+	RequestID                                         string `json:",omitempty"`
+}
 
 func serveAudit(s AuditStore, w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -187,6 +190,10 @@ func serveAudit(s AuditStore, w http.ResponseWriter, r *http.Request) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		WriteProblem(w, 400, "invalid_query", "Invalid query")
+		return
+	}
+	if q.Has("requestId") && (len(q["requestId"]) != 1 || !validRequestID(q.Get("requestId"))) {
+		WriteProblem(w, 400, "invalid_request", "Invalid requestId")
 		return
 	}
 	for _, key := range []string{"actor", "action", "resource", "from", "to", "cursor", "limit"} {
@@ -203,7 +210,7 @@ func serveAudit(s AuditStore, w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 400, "invalid_limit", "limit must be between 1 and 500")
 		return
 	}
-	c := auditCursor{Tenant: TenantFrom(r.Context()), Actor: q.Get("actor"), Action: q.Get("action"), Resource: q.Get("resource"), From: q.Get("from"), To: q.Get("to")}
+	c := auditCursor{Tenant: TenantFrom(r.Context()), Actor: q.Get("actor"), Action: q.Get("action"), Resource: q.Get("resource"), From: q.Get("from"), To: q.Get("to"), RequestID: q.Get("requestId")}
 	var from, to time.Time
 	if c.From != "" {
 		from, err = time.Parse(time.RFC3339Nano, c.From)
@@ -253,7 +260,7 @@ func serveAudit(s AuditStore, w http.ResponseWriter, r *http.Request) {
 			}
 			continue
 		}
-		if c.Actor != "" && e.Actor.ID != c.Actor || c.Action != "" && e.Action != c.Action || c.Resource != "" && e.Resource != c.Resource || !from.IsZero() && e.Time.Before(from) || !to.IsZero() && e.Time.After(to) {
+		if c.RequestID != "" && e.RequestID != c.RequestID || c.Actor != "" && e.Actor.ID != c.Actor || c.Action != "" && e.Action != c.Action || c.Resource != "" && e.Resource != c.Resource || !from.IsZero() && e.Time.Before(from) || !to.IsZero() && e.Time.After(to) {
 			continue
 		}
 		items = append(items, e)

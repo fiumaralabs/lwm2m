@@ -248,7 +248,12 @@ func (o Options) listOperations(w http.ResponseWriter, r *http.Request, device s
 			return
 		}
 	}
-	f := operations.ListFilter{Device: device, Type: r.URL.Query().Get("type"), Job: r.URL.Query().Get("job")}
+	q := r.URL.Query()
+	if q.Has("requestId") && (len(q["requestId"]) != 1 || !validRequestID(q.Get("requestId"))) {
+		WriteProblem(w, 400, "invalid_request", "Invalid requestId")
+		return
+	}
+	f := operations.ListFilter{Device: device, Type: q.Get("type"), Job: q.Get("job"), RequestID: q.Get("requestId")}
 	if r.URL.Query().Has("status") {
 		for _, status := range strings.Split(r.URL.Query().Get("status"), ",") {
 			switch operations.Status(status) {
@@ -284,6 +289,7 @@ func (o Options) listOperations(w http.ResponseWriter, r *http.Request, device s
 type operationSelectorCursor struct {
 	Selector, Tenant, Device, Status, Type, Job, Cursor string
 	Offset                                              int
+	RequestID                                           string `json:",omitempty"`
 }
 
 func (o Options) listSelectedOperations(r *http.Request, tenant string, f operations.ListFilter, match selector.Selector, limit int) ([]operations.Operation, string, error) {
@@ -291,11 +297,11 @@ func (o Options) listSelectedOperations(r *http.Request, tenant string, f operat
 	if query == "" {
 		return o.Operations.List(r.Context(), tenant, f, cursor, limit)
 	}
-	c := operationSelectorCursor{Selector: query, Tenant: tenant, Device: f.Device, Status: r.URL.Query().Get("status"), Type: f.Type, Job: f.Job}
+	c := operationSelectorCursor{Selector: query, Tenant: tenant, Device: f.Device, Status: r.URL.Query().Get("status"), Type: f.Type, Job: f.Job, RequestID: f.RequestID}
 	if cursor != "" {
 		var decoded operationSelectorCursor
 		b, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(cursor, "opsel."))
-		if !strings.HasPrefix(cursor, "opsel.") || err != nil || json.Unmarshal(b, &decoded) != nil || decoded.Selector != c.Selector || decoded.Tenant != c.Tenant || decoded.Device != c.Device || decoded.Status != c.Status || decoded.Type != c.Type || decoded.Job != c.Job || decoded.Offset < 0 || decoded.Offset >= 500 {
+		if !strings.HasPrefix(cursor, "opsel.") || err != nil || json.Unmarshal(b, &decoded) != nil || decoded.Selector != c.Selector || decoded.Tenant != c.Tenant || decoded.Device != c.Device || decoded.Status != c.Status || decoded.Type != c.Type || decoded.Job != c.Job || decoded.RequestID != c.RequestID || decoded.Offset < 0 || decoded.Offset >= 500 {
 			return nil, "", store.ErrCursor
 		}
 		c = decoded

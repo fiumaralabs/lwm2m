@@ -123,7 +123,7 @@ func (s *Operations) List(ctx context.Context, tenant string, f operations.ListF
 	}
 	out := make([]operations.Operation, 0)
 	for _, o := range items {
-		if (f.Type != "" && o.Type != f.Type) || (f.Job != "" && (o.Job == nil || *o.Job != f.Job)) || (len(f.Status) != 0 && !slices.Contains(f.Status, o.Status)) {
+		if (f.RequestID != "" && o.RequestID != f.RequestID) || (f.Type != "" && o.Type != f.Type) || (f.Job != "" && (o.Job == nil || *o.Job != f.Job)) || (len(f.Status) != 0 && !slices.Contains(f.Status, o.Status)) {
 			continue
 		}
 		if c.ID != "" && (o.CreatedAt.After(c.At) || (o.CreatedAt.Equal(c.At) && o.ID >= c.ID)) {
