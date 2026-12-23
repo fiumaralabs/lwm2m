@@ -1,21 +1,27 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Devices stores provisioned device metadata.
-type Devices struct{ db *sql.DB }
+type Devices struct {
+	db               *sql.DB
+	deviceCreateHook func(string) error
+}
 
 var _ store.Devices = (*Devices)(nil)
 
@@ -138,6 +144,156 @@ func (s *Devices) Delete(tenant, endpoint string) error {
 		return errors.New("postgres: OSCORE credential removal failed")
 	}
 	return tx.Commit()
+}
+
+var _ store.DeviceSecurityCreateStore = (*Devices)(nil)
+var _ store.DeviceBootstrapCreateStore = (*Devices)(nil)
+
+func (s *Devices) CreateDeviceWithSecurity(ctx context.Context, tenant, id, fingerprint string, d store.Device, security server.SecurityInfo) (store.DeviceCreateOutcome, bool, error) {
+	return s.createWithSecurity(ctx, tenant, id, fingerprint, d, &security, nil)
+}
+
+func (s *Devices) CreateDeviceWithSecurityAndBootstrap(ctx context.Context, tenant, id, fingerprint string, d store.Device, security server.SecurityInfo, config json.RawMessage) (store.DeviceCreateOutcome, bool, error) {
+	if config == nil {
+		return store.DeviceCreateOutcome{}, false, errors.New("store: missing bootstrap config")
+	}
+	if reflect.DeepEqual(security, server.SecurityInfo{}) {
+		return s.createWithSecurity(ctx, tenant, id, fingerprint, d, nil, config)
+	}
+	return s.createWithSecurity(ctx, tenant, id, fingerprint, d, &security, config)
+}
+
+func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprint string, d store.Device, security *server.SecurityInfo, config json.RawMessage) (store.DeviceCreateOutcome, bool, error) {
+	var out store.DeviceCreateOutcome
+	var inserted, committed bool
+	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
+		existing, err := readDeviceCreate(ctx, tx, tenant, id)
+		if err == nil {
+			out = existing
+			return checkDeviceCreateReplay(out, fingerprint)
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		if security != nil {
+			if security.Endpoint != d.Endpoint {
+				return errors.New("store: security endpoint mismatch")
+			}
+			if len(security.PublicKey) != 0 {
+				return server.ErrRPKUnsupported
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `LOCK TABLE security, bootstrap_configs IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM devices WHERE endpoint=$1)`, d.Endpoint).Scan(&exists); err != nil {
+			return err
+		}
+		var payload []byte
+		if exists {
+			out = newDeviceCreateOutcome(tenant, id, fingerprint, "not-created", "endpoint-conflict")
+		} else {
+			if config != nil {
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM bootstrap_configs WHERE tenant=$1 AND endpoint=$2)`, tenant, d.Endpoint).Scan(&exists); err != nil {
+					return err
+				}
+				if exists {
+					return store.ErrBootstrapConfigExists
+				}
+			}
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM security WHERE endpoint=$1)`, d.Endpoint).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
+				return store.ErrCredentialExists
+			}
+			now := time.Now().UTC()
+			d.CreatedAt, d.UpdatedAt, d.LastSeenAt = now, now, nil
+			if d.Labels == nil {
+				d.Labels = map[string]string{}
+			}
+			payload, err = json.Marshal(d)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `INSERT INTO devices(tenant,endpoint,payload) VALUES($1,$2,$3)`, tenant, d.Endpoint, string(payload)); err != nil {
+				return err
+			}
+			if err = s.createHook("after-device"); err != nil {
+				return err
+			}
+			if security != nil {
+				_, err = tx.ExecContext(ctx, `INSERT INTO security(endpoint,psk_identity,psk_key,x509,updated_at) VALUES($1,$2,$3,$4,$5)`, security.Endpoint, security.PSKIdentity, security.PSKKey, security.X509, time.Now().UTC())
+				if err != nil {
+					var pgerr *pgconn.PgError
+					if errors.As(err, &pgerr) && pgerr.Code == "23505" && pgerr.ConstraintName == "security_psk_identity" {
+						return server.ErrDuplicatePSKIdentity
+					}
+					return errors.New("postgres: security credential write failed")
+				}
+				if err = s.createHook("after-security"); err != nil {
+					return err
+				}
+			}
+			if config != nil {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO bootstrap_configs(tenant,endpoint,config) VALUES($1,$2,$3)`, tenant, d.Endpoint, []byte(config)); err != nil {
+					return err
+				}
+				if err = s.createHook("after-bootstrap"); err != nil {
+					return err
+				}
+			}
+			out = newDeviceCreateOutcome(tenant, id, fingerprint, "committed", "")
+			out.Endpoint = d.Endpoint
+			committed = true
+		}
+		if err := writeDeviceCreate(ctx, tx, out, payload); err != nil {
+			return err
+		}
+		if err := s.createHook("before-commit"); err != nil {
+			return err
+		}
+		inserted = true
+		return nil
+	})
+	if err != nil {
+		return store.DeviceCreateOutcome{}, false, err
+	}
+	if committed {
+		store.CaptureDeviceCreate(ctx, d)
+	}
+	return out, inserted, nil
+}
+
+func (s *Devices) createHook(point string) error {
+	if s.deviceCreateHook != nil {
+		return s.deviceCreateHook(point)
+	}
+	return nil
+}
+
+func (s *Devices) PutBootstrapConfig(ctx context.Context, tenant, endpoint string, config json.RawMessage) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO bootstrap_configs(tenant,endpoint,config) VALUES($1,$2,$3) ON CONFLICT(tenant,endpoint) DO UPDATE SET config=excluded.config`, tenant, endpoint, []byte(config))
+	return err
+}
+
+func (s *Devices) GetBootstrapConfig(ctx context.Context, tenant, endpoint string) (json.RawMessage, bool, error) {
+	var b []byte
+	err := s.db.QueryRowContext(ctx, `SELECT config FROM bootstrap_configs WHERE tenant=$1 AND endpoint=$2`, tenant, endpoint).Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	return b, err == nil, err
+}
+
+func (s *Devices) DeleteBootstrapConfig(ctx context.Context, tenant, endpoint string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM bootstrap_configs WHERE tenant=$1 AND endpoint=$2`, tenant, endpoint)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n != 0, err
 }
 
 func (s *Devices) Seen(tenant, endpoint string, at time.Time) {
