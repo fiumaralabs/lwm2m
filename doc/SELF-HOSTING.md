@@ -1,8 +1,8 @@
 # Self-hosting `lwm2md`
 
-This guide covers a single daemon using its SQLite store. It is not a production
-readiness or high-availability claim. Test the procedure on a disposable copy
-before relying on it.
+This guide covers a single daemon using SQLite or PostgreSQL. It is not a
+production readiness or high-availability claim. Test procedures on a disposable
+copy before relying on them.
 
 ## Build and configure
 
@@ -21,7 +21,65 @@ of the SQLite backup. The daemon process tests in `cmd/lwm2md/backup_test.go`
 exercise the build and these SQLite flags. The configuration parser is tested
 in `cmd/lwm2md/config_test.go`.
 
-## Back up
+## PostgreSQL
+
+The following SQLite backup and rollback sections do not apply to PostgreSQL.
+To use PostgreSQL, supply a password-free connection string and a PostgreSQL
+password file readable only by the daemon user. For example, with an existing
+password file in the standard `.pgpass` format:
+
+```sh
+export PGPASSFILE=/path/to/private/pgpass
+./lwm2md -store='postgres:host=localhost port=5432 dbname=lwm2m user=lwm2m sslmode=verify-full'
+```
+
+Adjust the host, database, user, TLS settings, and password file for your server.
+On Unix, restrict the password file to owner access (`chmod 0600`). The pgx driver
+reads `PGPASSFILE`; do not put passwords in the DSN, shell history, or command
+line. Protect the file and the database connection. See the PostgreSQL
+[password file documentation](https://www.postgresql.org/docs/current/libpq-pgpass.html).
+
+On startup, the daemon applies pending embedded SQL migrations from
+`store/postgres` in a transaction. It records applied filenames in
+`schema_migrations` and uses an advisory transaction lock to serialize concurrent
+migrators. The database user needs permission to create and modify the schema.
+Back up before upgrading; do not assume an older daemon can use a migrated schema.
+
+The daemon wires PostgreSQL stores for devices, security information, API keys,
+operations, events, observations, webhooks and delivery history, settings, and
+state. Time-series data uses PostgreSQL when enabled. Other SQLite-backed
+integrations are not automatically persistent on PostgreSQL. In particular:
+
+- Registrations remain in memory. `-registration-store=sqlite` requires a SQLite
+  store, so registrations do not survive a PostgreSQL daemon restart.
+- Admission requires SQLite and cannot be enabled with the PostgreSQL store.
+- `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN.
+- The daemon configures OSCORE transport only for SQLite, even though a PostgreSQL
+  OSCORE credential store exists.
+
+For PostgreSQL backup and restore, use PostgreSQL's standard tools. For example,
+configure `PGSSLMODE` and any required TLS settings for the tools, and add a
+password-file entry for the recovery database. With an existing empty recovery
+database:
+
+```sh
+pg_dump -h localhost -U lwm2m -Fc -f /safe/private/lwm2m.dump lwm2m
+pg_restore --exit-on-error -h localhost -U lwm2m -d lwm2m_restore /safe/private/lwm2m.dump
+```
+
+Restrict access to the dump because it can contain credentials. Protect and back
+up the daemon configuration, API key file, and other external files separately.
+Stop the daemon before restoring into its database. Retain the old database and
+verify the restored records before resuming service. A restore discards writes
+made after the backup; rehearse recovery on a disposable database first. These
+commands are operator guidance, not a tested PostgreSQL backup and restore drill.
+
+`TestPostgresDaemonRestart` in `cmd/lwm2md/postgres_restart_test.go` checks that a
+device and an operation survive a daemon restart. It skips unless
+`LWM2M_POSTGRES_TEST_DSN` is set to a test database DSN. It does not test
+registration persistence or the backup procedure.
+
+## SQLite backup
 
 While the daemon is running:
 
