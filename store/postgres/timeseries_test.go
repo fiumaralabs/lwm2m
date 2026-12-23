@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -10,6 +11,9 @@ import (
 )
 
 func TestTimeSeriesContract(t *testing.T) {
+	if os.Getenv("LWM2M_POSTGRES_TEST_DSN") == "" {
+		t.Skip("LWM2M_POSTGRES_TEST_DSN is unset")
+	}
 	storetest.TimeSeries(t, func() apiv1.TimeSeriesStore {
 		db, err := postgres.OpenDB(testDSN(t))
 		if err != nil {
