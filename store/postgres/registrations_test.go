@@ -151,6 +151,36 @@ func TestRegistrationsReconcileManyLivePeers(t *testing.T) {
 	}
 }
 
+func TestRegistrationsAddEvictsStaleEndpointPeers(t *testing.T) {
+	db, err := postgres.OpenDB(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a, b := registrationStore(t, db), registrationStore(t, db)
+	for i := 0; i < 100; i++ {
+		ep := fmt.Sprintf("device-%d", i)
+		old := &server.Registration{ID: fmt.Sprintf("old-%d", i), Endpoint: ep}
+		a.Add(old)
+		if i%2 == 0 {
+			b.Add(&server.Registration{ID: fmt.Sprintf("other-%d", i), Endpoint: ep})
+		} else {
+			b.Remove(old.ID)
+		}
+		current := &server.Registration{ID: fmt.Sprintf("current-%d", i), Endpoint: ep}
+		a.Add(current)
+	}
+	if n := reflect.ValueOf(a).Elem().FieldByName("live").Len(); n != 100 {
+		t.Fatalf("expected 100 current live peers, got %d", n)
+	}
+	for i := 0; i < 100; i++ {
+		id := fmt.Sprintf("current-%d", i)
+		if _, ok := a.ByID(id); !ok {
+			t.Fatalf("current registration %s missing", id)
+		}
+	}
+}
+
 func TestRegistrationsReopen(t *testing.T) {
 	dsn := testDSN(t)
 	db, err := postgres.OpenDB(dsn)
