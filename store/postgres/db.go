@@ -3,6 +3,7 @@ package postgres
 import (
 	"database/sql"
 
+	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -58,6 +59,9 @@ func (d *DB) OSCORECredentials() store.OSCORECredentials { return &OSCORECredent
 
 // DTLSSessions returns an unbound DTLS session store using the shared pool.
 func (d *DB) DTLSSessions() store.DTLSSessionStore { return &DTLSSessions{db: d.db} }
+
+// Tenants returns a tenant store using the shared connection pool.
+func (d *DB) Tenants() apiv1.TenantStore { return &Tenants{db: d.db} }
 
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
