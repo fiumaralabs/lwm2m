@@ -56,5 +56,8 @@ func (d *DB) State() store.State { return &State{db: d.db} }
 // OSCORECredentials returns an OSCORE credential store using the shared pool.
 func (d *DB) OSCORECredentials() store.OSCORECredentials { return &OSCORECredentials{db: d.db} }
 
+// DTLSSessions returns an unbound DTLS session store using the shared pool.
+func (d *DB) DTLSSessions() store.DTLSSessionStore { return &DTLSSessions{db: d.db} }
+
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
