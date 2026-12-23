@@ -85,6 +85,9 @@ func TestCustomPSKCallbackIsPreserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
+	if local := c.LocalAddr().(*net.UDPAddr); !local.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+		t.Fatalf("DTLS client must use IPv4 loopback, got %s", local)
+	}
 	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Second)
 	defer cancel()
 	if err := c.HandshakeContext(ctx); err != nil {
