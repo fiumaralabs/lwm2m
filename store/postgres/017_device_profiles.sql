@@ -16,3 +16,4 @@ CREATE TABLE device_profile_replays (
     expires BIGINT NOT NULL,
     PRIMARY KEY (tenant, key)
 );
+CREATE INDEX device_profile_replays_expires_idx ON device_profile_replays (expires);

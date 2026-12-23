@@ -79,6 +79,9 @@ func (s *DeviceProfiles) CreateResult(tenant, key string, result apiv1.ProfileCr
 		if _, err = tx.Exec(`DELETE FROM device_profile_replays WHERE tenant=$1 AND key=$2 AND expires<=$3`, tenant, key, now.UnixNano()); err != nil {
 			return apiv1.ProfileCreateResult{}, err
 		}
+		if _, err = tx.Exec(`DELETE FROM device_profile_replays WHERE ctid IN (SELECT ctid FROM device_profile_replays WHERE expires<=$1 ORDER BY expires LIMIT 100 FOR UPDATE SKIP LOCKED)`, now.UnixNano()); err != nil {
+			return apiv1.ProfileCreateResult{}, err
+		}
 		b, e := json.Marshal(result)
 		if e != nil {
 			return apiv1.ProfileCreateResult{}, e

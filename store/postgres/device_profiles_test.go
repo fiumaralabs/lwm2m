@@ -26,6 +26,7 @@ func profiles(t *testing.T, db *postgres.DB) apiv1.DeviceProfileStore {
 }
 
 func TestDeviceProfilesContract(t *testing.T) {
+	testDSN(t)
 	storetest.DeviceProfiles(t, func() apiv1.DeviceProfileStore {
 		db, err := postgres.OpenDB(testDSN(t))
 		if err != nil {
@@ -103,6 +104,80 @@ func TestDeviceProfilesReplayExpiryAndRollback(t *testing.T) {
 	}
 	if _, ok := s.Get("t", "bad"); ok {
 		t.Fatal("profile persisted after replay serialization failure")
+	}
+}
+
+func TestDeviceProfilesCleanupExpiredDistinctReplay(t *testing.T) {
+	dsn := testDSN(t)
+	db, err := postgres.OpenDB(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := profiles(t, db)
+	result := apiv1.ProfileCreateResult{Problem: &apiv1.Problem{Status: 400, Code: "invalid"}}
+	for _, key := range []string{"old", "live"} {
+		if _, err := s.CreateResult("t", key, result); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), `UPDATE device_profile_replays SET expires=0 WHERE tenant='t' AND key='old'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateResult("t", "new", result); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := conn.QueryRow(context.Background(), `SELECT count(*) FROM device_profile_replays WHERE tenant='t' AND key='old'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("expired distinct replay remains: %d", count)
+	}
+	for _, key := range []string{"live", "new"} {
+		if got, ok := s.ReplayResult("t", key); !ok || !reflect.DeepEqual(got, result) {
+			t.Fatalf("replay %s: %#v %v", key, got, ok)
+		}
+	}
+}
+
+func TestDeviceProfilesCleanupIsBounded(t *testing.T) {
+	dsn := testDSN(t)
+	db, err := postgres.OpenDB(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	conn, err := pgx.Connect(context.Background(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	if _, err := conn.Exec(context.Background(), `INSERT INTO device_profile_replays(tenant,key,body,expires) SELECT 't', 'old-' || n, '{}'::bytea, 0 FROM generate_series(1,105) n`); err != nil {
+		t.Fatal(err)
+	}
+	s := profiles(t, db)
+	result := apiv1.ProfileCreateResult{Problem: &apiv1.Problem{Status: 400, Code: "invalid"}}
+	if _, err := s.CreateResult("t", "new", result); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := conn.QueryRow(context.Background(), `SELECT count(*) FROM device_profile_replays WHERE expires=0`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 5 {
+		t.Fatalf("expired replays remaining after one create: got %d, want 5", count)
+	}
+	if _, err := s.CreateResult("t", "newer", result); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(context.Background(), `SELECT count(*) FROM device_profile_replays WHERE expires=0`).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("expired replays remaining after second create: %d, %v", count, err)
 	}
 }
 
