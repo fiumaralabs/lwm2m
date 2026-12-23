@@ -85,6 +85,41 @@ func TestRegistrationsConcurrentReplacement(t *testing.T) {
 	}
 }
 
+func TestRegistrationsEvictStaleLivePeers(t *testing.T) {
+	db, err := postgres.OpenDB(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, mode := range []string{"all", "remove", "id", "endpoint", "update", "token"} {
+		t.Run(mode, func(t *testing.T) {
+			a, b := registrationStore(t, db), registrationStore(t, db)
+			old := &server.Registration{ID: mode + "-old", Endpoint: mode}
+			a.Add(old)
+			if mode == "token" {
+				b.Update(&server.Registration{ID: old.ID, Endpoint: old.Endpoint})
+			} else {
+				b.Add(&server.Registration{ID: mode + "-new", Endpoint: mode})
+			}
+			switch mode {
+			case "all":
+				a.All()
+			case "remove":
+				a.Remove(old.ID)
+			case "id", "token":
+				a.ByID(old.ID)
+			case "endpoint":
+				a.ByEndpoint(old.Endpoint)
+			case "update":
+				a.Update(old)
+			}
+			if n := reflect.ValueOf(a).Elem().FieldByName("live").Len(); n != 0 {
+				t.Fatalf("stale live peer cache retains %d entries", n)
+			}
+		})
+	}
+}
+
 func TestRegistrationsReopen(t *testing.T) {
 	dsn := testDSN(t)
 	db, err := postgres.OpenDB(dsn)
