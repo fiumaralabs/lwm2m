@@ -104,6 +104,11 @@ func (s *Registrations) Add(r *server.Registration) *server.Registration {
 		old = s.decode(oldPayload)
 		delete(s.live, old.ID)
 	}
+	for id, live := range s.live {
+		if live.registration.Endpoint == r.Endpoint {
+			delete(s.live, id)
+		}
+	}
 	s.live[r.ID] = liveRegistration{token, r}
 	return old
 }
