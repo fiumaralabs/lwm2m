@@ -397,7 +397,7 @@ func main() {
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
 	admissionRequestKeyRef := flag.String("admission-request-key-ref", "", "environment variable name for the admission request signing key")
 	admissionResponseKeyRef := flag.String("admission-response-key-ref", "", "environment variable name for the admission response signing key")
-	registrationStore := flag.String("registration-store", "memory", "registration store: memory or sqlite (requires -store=sqlite:<path>)")
+	registrationStore := flag.String("registration-store", "memory", "registration store: memory, sqlite (requires -store=sqlite:<path>) or postgres (requires -store=postgres:<dsn>)")
 	prefix := flag.String("prefix", "/api", "REST mount point")
 	keyFile := flag.String("api-keys", "", "native /v1 API key file; empty denies all requests")
 	jwtIssuer := flag.String("jwt-issuer", "", "trusted JWT issuer")
@@ -469,6 +469,9 @@ func main() {
 	if *registrationStore == "sqlite" && !strings.HasPrefix(*storeFlag, "sqlite:") {
 		log.Fatal("-registration-store=sqlite requires -store=sqlite:<path>")
 	}
+	if *registrationStore == "postgres" && !strings.HasPrefix(*storeFlag, "postgres:") {
+		log.Fatal("-registration-store=postgres requires -store=postgres:<dsn>")
+	}
 	var devices store.Devices = &memory.Devices{}
 	if strings.HasPrefix(*storeFlag, "sqlite:") && strings.TrimPrefix(*storeFlag, "sqlite:") != "" {
 		durable, err := sqlite.Open(strings.TrimPrefix(*storeFlag, "sqlite:"))
@@ -502,8 +505,14 @@ func main() {
 			log.Fatal("-registration-store=sqlite requires -store=sqlite:<path>")
 		}
 		registrations = durable.Registrations()
+	case "postgres":
+		durable, ok := devices.(*postgresDevices)
+		if !ok {
+			log.Fatal("-registration-store=postgres requires -store=postgres:<dsn>")
+		}
+		registrations = durable.db.Registrations()
 	default:
-		log.Fatal("invalid -registration-store: expected memory or sqlite")
+		log.Fatal("invalid -registration-store: expected memory, sqlite or postgres")
 	}
 	var receiptRun *admission.ReceiptRun
 	uplinkFloor, err := uplinkClockFloor(hook)
