@@ -4,11 +4,13 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
 	"maps"
 	"strings"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -16,6 +18,18 @@ import (
 type Devices struct{ db *sql.DB }
 
 var _ store.Devices = (*Devices)(nil)
+
+// OwnsSecurity reports whether security uses the same connection pool.
+func (s *Devices) OwnsSecurity(security server.SecurityStore) bool {
+	other, ok := security.(*SecurityStore)
+	return ok && other != nil && other.db == s.db
+}
+
+// OwnsOSCORECredentials reports whether credentials use the same connection pool.
+func (s *Devices) OwnsOSCORECredentials(credentials store.OSCORECredentials) bool {
+	other, ok := credentials.(*OSCORECredentials)
+	return ok && other != nil && other.db == s.db
+}
 
 type deviceCursor struct {
 	Tenant, Q, Status *string
@@ -94,7 +108,12 @@ func (s *Devices) List(tenant string, f store.DeviceFilter, cursor string, limit
 }
 
 func (s *Devices) Delete(tenant, endpoint string) error {
-	result, err := s.db.Exec("DELETE FROM devices WHERE tenant=$1 AND endpoint=$2", tenant, endpoint)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("DELETE FROM devices WHERE tenant=$1 AND endpoint=$2", tenant, endpoint)
 	if err != nil {
 		return err
 	}
@@ -105,7 +124,20 @@ func (s *Devices) Delete(tenant, endpoint string) error {
 	if n == 0 {
 		return store.ErrDeviceNotFound
 	}
-	return nil
+	var ambiguous bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM devices WHERE endpoint=$1) AND EXISTS(SELECT 1 FROM security WHERE endpoint=$1)", endpoint).Scan(&ambiguous); err != nil {
+		return errors.New("postgres: cannot determine security credential owner")
+	}
+	if ambiguous {
+		return errors.New("postgres: ambiguous security credential owner")
+	}
+	if _, err := tx.Exec("DELETE FROM security WHERE endpoint=$1", endpoint); err != nil {
+		return errors.New("postgres: security credential removal failed")
+	}
+	if _, err := tx.Exec("DELETE FROM oscore_credentials WHERE tenant=$1 AND endpoint=$2", tenant, endpoint); err != nil {
+		return errors.New("postgres: OSCORE credential removal failed")
+	}
+	return tx.Commit()
 }
 
 func (s *Devices) Seen(tenant, endpoint string, at time.Time) {
