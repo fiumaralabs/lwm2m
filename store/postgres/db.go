@@ -1,6 +1,10 @@
 package postgres
 
-import "database/sql"
+import (
+	"database/sql"
+
+	"github.com/fiumaralabs/lwm2m/store"
+)
 
 // DB owns the connection pool shared by the PostgreSQL stores.
 type DB struct{ db *sql.DB }
@@ -45,6 +49,9 @@ func (d *DB) Security() *SecurityStore { return &SecurityStore{db: d.db} }
 
 // Observations returns an observation store using the shared connection pool.
 func (d *DB) Observations() *Observations { return &Observations{db: d.db} }
+
+// State returns a state store using the shared connection pool.
+func (d *DB) State() store.State { return &State{db: d.db} }
 
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
