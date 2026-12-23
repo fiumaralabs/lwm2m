@@ -20,6 +20,8 @@ func TestPostgresStoreConfiguration(t *testing.T) {
 	}{
 		{"invalid", []string{"-store=invalid"}, "invalid -store: expected memory, sqlite:<path> or postgres:<dsn>"},
 		{"registration", []string{"-store=postgres:postgres://user:secret@127.0.0.1:1/db", "-registration-store=sqlite"}, "-registration-store=sqlite requires -store=sqlite:<path>"},
+		{"registration-postgres-memory", []string{"-store=memory", "-registration-store=postgres"}, "-registration-store=postgres requires -store=postgres:<dsn>"},
+		{"registration-postgres-sqlite", []string{"-store=sqlite:" + filepath.Join(t.TempDir(), "secret"), "-registration-store=postgres"}, "-registration-store=postgres requires -store=postgres:<dsn>"},
 		{"connection", []string{"-store=postgres:postgres://user:secret@127.0.0.1:1/db"}, "cannot open PostgreSQL store"},
 		{"admission", []string{"-store=postgres:postgres://user:secret@127.0.0.1:1/db", "-admission-url=https://example.com"}, "admission requires -store=sqlite:<path>"},
 		{"backup", []string{"backup", "-store=postgres:postgres://user:secret@127.0.0.1:1/db", "-out=unused"}, "backup -store requires a SQLite database path"},

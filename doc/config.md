@@ -39,6 +39,12 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 
 `block-size` sets the device-management CoAP block-wise transfer size in bytes for UDP, DTLS and TCP. It defaults to 512 and must be a power of two from 16 to 1024. It is also available as `-block-size`. The separate bootstrap and firmware file servers retain their own block-wise settings.
 
+## Stores
+
+`store` selects `memory` (the default), `sqlite:<path>`, or `postgres:<dsn>` for device metadata and operations. PostgreSQL connection strings can contain credentials; protect the configuration file and avoid exposing the DSN in logs or shell history.
+
+Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission remains SQLite-only.
+
 ## Logging
 
 `log-format` selects `text` (default) or `json`. `log-level` selects `debug`, `info` (default), `warn`, or `error`. Both settings are available as flags and JSON configuration keys. For example, `-log-format=json -log-level=debug` writes structured logs to standard error. Invalid values stop startup.
