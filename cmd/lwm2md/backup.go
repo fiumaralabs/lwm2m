@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // runBackup makes a SQLite snapshot without opening the store for migrations.
@@ -20,6 +21,9 @@ func runBackup(args []string) (err error) {
 	}
 	if *source == "" || *output == "" || flags.NArg() != 0 {
 		return errors.New("usage: lwm2md backup -store <db> -out <file>")
+	}
+	if strings.HasPrefix(*source, "postgres:") || strings.HasPrefix(*source, "postgresql:") {
+		return errors.New("backup -store requires a SQLite database path")
 	}
 	path, err := filepath.Abs(*source)
 	if err != nil {

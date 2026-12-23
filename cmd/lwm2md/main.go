@@ -44,6 +44,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/memory"
+	"github.com/fiumaralabs/lwm2m/store/postgres"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 	"github.com/fiumaralabs/lwm2m/transport/mqtt"
@@ -130,6 +131,8 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 			cfg.Security = d.Security()
 		case *sqlite.Devices:
 			cfg.Security = d.Security()
+		case *postgresDevices:
+			cfg.Security = d.db.Security()
 		}
 	}
 	var auditStore apiv1.AuditStore = &apiv1.MemoryAuditStore{}
@@ -168,6 +171,15 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		trustAnchors = anchors
 		estRotator = anchors
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		keys = keys.WithStore(durable.db.APIKeys())
+		operationStore = durable.db.Operations()
+		events = durable.db.Events()
+		observationStore = durable.db.Observations()
+		hooks = durable.db.Webhooks()
+		deliveryStore = durable.db.WebhookDeliveries()
+		settings = durable.db.Settings()
+	}
 	if deliveryStore == nil {
 		var memoryDeliveries *memory.WebhookDeliveries
 		hooks, memoryDeliveries = memory.NewWebhookDeliveryStores(hooks)
@@ -180,11 +192,17 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		state = durable.State()
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		state = durable.db.State()
+	}
 	var series apiv1.TimeSeriesStore
 	if enabled {
 		series = apiv1.NewMemoryTimeSeriesStore()
 		if durable, ok := devices.(*sqlite.Devices); ok {
 			series = durable.TimeSeries()
+		}
+		if durable, ok := devices.(*postgresDevices); ok {
+			series = durable.db.TimeSeries()
 		}
 	}
 
@@ -374,7 +392,7 @@ func main() {
 	timeSeries := flag.Bool("timeseries", true, "enable time series (persistent with SQLite)")
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
 	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
-	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory or sqlite:<path>")
+	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory, sqlite:<path> or postgres:<dsn>")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
 	admissionRequestKeyRef := flag.String("admission-request-key-ref", "", "environment variable name for the admission request signing key")
@@ -448,6 +466,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer hook.Close()
+	if *registrationStore == "sqlite" && !strings.HasPrefix(*storeFlag, "sqlite:") {
+		log.Fatal("-registration-store=sqlite requires -store=sqlite:<path>")
+	}
 	var devices store.Devices = &memory.Devices{}
 	if strings.HasPrefix(*storeFlag, "sqlite:") && strings.TrimPrefix(*storeFlag, "sqlite:") != "" {
 		durable, err := sqlite.Open(strings.TrimPrefix(*storeFlag, "sqlite:"))
@@ -459,8 +480,15 @@ func main() {
 			log.Fatal(err)
 		}
 		devices = durable
+	} else if strings.HasPrefix(*storeFlag, "postgres:") && strings.TrimPrefix(*storeFlag, "postgres:") != "" {
+		db, err := postgres.OpenDB(strings.TrimPrefix(*storeFlag, "postgres:"))
+		if err != nil {
+			log.Fatal("cannot open PostgreSQL store")
+		}
+		defer db.Close()
+		devices = &postgresDevices{Devices: db.Devices(), db: db}
 	} else if *storeFlag != "memory" {
-		log.Fatal("invalid -store: expected memory or sqlite:<path>")
+		log.Fatal("invalid -store: expected memory, sqlite:<path> or postgres:<dsn>")
 	}
 	if hook != nil && *registrationStore != "sqlite" {
 		log.Fatal("admission requires -registration-store=sqlite")
@@ -537,6 +565,8 @@ func main() {
 		securityStore = d.Security()
 	case *sqlite.Devices:
 		securityStore = d.Security()
+	case *postgresDevices:
+		securityStore = d.db.Security()
 	default:
 		log.Fatal("device store has no shared security store")
 	}
