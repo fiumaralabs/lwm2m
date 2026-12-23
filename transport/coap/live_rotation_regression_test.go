@@ -80,8 +80,15 @@ func TestCustomPSKCallbackIsPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := piondtls.Dial("udp", a, pskConfig("custom-id", customKey)...)
+	// An IPv6 wildcard client can share a port with an IPv4 reuse-address
+	// listener on macOS, diverting the server's reply to the other socket.
+	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := piondtls.Client(pc, a, pskConfig("custom-id", customKey)...)
+	if err != nil {
+		_ = pc.Close()
 		t.Fatal(err)
 	}
 	defer c.Close()
