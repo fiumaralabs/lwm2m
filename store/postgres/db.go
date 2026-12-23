@@ -53,5 +53,8 @@ func (d *DB) Observations() *Observations { return &Observations{db: d.db} }
 // State returns a state store using the shared connection pool.
 func (d *DB) State() store.State { return &State{db: d.db} }
 
+// OSCORECredentials returns an OSCORE credential store using the shared pool.
+func (d *DB) OSCORECredentials() store.OSCORECredentials { return &OSCORECredentials{db: d.db} }
+
 // Close releases the shared connection pool and invalidates its stores.
 func (d *DB) Close() error { return d.db.Close() }
