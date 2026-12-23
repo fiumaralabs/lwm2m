@@ -70,6 +70,7 @@ func (s *Registrations) decode(b []byte) *server.Registration {
 	if live, ok := s.live[record.Registration.ID]; ok && live.token == record.Token {
 		return live.registration
 	}
+	delete(s.live, record.Registration.ID)
 	if record.Address != "" {
 		record.Registration.Addr = registrationAddr{record.AddressNetwork, record.Address}
 	}
@@ -106,22 +107,39 @@ func (s *Registrations) Add(r *server.Registration) *server.Registration {
 	s.live[r.ID] = liveRegistration{token, r}
 	return old
 }
-func (s *Registrations) lookup(query, value string) (*server.Registration, bool) {
+func (s *Registrations) lookup(query, value string, byEndpoint bool) (*server.Registration, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var payload []byte
 	err := s.db.QueryRow(query, value).Scan(&payload)
 	if err == sql.ErrNoRows {
+		if byEndpoint {
+			for id, live := range s.live {
+				if live.registration.Endpoint == value {
+					delete(s.live, id)
+				}
+			}
+		} else {
+			delete(s.live, value)
+		}
 		return nil, false
 	}
 	registrationMust(err)
-	return s.decode(payload), true
+	r := s.decode(payload)
+	if byEndpoint {
+		for id, live := range s.live {
+			if live.registration.Endpoint == value && id != r.ID {
+				delete(s.live, id)
+			}
+		}
+	}
+	return r, true
 }
 func (s *Registrations) ByID(id string) (*server.Registration, bool) {
-	return s.lookup("SELECT payload FROM registrations WHERE id=$1", id)
+	return s.lookup("SELECT payload FROM registrations WHERE id=$1", id, false)
 }
 func (s *Registrations) ByEndpoint(ep string) (*server.Registration, bool) {
-	return s.lookup("SELECT payload FROM registrations WHERE endpoint=$1", ep)
+	return s.lookup("SELECT payload FROM registrations WHERE endpoint=$1", ep, true)
 }
 func (s *Registrations) Update(r *server.Registration) bool {
 	s.mu.Lock()
@@ -132,6 +150,7 @@ func (s *Registrations) Update(r *server.Registration) bool {
 	n, err := res.RowsAffected()
 	registrationMust(err)
 	if n == 0 {
+		delete(s.live, r.ID)
 		return false
 	}
 	s.live[r.ID] = liveRegistration{token, r}
@@ -143,6 +162,7 @@ func (s *Registrations) Remove(id string) (*server.Registration, bool) {
 	var payload []byte
 	err := s.db.QueryRow("DELETE FROM registrations WHERE id=$1 RETURNING payload", id).Scan(&payload)
 	if err == sql.ErrNoRows {
+		delete(s.live, id)
 		return nil, false
 	}
 	registrationMust(err)
@@ -157,11 +177,19 @@ func (s *Registrations) All() []*server.Registration {
 	registrationMust(err)
 	defer rows.Close()
 	out := []*server.Registration{}
+	seen := make(map[string]bool)
 	for rows.Next() {
 		var b []byte
 		registrationMust(rows.Scan(&b))
-		out = append(out, s.decode(b))
+		r := s.decode(b)
+		out = append(out, r)
+		seen[r.ID] = true
 	}
 	registrationMust(rows.Err())
+	for id := range s.live {
+		if !seen[id] {
+			delete(s.live, id)
+		}
+	}
 	return out
 }

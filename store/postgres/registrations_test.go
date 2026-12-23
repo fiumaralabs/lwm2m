@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"fmt"
 	"net"
 	"reflect"
 	"sync"
@@ -91,24 +92,26 @@ func TestRegistrationsEvictStaleLivePeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	for _, mode := range []string{"all", "remove", "id", "endpoint", "update", "token"} {
+	for _, mode := range []string{"all", "all-removed", "remove", "id", "endpoint", "endpoint-removed", "update", "token"} {
 		t.Run(mode, func(t *testing.T) {
 			a, b := registrationStore(t, db), registrationStore(t, db)
 			old := &server.Registration{ID: mode + "-old", Endpoint: mode}
 			a.Add(old)
 			if mode == "token" {
 				b.Update(&server.Registration{ID: old.ID, Endpoint: old.Endpoint})
+			} else if mode == "all-removed" || mode == "endpoint-removed" {
+				b.Remove(old.ID)
 			} else {
 				b.Add(&server.Registration{ID: mode + "-new", Endpoint: mode})
 			}
 			switch mode {
-			case "all":
+			case "all", "all-removed":
 				a.All()
 			case "remove":
 				a.Remove(old.ID)
 			case "id", "token":
 				a.ByID(old.ID)
-			case "endpoint":
+			case "endpoint", "endpoint-removed":
 				a.ByEndpoint(old.Endpoint)
 			case "update":
 				a.Update(old)
@@ -117,6 +120,34 @@ func TestRegistrationsEvictStaleLivePeers(t *testing.T) {
 				t.Fatalf("stale live peer cache retains %d entries", n)
 			}
 		})
+	}
+}
+
+func TestRegistrationsReconcileManyLivePeers(t *testing.T) {
+	db, err := postgres.OpenDB(testDSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	a, b := registrationStore(t, db), registrationStore(t, db)
+	keep := &server.Registration{ID: "keep", Endpoint: "keep"}
+	a.Add(keep)
+	for i := 0; i < 100; i++ {
+		ep := fmt.Sprintf("device-%d", i)
+		old := fmt.Sprintf("old-%d", i)
+		a.Add(&server.Registration{ID: old, Endpoint: ep})
+		if i%2 == 0 {
+			b.Remove(old)
+		} else {
+			b.Add(&server.Registration{ID: fmt.Sprintf("new-%d", i), Endpoint: ep})
+		}
+	}
+	a.All()
+	if n := reflect.ValueOf(a).Elem().FieldByName("live").Len(); n != 1 {
+		t.Fatalf("expected one live peer, got %d", n)
+	}
+	if got, ok := a.ByID(keep.ID); !ok || got != keep {
+		t.Fatal("reconciliation discarded current live registration")
 	}
 }
 
