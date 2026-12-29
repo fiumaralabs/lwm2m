@@ -2,7 +2,7 @@
 // checks it appears in the web API, reads /3/0 through the web API, and
 // deregisters. It is the deployment smoke test.
 //
-//	go run ./cmd/lwm2m-demo/probe -coap 178.105.125.174:5683 -web https://lwm2m.fiumaralabs.com
+//	go run ./cmd/lwm2m-demo/probe -coap 178.105.125.174:5683 -web https://demo.lwm2m.fiumaralabs.com
 //	go run ./cmd/lwm2m-demo/probe -coap host:5684 -psk 000102030405060708090a0b0c0d0e0f -web ...
 package main
 

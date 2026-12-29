@@ -25,7 +25,7 @@ func TestParseFlags(t *testing.T) {
 		t.Errorf("cfg = %+v", cfg)
 	}
 	cfg, err = parseFlags(nil, io.Discard)
-	if err != nil || cfg.addr != "lwm2m.fiumaralabs.com:5683" || cfg.secure || !strings.HasPrefix(cfg.endpoint, "demo-") || len(cfg.endpoint) != 11 {
+	if err != nil || cfg.addr != "demo.lwm2m.fiumaralabs.com:5683" || cfg.secure || !strings.HasPrefix(cfg.endpoint, "demo-") || len(cfg.endpoint) != 11 {
 		t.Errorf("defaults = %+v, %v", cfg, err)
 	}
 	if cfg, _ := parseFlags([]string{"-server", "coap://[::1]:6000"}, io.Discard); cfg.addr != "[::1]:6000" {
