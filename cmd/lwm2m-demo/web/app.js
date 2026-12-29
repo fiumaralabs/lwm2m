@@ -24,7 +24,7 @@
   }
 
   const LOCAL = ["localhost", "127.0.0.1", "::1", "[::1]", ""];
-  const HOST = LOCAL.includes(location.hostname) ? "lwm2m.fiumaralabs.com" : location.hostname;
+  const HOST = LOCAL.includes(location.hostname) ? "demo.lwm2m.fiumaralabs.com" : location.hostname;
   const PSK = "000102030405060708090a0b0c0d0e0f";
   // Module version for `go run ...@REF`; becomes "latest" once cmd/lwm2m-client is on main.
   const GO_REF = "deploy-demo";
