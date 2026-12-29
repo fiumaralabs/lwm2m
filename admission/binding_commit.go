@@ -22,6 +22,11 @@ func WithReceiptClock(ctx context.Context, clock func() time.Time) context.Conte
 	return context.WithValue(ctx, receiptClockKey{}, clock)
 }
 
+// ReceiptClock returns the trusted receipt clock for this context.
+func ReceiptClock(ctx context.Context) func() time.Time {
+	return func() time.Time { return receiptNow(ctx) }
+}
+
 func receiptNow(ctx context.Context) time.Time {
 	if clock, ok := ctx.Value(receiptClockKey{}).(func() time.Time); ok {
 		return clock()
