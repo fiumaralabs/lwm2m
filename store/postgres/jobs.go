@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/gob"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -111,12 +112,90 @@ func (s *Jobs) withCounts(tenant string, job apiv1.Job) apiv1.Job {
 	return job
 }
 
-func (s *Jobs) ReplayJob(_, _ string) (apiv1.JobCreateResult, bool, error) {
-	return apiv1.JobCreateResult{}, false, fmt.Errorf("postgres job replay: slice 27: %w", errors.ErrUnsupported)
+var _ apiv1.JobReplayStore = (*Jobs)(nil)
+
+func (s *Jobs) ReplayCreate(tenant, key string) (apiv1.JobCreateResult, bool) {
+	result, found, err := s.ReplayJob(tenant, key)
+	failJobs(err)
+	return result, found
 }
 
-func (s *Jobs) CreateJobResult(_, _ string, _ apiv1.JobCreateResult) (apiv1.JobCreateResult, error) {
-	return apiv1.JobCreateResult{}, fmt.Errorf("postgres job replay: slice 27: %w", errors.ErrUnsupported)
+func (s *Jobs) CreateResult(tenant, key string, result apiv1.JobCreateResult) (apiv1.JobCreateResult, error) {
+	return s.CreateJobResult(tenant, key, result)
+}
+
+func (s *Jobs) ReplayJob(tenant, key string) (apiv1.JobCreateResult, bool, error) {
+	var result apiv1.JobCreateResult
+	if key == "" {
+		return result, false, nil
+	}
+	var data []byte
+	err := s.db.QueryRow(`SELECT body FROM job_replays WHERE tenant=$1 AND key=$2 AND expires>$3`, tenant, key, time.Now().UnixNano()).Scan(&data)
+	if err == sql.ErrNoRows {
+		return result, false, nil
+	}
+	if err != nil {
+		return result, false, err
+	}
+	err = json.Unmarshal(data, &result)
+	return result, err == nil, err
+}
+
+func (s *Jobs) CreateJobResult(tenant, key string, result apiv1.JobCreateResult) (apiv1.JobCreateResult, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return apiv1.JobCreateResult{}, err
+	}
+	defer tx.Rollback()
+	if key != "" {
+		// Serialize first writers, including when the row does not exist yet.
+		if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, fmt.Sprintf("job-replay:%d:%s%s", len(tenant), tenant, key)); err != nil {
+			return apiv1.JobCreateResult{}, err
+		}
+		now := time.Now().UnixNano()
+		if _, err = tx.Exec(`DELETE FROM job_replays WHERE tenant=$1 AND key=$2 AND expires<=$3`, tenant, key, now); err != nil {
+			return apiv1.JobCreateResult{}, err
+		}
+		var data []byte
+		err = tx.QueryRow(`SELECT body FROM job_replays WHERE tenant=$1 AND key=$2`, tenant, key).Scan(&data)
+		if err == nil {
+			var stored apiv1.JobCreateResult
+			err = json.Unmarshal(data, &stored)
+			return stored, err
+		}
+		if err != sql.ErrNoRows {
+			return apiv1.JobCreateResult{}, err
+		}
+	}
+	if result.Job != nil {
+		job := *result.Job
+		if err = apiv1.ValidateJob(job); err != nil {
+			return apiv1.JobCreateResult{}, err
+		}
+		job.Status = "scheduled"
+		job.Counts = apiv1.JobCounts{}
+		data, e := encodeJob(job)
+		if e != nil {
+			return apiv1.JobCreateResult{}, e
+		}
+		if _, err = tx.Exec(`INSERT INTO jobs(tenant,id,payload) VALUES($1,$2,$3)`, tenant, job.ID, data); err != nil {
+			return apiv1.JobCreateResult{}, err
+		}
+		result.Job = &job
+	}
+	if key != "" {
+		data, e := json.Marshal(result)
+		if e != nil {
+			return apiv1.JobCreateResult{}, e
+		}
+		if _, err = tx.Exec(`INSERT INTO job_replays(tenant,key,body,expires) VALUES($1,$2,$3,$4)`, tenant, key, data, time.Now().Add(24*time.Hour).UnixNano()); err != nil {
+			return apiv1.JobCreateResult{}, err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return apiv1.JobCreateResult{}, err
+	}
+	return result, nil
 }
 
 func failJobs(err error) {
