@@ -25,8 +25,12 @@ func insertRegistration(ctx context.Context, tx *sql.Tx, r *server.Registration,
 func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registration) (*server.Registration, error) {
 	payload, _ := encodeRegistration(r)
 	old, err := insertRegistration(ctx, tx, r, payload)
-	if err != nil || old == nil {
+	if err != nil {
 		return nil, err
+	}
+	s.scheduleReconcile()
+	if old == nil {
+		return nil, nil
 	}
 	// Decode without touching the live cache before the caller commits.
 	detached := &Registrations{live: make(map[string]liveRegistration)}

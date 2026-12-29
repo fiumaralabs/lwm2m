@@ -19,6 +19,10 @@ type Registrations struct {
 	db   *sql.DB
 	mu   sync.Mutex
 	live map[string]liveRegistration
+
+	reconcileMu sync.Mutex
+	reconciling bool
+	dirty       bool
 }
 type liveRegistration struct {
 	token        string
