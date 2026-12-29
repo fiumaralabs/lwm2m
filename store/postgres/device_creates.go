@@ -105,6 +105,9 @@ func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, finge
 			out = newDeviceCreateOutcome(tenant, id, fingerprint, "committed", "")
 			out.Endpoint = d.Endpoint
 			committed = true
+			if err := writeDeviceReplay(ctx, tx, tenant, d); err != nil {
+				return err
+			}
 		}
 		if err := writeDeviceCreate(ctx, tx, out, payload); err != nil {
 			return err
