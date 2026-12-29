@@ -1,4 +1,4 @@
-# Public demo: lwm2m.fiumaralabs.com
+# Public demo: demo.lwm2m.fiumaralabs.com
 
 `cmd/lwm2m-demo` is a locked-down `lwm2md` for an open Internet demo: anonymous
 CoAP/UDP NoSec on 5683, DTLS-PSK on 5684 (identity = endpoint name, public demo
@@ -49,8 +49,8 @@ Then:
 ## Verify
 
 ```sh
-go run ./cmd/lwm2m-demo/probe -coap lwm2m.fiumaralabs.com:5683 -web https://lwm2m.fiumaralabs.com
-go run ./cmd/lwm2m-demo/probe -coap lwm2m.fiumaralabs.com:5684 -web https://lwm2m.fiumaralabs.com -psk 000102030405060708090a0b0c0d0e0f
+go run ./cmd/lwm2m-demo/probe -coap demo.lwm2m.fiumaralabs.com:5683 -web https://demo.lwm2m.fiumaralabs.com
+go run ./cmd/lwm2m-demo/probe -coap demo.lwm2m.fiumaralabs.com:5684 -web https://demo.lwm2m.fiumaralabs.com -psk 000102030405060708090a0b0c0d0e0f
 ```
 
 The probe registers, checks the client is listed, reads `/3/0` through the
@@ -62,8 +62,8 @@ whose values change every 5 s, for trying the page.
 For a longer-running device, use the demo client:
 
 ```sh
-go run ./cmd/lwm2m-client -server coap://lwm2m.fiumaralabs.com:5683
-go run ./cmd/lwm2m-client -server coaps://lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
+go run ./cmd/lwm2m-client -server coap://demo.lwm2m.fiumaralabs.com:5683
+go run ./cmd/lwm2m-client -server coaps://demo.lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
 ```
 
 ## Known risks

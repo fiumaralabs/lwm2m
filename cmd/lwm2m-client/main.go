@@ -5,7 +5,7 @@
 // Write-Attributes, Discover, Write and Execute, sends periodic Updates and
 // deregisters on Ctrl-C.
 //
-//	go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest -server coap://lwm2m.fiumaralabs.com:5683
+//	go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest -server coap://demo.lwm2m.fiumaralabs.com:5683
 //
 // It is built on testclient (the repository's reference client) and
 // internal/simdevice.
@@ -64,8 +64,8 @@ Runs a simulated LwM2M sensor (Device, Connectivity Monitoring, Location,
 Temperature, Humidity, Voltage) against an LwM2M server and prints one line
 per event. Ctrl-C deregisters and exits.
 
-  lwm2m-client -server coap://lwm2m.fiumaralabs.com:5683
-  lwm2m-client -server coaps://lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
+  lwm2m-client -server coap://demo.lwm2m.fiumaralabs.com:5683
+  lwm2m-client -server coaps://demo.lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
 
 With -psk the PSK identity is the endpoint name.
 
@@ -75,7 +75,7 @@ Flags:
 func parseFlags(args []string, stderr io.Writer) (config, error) {
 	fs := flag.NewFlagSet("lwm2m-client", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	server := fs.String("server", "coap://lwm2m.fiumaralabs.com:5683", "server `URI`: coap://host[:port] (NoSec) or coaps://host[:port] (DTLS-PSK)")
+	server := fs.String("server", "coap://demo.lwm2m.fiumaralabs.com:5683", "server `URI`: coap://host[:port] (NoSec) or coaps://host[:port] (DTLS-PSK)")
 	ep := fs.String("ep", "", "endpoint `name` (default: random demo-xxxxxx)")
 	psk := fs.String("psk", "", "pre-shared `key` in hex, for coaps://")
 	version := fs.String("lwm2m", "1.1", "LwM2M `version`: 1.0, 1.1 or 1.2")
