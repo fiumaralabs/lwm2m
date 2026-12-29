@@ -47,15 +47,22 @@ Back up before upgrading; do not assume an older daemon can use a migrated schem
 
 The daemon wires PostgreSQL stores for devices, security information, API keys,
 operations, events, observations, webhooks and delivery history, settings, and
-state. Time-series data uses PostgreSQL when enabled. Other SQLite-backed
-integrations are not automatically persistent on PostgreSQL. In particular:
+state. Time-series data uses PostgreSQL when enabled (`cmd/lwm2md/main.go`).
+Other PostgreSQL stores exist without daemon wiring. Bootstrap credentials,
+sessions and configs, OSCORE credentials, and firmware integration remain pending
+[#903](https://github.com/fiumaralabs/lwm2m/issues/903) (`store/postgres/`,
+`cmd/lwm2md/main.go`). In particular:
 
-- Registrations remain in memory. `-registration-store=sqlite` requires a SQLite
-  store, so registrations do not survive a PostgreSQL daemon restart.
-- Admission requires SQLite and cannot be enabled with the PostgreSQL store.
-- `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN.
+- Registrations default to memory. Add `-registration-store=postgres` alongside
+  `-store=postgres:<dsn>` to persist them (`cmd/lwm2md/main.go`,
+  `cmd/lwm2md/postgres_registration_restart_test.go`).
+- Admission requires SQLite and cannot be enabled with the PostgreSQL store
+  (`cmd/lwm2md/main.go`).
+- `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN
+  (`cmd/lwm2md/backup.go`).
 - The daemon configures OSCORE transport only for SQLite, even though a PostgreSQL
-  OSCORE credential store exists.
+  OSCORE credential store exists (`cmd/lwm2md/main.go`,
+  `store/postgres/oscore_credentials.go`).
 
 For PostgreSQL backup and restore, use PostgreSQL's standard tools. For example,
 configure `PGSSLMODE` and any required TLS settings for the tools, and add a
@@ -76,8 +83,11 @@ commands are operator guidance, not a tested PostgreSQL backup and restore drill
 
 `TestPostgresDaemonRestart` in `cmd/lwm2md/postgres_restart_test.go` checks that a
 device and an operation survive a daemon restart. It skips unless
-`LWM2M_POSTGRES_TEST_DSN` is set to a test database DSN. It does not test
-registration persistence or the backup procedure.
+`LWM2M_POSTGRES_TEST_DSN` is set to a test database DSN.
+`TestPostgresRegistrationDaemonRestart` in
+`cmd/lwm2md/postgres_registration_restart_test.go` checks registration persistence
+across a daemon restart with the same test database requirement. Neither test
+checks the backup procedure.
 
 ## SQLite backup
 
