@@ -1,0 +1,57 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"github.com/fiumaralabs/lwm2m/server"
+)
+
+func insertRegistration(ctx context.Context, tx *sql.Tx, r *server.Registration, payload []byte) ([]byte, error) {
+	if _, err := tx.ExecContext(ctx, "LOCK TABLE registrations IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		return nil, err
+	}
+	var old []byte
+	err := tx.QueryRowContext(ctx, "DELETE FROM registrations WHERE endpoint=$1 RETURNING payload", r.Endpoint).Scan(&old)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	_, err = tx.ExecContext(ctx, "INSERT INTO registrations(id,endpoint,payload) VALUES($1,$2,$3)", r.ID, r.Endpoint, payload)
+	return old, err
+}
+
+// AddTx inserts the registration in the caller's transaction without finishing it.
+func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registration) (*server.Registration, error) {
+	payload, _ := encodeRegistration(r)
+	old, err := insertRegistration(ctx, tx, r, payload)
+	if err != nil || old == nil {
+		return nil, err
+	}
+	// Decode without touching the live cache before the caller commits.
+	detached := &Registrations{live: make(map[string]liveRegistration)}
+	return detached.decode(old), nil
+}
+
+// PublishCommitted attaches a live peer only if the registration still exists.
+func (s *Registrations) PublishCommitted(r *server.Registration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var payload []byte
+	err := s.db.QueryRow("SELECT payload FROM registrations WHERE id=$1", r.ID).Scan(&payload)
+	if err == sql.ErrNoRows {
+		return
+	}
+	registrationMust(err)
+	var record registrationRecord
+	registrationMust(json.Unmarshal(payload, &record))
+	if record.Registration.Endpoint != r.Endpoint {
+		return
+	}
+	for id, live := range s.live {
+		if live.registration.Endpoint == r.Endpoint {
+			delete(s.live, id)
+		}
+	}
+	s.live[r.ID] = liveRegistration{record.Token, r}
+}

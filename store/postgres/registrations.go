@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/x509"
 	"database/sql"
@@ -88,15 +89,7 @@ func (s *Registrations) Add(r *server.Registration) *server.Registration {
 	tx, err := s.db.Begin()
 	registrationMust(err)
 	defer tx.Rollback()
-	// Serialize replacements across independent store instances, including absent endpoints.
-	_, err = tx.Exec("LOCK TABLE registrations IN SHARE ROW EXCLUSIVE MODE")
-	registrationMust(err)
-	var oldPayload []byte
-	err = tx.QueryRow("DELETE FROM registrations WHERE endpoint=$1 RETURNING payload", r.Endpoint).Scan(&oldPayload)
-	if err != sql.ErrNoRows {
-		registrationMust(err)
-	}
-	_, err = tx.Exec("INSERT INTO registrations(id,endpoint,payload) VALUES($1,$2,$3)", r.ID, r.Endpoint, payload)
+	oldPayload, err := insertRegistration(context.Background(), tx, r, payload)
 	registrationMust(err)
 	registrationMust(tx.Commit())
 	var old *server.Registration
