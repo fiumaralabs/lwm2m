@@ -22,6 +22,16 @@ func NewRevokingSecurityStore(store server.SecurityStore, revoke func(string)) *
 	return &RevokingSecurityStore{SecurityStore: store, revoke: revoke}
 }
 
+// ByEndpointChecked reports lookup failures of the wrapped store.
+func (s *RevokingSecurityStore) ByEndpointChecked(ep string) (server.SecurityInfo, bool, error) {
+	return server.CheckedSecurity(s.SecurityStore).ByEndpointChecked(ep)
+}
+
+// ByPSKIdentityChecked reports lookup failures of the wrapped store.
+func (s *RevokingSecurityStore) ByPSKIdentityChecked(identity string) (server.SecurityInfo, bool, error) {
+	return server.CheckedSecurity(s.SecurityStore).ByPSKIdentityChecked(identity)
+}
+
 func (s *RevokingSecurityStore) Put(info server.SecurityInfo) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -277,7 +277,10 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		return Operation{}, ErrClosed
 	}
 	if o.WhenOffline == "reject" {
-		r, ok := e.srv.Store().ByEndpoint(o.Device)
+		r, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+		if err != nil {
+			return Operation{}, err
+		}
 		if !ok {
 			return Operation{}, ErrNotRegistered
 		}

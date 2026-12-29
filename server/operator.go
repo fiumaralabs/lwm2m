@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"log"
 
 	"github.com/plgd-dev/go-coap/v3/message"
 )
@@ -58,20 +59,32 @@ func (s *Server) Wake(ep string) {
 // observations and queued requests are dropped, its transport session is
 // closed when the binding allows it, and a Deregistered event with
 // ReasonRemoved is emitted.
+//
+// It returns false both when ep is not registered and when the store fails;
+// RemoveRegistrationChecked tells them apart.
 func (s *Server) RemoveRegistration(ep string) bool {
-	reg, ok := s.store.ByEndpoint(ep)
-	if !ok {
-		return false
+	ok, err := s.RemoveRegistrationChecked(ep)
+	if err != nil {
+		log.Printf("remove registration: %v", err)
 	}
-	if _, ok := s.store.Remove(reg.ID); !ok {
-		return false
+	return ok
+}
+
+// RemoveRegistrationChecked is RemoveRegistration with store failures reported.
+func (s *Server) RemoveRegistrationChecked(ep string) (bool, error) {
+	reg, ok, err := s.registrations().ByEndpointChecked(ep)
+	if !ok || err != nil {
+		return false, err
+	}
+	if _, ok, err := s.registrations().RemoveChecked(reg.ID); !ok || err != nil {
+		return false, err
 	}
 	s.dropClientState(reg)
 	if c, ok := reg.peer.(io.Closer); ok {
 		_ = c.Close()
 	}
 	s.emit(Deregistered{Registration: reg, Reason: ReasonRemoved})
-	return true
+	return true, nil
 }
 
 // RevokeSecurity removes an endpoint's credentials, and with them its
@@ -82,6 +95,6 @@ func (s *Server) RevokeSecurity(ep string) (SecurityInfo, bool, error) {
 	if err != nil {
 		return si, false, err
 	}
-	s.RemoveRegistration(ep)
-	return si, ok, nil
+	_, err = s.RemoveRegistrationChecked(ep)
+	return si, ok, err
 }

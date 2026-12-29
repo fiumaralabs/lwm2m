@@ -17,6 +17,7 @@ package server
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -84,6 +85,8 @@ type Server struct {
 	cfg      Config
 	store    Store
 	security SecurityStore
+
+	sweepLogged time.Time // last failed expiry sweep logged
 
 	mu                sync.Mutex
 	registrationLocks [64]sync.Mutex
@@ -247,13 +250,32 @@ func (s *Server) expiryLoop() {
 // expireNow runs one expiry sweep.
 func (s *Server) expireNow() {
 	now := s.cfg.Now()
-	for _, r := range s.store.All() {
+	regs, err := s.registrations().AllChecked()
+	if err != nil {
+		s.sweepFailed(err)
+		return
+	}
+	for _, r := range regs {
 		if r.Expired(now) {
-			if _, ok := s.store.Remove(r.ID); ok {
+			_, ok, err := s.registrations().RemoveChecked(r.ID)
+			if err != nil {
+				s.sweepFailed(err)
+				return
+			}
+			if ok {
 				s.dropClientState(r)
 				s.emit(Deregistered{Registration: r, Reason: ReasonExpired})
 			}
 		}
+	}
+}
+
+// sweepFailed logs a failed expiry sweep at most once a minute. The next sweep
+// retries, so expiry is only delayed. Only the expiry loop calls it.
+func (s *Server) sweepFailed(err error) {
+	if now := time.Now(); now.Sub(s.sweepLogged) >= time.Minute {
+		s.sweepLogged = now
+		log.Printf("registration expiry sweep failed: %v", err)
 	}
 }
 

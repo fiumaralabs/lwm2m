@@ -42,7 +42,12 @@ type admittingRegistrations struct {
 func newAdmittingRegistrations(registrations Registrations, hook *admissionHook) *admittingRegistrations {
 	var identities []string
 	nosec := make(map[string]string)
-	for _, reg := range registrations.All() {
+	restored, err := server.Checked(registrations).AllChecked()
+	if err != nil {
+		// Starting without them would demand new admissions from known devices.
+		log.Fatalf("load registrations: %v", err)
+	}
+	for _, reg := range restored {
 		if reg.Identity.Mode == server.ModeNoSec && reg.Identity.Addr != "" {
 			nosec[reg.Endpoint] = reg.Identity.Addr
 		}
@@ -96,10 +101,41 @@ func admissionIdentity(endpoint string, identity server.Identity) (string, error
 	return hex.EncodeToString(identityHash[:]), nil
 }
 
-// Remove preserves the restored registration until its admission is durable.
-// This lets expiration or deregistration retry after a temporary write failure.
+var _ server.CheckedStore = (*admittingRegistrations)(nil)
+
+func (s *admittingRegistrations) ByIDChecked(id string) (*server.Registration, bool, error) {
+	return server.Checked(s.Registrations).ByIDChecked(id)
+}
+
+func (s *admittingRegistrations) ByEndpointChecked(ep string) (*server.Registration, bool, error) {
+	return server.Checked(s.Registrations).ByEndpointChecked(ep)
+}
+
+func (s *admittingRegistrations) UpdateChecked(r *server.Registration) (bool, error) {
+	return server.Checked(s.Registrations).UpdateChecked(r)
+}
+
+func (s *admittingRegistrations) AllChecked() ([]*server.Registration, error) {
+	return server.Checked(s.Registrations).AllChecked()
+}
+
+// Remove is RemoveChecked for callers that cannot handle an error.
 func (s *admittingRegistrations) Remove(registrationID string) (*server.Registration, bool) {
-	if reg, ok := s.Registrations.ByID(registrationID); ok {
+	reg, ok, err := s.RemoveChecked(registrationID)
+	if err != nil {
+		log.Printf("remove registration: %v", err)
+	}
+	return reg, ok
+}
+
+// RemoveChecked preserves the restored registration until its admission is durable.
+// This lets expiration or deregistration retry after a temporary write failure.
+func (s *admittingRegistrations) RemoveChecked(registrationID string) (*server.Registration, bool, error) {
+	reg, ok, err := s.ByIDChecked(registrationID)
+	if err != nil {
+		return nil, false, err
+	}
+	if ok {
 		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
 			if _, fallback := s.restoredFallback[id]; fallback {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -110,12 +146,12 @@ func (s *admittingRegistrations) Remove(registrationID string) (*server.Registra
 				cancel()
 				if err != nil {
 					log.Printf("admission: cannot remove restored registration before persisting identity: %v", err)
-					return nil, false
+					return nil, false, nil
 				}
 			}
 		}
 	}
-	return s.Registrations.Remove(registrationID)
+	return server.Checked(s.Registrations).RemoveChecked(registrationID)
 }
 
 // addTx retains a restored identity if this transaction replaces its last registration.
@@ -155,7 +191,11 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	// restored at startup may register again; this is a compatibility
 	// exception, not authentication of a new device.
 	if c.Identity.Mode == server.ModeNoSec && s.AdmittedIngress(c.Endpoint, c.Identity) {
-		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
+		existing, found, err := s.ByEndpointChecked(c.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if !found || existing.Identity.Equal(c.Identity) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var old *server.Registration
@@ -178,7 +218,11 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, ok := s.restoredFallback[identityID]; ok {
-		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
+		existing, found, err := s.ByEndpointChecked(c.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		if !found || existing.Identity.Equal(c.Identity) {
 			// Keep accepting restored devices during a transient write failure, but
 			// retry the durable identity as soon as the store can accept it.
 			if err := s.hook.store().GrandfatherIdentities(ctx, "default", []string{identityID}); err != nil {
