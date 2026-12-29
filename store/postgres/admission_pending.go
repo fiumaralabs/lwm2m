@@ -46,7 +46,7 @@ func lockExchange(ctx context.Context, tx *sql.Tx, id string) error {
 // SavePending atomically inserts the request or returns the original matching
 // one. A conflicting request or an already bound exchange is rejected.
 func (s *AdmissionStore) SavePending(ctx context.Context, id string, body []byte, digest string) ([]byte, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +119,7 @@ func (s *AdmissionStore) LookupExchange(ctx context.Context, id string) (admissi
 // BindAndMarkApplied records first use of an exchange without a receipt. An
 // identical repeat reports true. Endpoint is not stored, so it is not compared.
 func (s *AdmissionStore) BindAndMarkApplied(ctx context.Context, b admission.Binding) (bool, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return false, err
 	}
@@ -151,7 +151,7 @@ func (s *AdmissionStore) BindAndMarkApplied(ctx context.Context, b admission.Bin
 // passed after expiry. A minimal tombstone per exchange is kept forever as the
 // replay barrier. Bindings without an expiry and pending requests are retained.
 func (s *AdmissionStore) Prune(ctx context.Context, now time.Time) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}

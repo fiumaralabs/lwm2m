@@ -15,7 +15,6 @@ import (
 
 	"github.com/fiumaralabs/lwm2m/admission"
 	"github.com/fiumaralabs/lwm2m/server"
-	"github.com/fiumaralabs/lwm2m/store/sqlite"
 )
 
 type pendingRegister struct {
@@ -29,7 +28,7 @@ type pendingReceiptStore interface {
 }
 
 type admittingRegistrations struct {
-	*sqlite.Registrations
+	Registrations
 	pendingReceipts  pendingReceiptStore
 	hook             *admissionHook
 	mu               sync.Mutex
@@ -40,7 +39,7 @@ type admittingRegistrations struct {
 	restoredFallback map[string]struct{}
 }
 
-func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admissionHook) *admittingRegistrations {
+func newAdmittingRegistrations(registrations Registrations, hook *admissionHook) *admittingRegistrations {
 	var identities []string
 	nosec := make(map[string]string)
 	for _, reg := range registrations.All() {
@@ -53,7 +52,7 @@ func newAdmittingRegistrations(registrations *sqlite.Registrations, hook *admiss
 		}
 	}
 	s := &admittingRegistrations{Registrations: registrations, pendingReceipts: registrations, hook: hook, restoredNoSec: nosec}
-	if err := hook.bindings.GrandfatherIdentities(context.Background(), "default", identities); err != nil {
+	if err := hook.store().GrandfatherIdentities(context.Background(), "default", identities); err != nil {
 		log.Printf("admission: could not persist restored identities: %v", err)
 		s.restoredFallback = make(map[string]struct{}, len(identities))
 		for _, id := range identities {
@@ -104,9 +103,9 @@ func (s *admittingRegistrations) Remove(registrationID string) (*server.Registra
 		if id, err := admissionIdentity(reg.Endpoint, reg.Identity); err == nil {
 			if _, fallback := s.restoredFallback[id]; fallback {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-				admitted, err := s.hook.bindings.IsAdmitted(ctx, "default", id, "")
+				admitted, err := s.hook.store().IsAdmitted(ctx, "default", id, "")
 				if err == nil && !admitted {
-					err = s.hook.bindings.GrandfatherIdentities(ctx, "default", []string{id})
+					err = s.hook.store().GrandfatherIdentities(ctx, "default", []string{id})
 				}
 				cancel()
 				if err != nil {
@@ -132,7 +131,7 @@ func (s *admittingRegistrations) addTx(ctx context.Context, tx *sql.Tx, reg *ser
 	if _, fallback := s.restoredFallback[id]; fallback {
 		newID, _ := admissionIdentity(reg.Endpoint, reg.Identity)
 		if id != newID {
-			_, err = tx.ExecContext(ctx, `INSERT INTO admission_stable_identities (tenant_id,identity_id) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM admission_stable_identities WHERE tenant_id=? AND identity_id=?)`, "default", id, "default", id)
+			err = s.hook.retainIdentity(ctx, tx, id)
 		}
 	}
 	return old, err
@@ -160,7 +159,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			var old *server.Registration
-			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
+			err := s.hook.store().CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error
 				old, e = s.addTx(ctx, tx, reg)
 				return e
@@ -182,11 +181,11 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 		if existing, found := s.Registrations.ByEndpoint(c.Endpoint); !found || existing.Identity.Equal(c.Identity) {
 			// Keep accepting restored devices during a transient write failure, but
 			// retry the durable identity as soon as the store can accept it.
-			if err := s.hook.bindings.GrandfatherIdentities(ctx, "default", []string{identityID}); err != nil {
+			if err := s.hook.store().GrandfatherIdentities(ctx, "default", []string{identityID}); err != nil {
 				log.Printf("admission: could not persist restored identity: %v", err)
 			}
 			var old *server.Registration
-			err := s.hook.bindings.CommitRestored(ctx, func(tx *sql.Tx) error {
+			err := s.hook.store().CommitRestored(ctx, func(tx *sql.Tx) error {
 				var e error
 				old, e = s.addTx(ctx, tx, reg)
 				return e
@@ -197,7 +196,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 			return old, nil
 		}
 	}
-	admitted, err := s.hook.bindings.IsAdmitted(ctx, "default", identityID, fingerprint)
+	admitted, err := s.hook.store().IsAdmitted(ctx, "default", identityID, fingerprint)
 	if err != nil {
 		return nil, server.ErrRegistrationUnavailable
 	}
@@ -241,7 +240,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 	var old *server.Registration
 	effect := func(tx *sql.Tx) error { var e error; old, e = s.addTx(ctx, tx, reg); return e }
 	if admitted {
-		err = s.hook.bindings.CommitExisting(ctx, exchangeID, "default", identityID, fingerprint, fingerprint, effect)
+		err = s.hook.store().CommitExisting(ctx, exchangeID, "default", identityID, fingerprint, fingerprint, effect)
 	} else {
 		decision, e := s.hook.client.Decide(ctx, admission.Request{TenantID: "default", IdentityID: identityID, ExchangeID: exchangeID, Operation: "Register", RequestFingerprint: fingerprint, ObservedAt: time.Now().UTC()})
 		if e != nil {
@@ -251,7 +250,7 @@ func (s *admittingRegistrations) AddCheckedContext(c server.RegisterContext, reg
 			return nil, errors.New("admission denied")
 		}
 		decision.Binding.Endpoint = c.Endpoint
-		err = s.hook.bindings.CommitAdmitted(ctx, decision.Binding, decision.Receipt, effect)
+		err = s.hook.store().CommitAdmitted(ctx, decision.Binding, decision.Receipt, effect)
 	}
 	if err != nil {
 		return nil, server.ErrRegistrationUnavailable

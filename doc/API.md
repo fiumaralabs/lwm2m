@@ -1152,14 +1152,14 @@ the admitted set are ignored before effects (a notification is a response,
 not a request to which 4.03 can be sent). Identities with admission records
 are not re-decided. Admitted identity keys and restored registrations are
 loaded into memory at startup and updated after admission commits, so ingress
-checks do not query SQLite. Restored NoSec registrations may re-register only
+checks do not query the database. Restored NoSec registrations may re-register only
 from their original source address; new NoSec registrations are not admitted by
 the hook. A source address is not an authenticated identity and can be spoofed;
 use a secure transport when this distinction matters.
 
 The Register gate uses tenant `default` and a hash of the security mode,
 endpoint and authenticated credential as the identity key. It commits the
-registration effect and admission receipt together in SQLite. Existing
+registration effect and admission receipt together in SQLite or PostgreSQL. Existing
 admissions receive an `existing_admission` receipt without a new policy
 request. If the startup binding transaction fails, the failure is logged and
 restored authenticated registrations remain available in that process: their

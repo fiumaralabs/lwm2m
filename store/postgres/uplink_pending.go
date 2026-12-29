@@ -19,7 +19,7 @@ func (s *Registrations) LookupPendingUplink(ctx context.Context, tenant, endpoin
 
 // PendingUplink durably records the original acceptance timestamp within the exchange lifetime.
 func (s *Registrations) PendingUplink(ctx context.Context, tenant, endpoint, exchange string, at time.Time) (time.Time, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -43,6 +43,6 @@ func (s *Registrations) PendingUplink(ctx context.Context, tenant, endpoint, exc
 
 // CompletePendingUplink removes only the matching accepted instance.
 func (s *Registrations) CompletePendingUplink(ctx context.Context, tenant, endpoint, exchange string, accepted time.Time) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM notify_pending_receipts WHERE tenant=$1 AND endpoint=$2 AND exchange=$3 AND accepted_ns=$4`, tenant, endpoint, exchange, accepted.UnixNano())
+	_, err := execReadCommitted(ctx, s.db, `DELETE FROM notify_pending_receipts WHERE tenant=$1 AND endpoint=$2 AND exchange=$3 AND accepted_ns=$4`, tenant, endpoint, exchange, accepted.UnixNano())
 	return err
 }

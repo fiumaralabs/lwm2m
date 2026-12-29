@@ -68,8 +68,10 @@ The following limits apply:
 - Registrations default to memory. Add `-registration-store=postgres` alongside
   `-store=postgres:<dsn>` to persist them (`cmd/lwm2md/main.go`,
   `cmd/lwm2md/postgres_registration_restart_test.go`).
-- Admission requires `-registration-store=sqlite` and cannot be enabled with
-  the PostgreSQL store (`cmd/lwm2md/main.go`).
+- Admission requires `-registration-store=postgres` as well, so the registration
+  and its admission commit together. Run one daemon per database: a starting
+  daemon treats any open receipt run as an unclean shutdown
+  (`cmd/lwm2md/admission_postgres_test.go`).
 - `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN
   (`cmd/lwm2md/backup.go`).
 

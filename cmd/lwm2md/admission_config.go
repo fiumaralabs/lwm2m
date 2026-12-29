@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/admission"
+	"github.com/fiumaralabs/lwm2m/store/postgres"
 )
 
 type admissionSettings struct {
@@ -21,13 +22,14 @@ func uplinkClockFloor(h *admissionHook) (time.Time, error) {
 	if h == nil {
 		return time.Time{}, nil
 	}
-	return h.bindings.LatestUplinkReceiptTime(context.Background())
+	return h.store().LatestUplinkReceiptTime(context.Background())
 }
 
 // admissionHook holds the optional Register admission components.
 type admissionHook struct {
 	client   *admission.Client
-	bindings *admission.SQLiteBindingStore
+	bindings *admission.SQLiteBindingStore // with -store=sqlite
+	postgres *postgresAdmission            // with -store=postgres
 	admitted sync.Map
 }
 
@@ -35,7 +37,7 @@ func (h *admissionHook) Close() error {
 	if h == nil {
 		return nil
 	}
-	return h.bindings.Close()
+	return h.store().Close()
 }
 
 func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, error) {
@@ -45,8 +47,9 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 		}
 		return nil, nil
 	}
-	if !strings.HasPrefix(store, "sqlite:") || strings.TrimPrefix(store, "sqlite:") == "" {
-		return nil, fmt.Errorf("admission requires -store=sqlite:<path>")
+	driver, source, _ := strings.Cut(store, ":")
+	if (driver != "sqlite" && driver != "postgres") || source == "" {
+		return nil, fmt.Errorf("admission requires -store=sqlite:<path> or -store=postgres:<dsn>")
 	}
 	if cfg.Timeout <= 0 || cfg.Timeout > 30*time.Second {
 		return nil, fmt.Errorf("admission-timeout must be positive and at most 30s")
@@ -58,17 +61,23 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "/v1/admission-decisions" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("invalid admission-url: expected https URL with path /v1/admission-decisions")
 	}
-	bindings, err := admission.OpenSQLiteBindingStore(strings.TrimPrefix(store, "sqlite:"))
-	if err != nil {
+	hook := &admissionHook{}
+	if driver == "postgres" {
+		db, err := postgres.OpenDB(source)
+		if err != nil {
+			// The cause can contain the DSN.
+			return nil, fmt.Errorf("cannot open PostgreSQL admission store")
+		}
+		hook.postgres = &postgresAdmission{postgres.NewAdmissionStore(db), db}
+	} else if hook.bindings, err = admission.OpenSQLiteBindingStore(source); err != nil {
 		return nil, fmt.Errorf("admission binding store: %w", err)
 	}
-	ids, err := bindings.AdmittedIdentities(context.Background(), "default")
+	ids, err := hook.store().AdmittedIdentities(context.Background(), "default")
 	if err != nil {
-		bindings.Close()
+		hook.Close()
 		return nil, fmt.Errorf("load admitted identities: %w", err)
 	}
-	client := admission.NewClient(admission.Config{Enabled: true, Endpoint: cfg.URL, Timeout: cfg.Timeout, RequestSecretRefs: []string{cfg.RequestKeyRef}, ResponseSecretRefs: []string{cfg.ResponseKeyRef}, BindingStore: bindings})
-	hook := &admissionHook{client: client, bindings: bindings}
+	hook.client = admission.NewClient(admission.Config{Enabled: true, Endpoint: cfg.URL, Timeout: cfg.Timeout, RequestSecretRefs: []string{cfg.RequestKeyRef}, ResponseSecretRefs: []string{cfg.ResponseKeyRef}, BindingStore: hook.store()})
 	for _, id := range ids {
 		hook.admitted.Store(id, struct{}{})
 	}

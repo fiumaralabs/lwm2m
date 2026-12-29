@@ -21,6 +21,6 @@ func (s *Devices) UplinkWatermark(ctx context.Context) (time.Time, time.Time, er
 
 // AdvanceUplinkWatermark atomically initializes or advances the watermark.
 func (s *Devices) AdvanceUplinkWatermark(ctx context.Context, at time.Time) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO uplink_watermark(id,start_ns,watermark_ns) VALUES(1,$1,$1) ON CONFLICT(id) DO UPDATE SET watermark_ns=GREATEST(uplink_watermark.watermark_ns,excluded.watermark_ns)`, at.UnixNano())
+	_, err := execReadCommitted(ctx, s.db, `INSERT INTO uplink_watermark(id,start_ns,watermark_ns) VALUES(1,$1,$1) ON CONFLICT(id) DO UPDATE SET watermark_ns=GREATEST(uplink_watermark.watermark_ns,excluded.watermark_ns)`, at.UnixNano())
 	return err
 }

@@ -34,7 +34,7 @@ func (s *AdmissionStore) SetUplinkRetentionFloor(ctx context.Context, tenant str
 	if tenant == "" || floor < 0 {
 		return errors.New("admission: invalid receipt floor")
 	}
-	_, err := s.db.ExecContext(ctx, advanceUplinkFloor, tenant, floor)
+	_, err := execReadCommitted(ctx, s.db, advanceUplinkFloor, tenant, floor)
 	return err
 }
 
@@ -46,7 +46,7 @@ func (s *AdmissionStore) PruneUplinkReceipts(ctx context.Context, tenant string,
 	if tenant == "" || before < 0 {
 		return 0, 0, errors.New("admission: invalid receipt floor")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return 0, 0, err
 	}
