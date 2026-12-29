@@ -24,6 +24,9 @@ func daemonESTConfigs(devices store.Devices) apiv1.ESTConfigStore {
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		return durable.ESTConfigs()
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		return durable.db.ESTConfigs()
+	}
 	return apiv1.NewMemoryESTConfigStore()
 }
 

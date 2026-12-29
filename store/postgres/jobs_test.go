@@ -10,6 +10,7 @@ import (
 )
 
 func TestJobsContract(t *testing.T) {
+	testDSN(t)
 	storetest.Jobs(t, func() apiv1.JobStore {
 		db, err := postgres.OpenDB(testDSN(t))
 		if err != nil {
