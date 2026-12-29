@@ -76,19 +76,27 @@ The following limits apply:
 For PostgreSQL backup and restore, use PostgreSQL's standard tools. For example,
 configure `PGSSLMODE` and any required TLS settings for the tools, and add a
 password-file entry for the recovery database. With an existing empty recovery
-database:
+database, set `SOURCE_DSN` and `RESTORE_DSN` to password-free PostgreSQL
+connection strings for the source and recovery databases. Use `pg_dump` and
+`pg_restore` from the same PostgreSQL major version as both servers: newer
+clients can emit settings that an older recovery server rejects:
 
 ```sh
-pg_dump -h localhost -U lwm2m -Fc -f /safe/private/lwm2m.dump lwm2m
-pg_restore --exit-on-error -h localhost -U lwm2m -d lwm2m_restore /safe/private/lwm2m.dump
+pg_dump -Fc -f /safe/private/lwm2m.dump "$SOURCE_DSN"
+pg_restore --exit-on-error -d "$RESTORE_DSN" /safe/private/lwm2m.dump
 ```
 
 Restrict access to the dump because it can contain credentials. Protect and back
 up the daemon configuration, API key file, and other external files separately.
 Stop the daemon before restoring into its database. Retain the old database and
 verify the restored records before resuming service. A restore discards writes
-made after the backup; rehearse recovery on a disposable database first. These
-commands are operator guidance, not a tested PostgreSQL backup and restore drill.
+made after the backup; rehearse recovery on a disposable database first.
+`TestPostgresBackupRestoreDrill` in
+`cmd/lwm2md/postgres_backup_drill_test.go` runs these commands against disposable
+databases and checks restored devices, operations, events, and API-key access.
+It requires `LWM2M_POSTGRES_TEST_DSN`, permission to create and drop databases,
+and `pg_dump` and `pg_restore` in PATH. It skips if either tool's major version
+differs from the test server's.
 
 `TestPostgresDaemonRestart` in `cmd/lwm2md/postgres_restart_test.go` checks that a
 device and an operation survive a daemon restart. It skips unless

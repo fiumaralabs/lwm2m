@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/admission"
@@ -47,7 +48,8 @@ func (s *AdmissionStore) GrandfatherIdentities(ctx context.Context, tenant strin
 		return err
 	}
 	defer tx.Rollback()
-	for _, id := range identities {
+	// Lock rows in one order so concurrent calls cannot deadlock.
+	for _, id := range slices.Sorted(slices.Values(identities)) {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO admission_stable_identities (tenant_id,identity_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, tenant, id); err != nil {
 			return err
 		}
