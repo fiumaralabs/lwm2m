@@ -112,10 +112,11 @@ security stack. `internal/dtlscoap` runs its own UDP demux in front of
 `dtls.Server` (a new handshake from an address with a live association,
 RFC 6347 §4.2.8, and CID routing) and restores the PSK identity of resumed
 sessions. RFC 7250 raw public keys and alert 115 need pion changes, so RPK
-is refused (`server.ErrRPKUnsupported`) and SEC-03, SEC-09, BS-10 and
-SEC-12 are pending. DTLS 1.3 is negotiated next to 1.2. Details and the
-upstream PR branches: interop/upstream-pion.md. go-coap's DTLS helpers are
-typed against pion/dtls v3, so `internal/dtlscoap` also builds go-coap
+is not supported (`server.ErrRPKUnsupported`; SEC-03, SEC-09 and BS-10 in
+spec/coverage-unsupported.txt) and an unknown PSK identity gets alert 80.
+Both patches are optional and not planned for v1.0. DTLS 1.3 is negotiated
+next to 1.2. Details and the upstream PR branches:
+interop/upstream-pion.md. go-coap's DTLS helpers are typed against pion/dtls v3, so `internal/dtlscoap` also builds go-coap
 connections from v4 ones.
 
 **`regparam` became `internal/regparam`.** Only the core's Register and

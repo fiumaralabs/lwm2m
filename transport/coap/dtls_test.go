@@ -58,7 +58,7 @@ var dtls13 = []piondtls.ClientOption{piondtls.WithMinVersion(protocol.Version1_3
 
 // Proves: SEC-04, SEC-17, TLS13-02
 // One listener serves PSK and X.509 clients (security modes 0 and 2; RPK,
-// mode 1, waits for RFC 7250 in pion/dtls, so SEC-03 is pending). Every
+// mode 1, is not supported: SEC-03 in spec/coverage-unsupported.txt). Every
 // suite the server would let the Bootstrap-Server provision in /0/x/16
 // completes a handshake when a client offers it alone: the mandatory PSK
 // CCM_8 and CBC_SHA256, ECDHE_ECDSA CCM_8 and CBC_SHA256 (the RFC 7925
@@ -110,9 +110,10 @@ func containsU32(l []uint32, v uint32) bool {
 	return false
 }
 
-// RPK (security mode 1) is refused with a clear error until pion/dtls
-// supports RFC 7250: a raw-key server credential and a stored client key
-// are not accepted, and the listener offers no certificate types.
+// RPK (security mode 1) is not supported, because pion/dtls has no RFC
+// 7250, and is refused with a clear error: a raw-key server credential and
+// a stored client key are not accepted, and the listener offers no
+// certificate types.
 func TestRPKRefused(t *testing.T) {
 	h := newHarness(t)
 	k := newKey(t)
@@ -345,13 +346,14 @@ func TestSessionResumptionAndKeyUniqueness(t *testing.T) {
 	h.handshakeFails(testclient.Config{Endpoint: "lwm2m.test"}, addr, testclient.X509Config(sc, p.pool, "lwm2m.test"))
 }
 
-// Alerts the server sends: an untrusted certificate is bad_certificate
-// (42), a "Fail" alert for the client (T Tbl 5.2.10-1). An unknown PSK
-// identity is internal_error (80), which pion/dtls sends and offers no
-// way to change; the table wants unknown_psk_identity (115), so SEC-12 is
-// pending (upstream branch unknown-psk-identity-alert). A record with a
-// bad MAC is discarded silently: no alert, the session survives and the
-// CoAP retransmission succeeds.
+// Proves: SEC-12
+// SEC-12's server part is the SHOULD to discard bad-MAC records silently;
+// T Tbl 5.2.10-1 itself says how the client treats the alerts it receives.
+// A record with a bad MAC gets no alert, the session survives and the CoAP
+// retransmission succeeds. The alerts this server sends: an untrusted
+// certificate is bad_certificate (42), "Fail" in the table. An unknown PSK
+// identity is internal_error (80), which is not in the table; pion/dtls
+// has no way to send unknown_psk_identity (115), a MAY in RFC 4279 §2.
 func TestDTLSAlerts(t *testing.T) {
 	s := newSecure(t)
 	if err := s.srv.Security().Put(server.SecurityInfo{Endpoint: "mac", PSKIdentity: "mac", PSKKey: []byte("0123456789abcdef")}); err != nil {

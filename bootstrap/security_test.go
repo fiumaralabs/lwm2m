@@ -31,8 +31,8 @@ func pskConfig(identity, key string) []piondtls.ClientOption {
 // DTLS-PSK with the BS account's credentials, then Register with the
 // provisioned PSK at the LwM2M Server (int-401). A PSK identity bound to
 // another endpoint is refused with 4.00; without ep, the endpoint is the
-// one the PSK identity belongs to. (BS-10's PSK part; the row stays
-// pending for RPK.)
+// one the PSK identity belongs to. (BS-10's PSK part; the row is
+// unsupported because of RPK.)
 // Proves: BS-01, BS-20
 func TestInt1BootstrapPSK(t *testing.T) {
 	h := newHarness(t)
@@ -143,7 +143,7 @@ func (h *harness) certListener(t *testing.T, m coap.CertificateModes) string {
 // certificate clients; the endpoint must be the certificate CN (4.00
 // otherwise, BS-01) and is derived from it when ep is omitted (BS-20).
 // RPK (security mode 1) is refused with a clear error: pion/dtls has no
-// RFC 7250 yet, so BS-10 is pending.
+// RFC 7250, so BS-10 is in spec/coverage-unsupported.txt.
 // Proves: BS-01, BS-20
 func TestInt2BootstrapCertificate(t *testing.T) {
 	h := newHarness(t)

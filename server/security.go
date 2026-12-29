@@ -44,9 +44,9 @@ func NewMemorySecurityStore() *MemorySecurityStore {
 var ErrDuplicatePSKIdentity = errors.New("server: PSK identity already used by another endpoint")
 
 // ErrRPKUnsupported refuses RPK credentials (security mode 1): RFC 7250
-// raw public keys need handshake support pion/dtls does not have yet
-// (pending upstream, branch rfc7250-raw-public-keys).
-var ErrRPKUnsupported = errors.New("RPK (RFC 7250 raw public key) credentials are not supported: pion/dtls lacks RFC 7250 (pending upstream)")
+// raw public keys need handshake support that pion/dtls does not have
+// (SEC-03, SEC-09 and BS-10 in spec/coverage-unsupported.txt).
+var ErrRPKUnsupported = errors.New("RPK (RFC 7250 raw public key) credentials are not supported: pion/dtls lacks RFC 7250")
 
 // Put stores si. RPK credentials are refused with ErrRPKUnsupported.
 func (s *MemorySecurityStore) Put(si SecurityInfo) error {

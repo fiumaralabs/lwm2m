@@ -591,7 +591,7 @@ Exactly one of:
 |---|---|---|
 | `psk` | `identity`, `key`; or `{"generate": true}` | Keys are `hex:` or `base64:` prefixed, at least 16 bytes, and must not be obvious low-entropy patterns (BS-10). Generate keys using a cryptographic random generator; passing these checks does not prove entropy. `generate` creates a random identity and 32-byte key and returns them **once** in the response. |
 | `x509` | `{}` | The device's certificate must chain to one of the tenant's trust anchors (§9.3) and carry the endpoint name as CN |
-| `rpk` | `publicKey` (base64 SubjectPublicKeyInfo) | 501 `rpk_unsupported` until pion/dtls supports RFC 7250 |
+| `rpk` | `publicKey` (base64 SubjectPublicKeyInfo) | 501 `rpk_unsupported`: RPK is not supported, because pion/dtls has no RFC 7250 |
 
 And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`, `idContext`, `aeadAlgorithm`, `hmacAlgorithm` (Core E.9), for OSCORE alone or on top of (D)TLS. Mixed PSK+OSCORE writes are supported atomically when the device, security and OSCORE credentials use the same memory or SQLite store. By default, standalone OSCORE credentials with the memory device store are lost on restart; with the SQLite device store they return 501. Go API users can explicitly opt into persistent SQLite credentials by setting `apiv1.Options.OSCORECredentials` to `sqlite.OSCORECredentials(devices)` for their SQLite device store. This does not wire credentials into transport authentication or provide durable sender sequences; a successful PUT alone does not establish functioning OSCORE device authentication. Sender and recipient IDs must differ, and sender key tuples must be unique across the deployment.
 
@@ -665,7 +665,7 @@ PUT /v1/devices/{ep}/bootstrap
 |---|---|
 | `servers[].server` | `"self"`: this deployment's LwM2M Server. The server fills in its own URI for the transport in `security`, and with `generate` it also sets the device credentials of §9.1, so one call provisions both sides. |
 | `servers[].uri` | Any other LwM2M Server |
-| `servers[].security` | `psk`, `x509` (with `certificate`, `privateKey`, `serverCertificate`), `rpk` (501 for now), `none`, and optionally `oscore` (§9.1). Writes /0/x/2 to /0/x/5 and /21. |
+| `servers[].security` | `psk`, `x509` (with `certificate`, `privateKey`, `serverCertificate`), `rpk` (501, not supported), `none`, and optionally `oscore` (§9.1). Writes /0/x/2 to /0/x/5 and /21. |
 | `servers[].securityInstance`, `serverInstance` | Optional fixed instance IDs; assigned otherwise |
 | `bootstrapServer` | Changes to the device's own Bootstrap-Server account: /0/x/11 and /0/x/12 (BS-19) |
 | `acls` | /2 instances. `instance: 65535` grants Create rights on the object (BS-25). |

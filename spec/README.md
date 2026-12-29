@@ -55,7 +55,7 @@ The Leshan-compatible REST layer (package `leshanapi`) (§4) follows the interop
 | M (MQTT) | LwM2M over MQTT (1.2 Transport §7) | late |
 | H (HTTP) | LwM2M over HTTP (1.2 Transport §8) | late |
 
-**Security:** NoSec (with lower-layer security), **PSK, RPK, X.509** (all MUST), Certificate mode with EST, **OSCORE** (/21), DTLS 1.2 + **CID**, DTLS 1.3 / TLS 1.3, SNI, session resumption.
+**Security:** NoSec (with lower-layer security), **PSK, RPK, X.509** (all MUST in 1.1.1; conditional for a 1.2 Server; RPK is not supported, see [coverage-unsupported.txt](coverage-unsupported.txt)), Certificate mode with EST, **OSCORE** (/21), DTLS 1.2 + **CID**, DTLS 1.3 / TLS 1.3, SNI, session resumption.
 
 **Objects:** the full OMA registry including `version_history/`, plus vendor/third-party objects loaded at runtime. Server-side semantics are built in for /0, /1, /2 (ACL, when the server is Access Control Owner), /3, /5, /21, /23, /25, /26 (gateway).
 
