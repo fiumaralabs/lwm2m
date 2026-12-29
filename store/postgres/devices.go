@@ -264,6 +264,9 @@ func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprin
 			out = newDeviceCreateOutcome(tenant, id, fingerprint, "committed", "")
 			out.Endpoint = d.Endpoint
 			committed = true
+			if err := writeDeviceReplay(ctx, tx, tenant, d); err != nil {
+				return err
+			}
 		}
 		if err := writeDeviceCreate(ctx, tx, out, payload); err != nil {
 			return err
