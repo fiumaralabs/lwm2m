@@ -74,7 +74,7 @@ func (s *AdmissionStore) flushPendingGaps(ctx context.Context) error {
 }
 
 func (s *AdmissionStore) flushGaps(ctx context.Context, pending *map[string]admission.ReceiptGap) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (s *AdmissionStore) RecordReceiptGap(ctx context.Context, tenant string, fr
 	if tenant == "" || reason == "" || !validGapInterval(from, to) {
 		return errors.New("admission: invalid receipt gap")
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO admission_receipt_gaps (tenant_id,from_ns,to_ns,reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenant, from.UnixNano(), to.UnixNano(), reason)
+	_, err := execReadCommitted(ctx, s.db, `INSERT INTO admission_receipt_gaps (tenant_id,from_ns,to_ns,reason) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING`, tenant, from.UnixNano(), to.UnixNano(), reason)
 	return err
 }
 

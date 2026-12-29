@@ -95,11 +95,14 @@ func newDaemonWithAdmission(cfg server.Config, api *leshanapi.API, keys apiv1.Ke
 
 func newDaemonWithAdmissionEST(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, enabled bool, sessions apiv1.BootstrapSessionStore, runner *apiv1.JobRunner, hook *admissionHook, devices store.Devices, configs apiv1.ESTConfigStore, wakeJobs func(), info ...daemonInfo) (*server.Server, http.Handler, *operations.Executor, *webhooks.Dispatcher) {
 	if hook != nil {
-		durable, ok := devices.(*sqlite.Devices)
-		if !ok {
-			panic("admission requires SQLite devices")
+		registrations, ok := cfg.Store.(Registrations)
+		if durable, sqliteDevices := devices.(*sqlite.Devices); sqliteDevices {
+			registrations, ok = durable.Registrations(), true
 		}
-		cfg.Store = newAdmittingRegistrations(durable.Registrations(), hook)
+		if !ok {
+			panic("admission requires a durable registration store")
+		}
+		cfg.Store = newAdmittingRegistrations(registrations, hook)
 	}
 	var advertised daemonInfo
 	if len(info) != 0 {
@@ -335,12 +338,14 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		oscoreCredentials = durable.db.OSCORECredentials()
 	}
 	var receipts apiv1.UplinkReceiptStore
-	if registrations, ok := cfg.Store.(*admittingRegistrations); ok && registrations.hook != nil && registrations.hook.bindings != nil {
-		receipts = registrations.hook.bindings
+	if registrations, ok := cfg.Store.(*admittingRegistrations); ok && registrations.hook != nil {
+		if store := registrations.hook.store(); store != nil {
+			receipts = store
+		}
 	}
 	var watermark apiv1.UplinkWatermarkStore
 	if receipts != nil {
-		if durable, ok := devices.(*sqlite.Devices); ok {
+		if durable, ok := devices.(uplinkWatermarkStore); ok {
 			watermark = durable
 		}
 	}
@@ -514,8 +519,8 @@ func main() {
 	} else if *storeFlag != "memory" {
 		log.Fatal("invalid -store: expected memory, sqlite:<path> or postgres:<dsn>")
 	}
-	if hook != nil && *registrationStore != "sqlite" {
-		log.Fatal("admission requires -registration-store=sqlite")
+	if hook != nil && *registrationStore != "sqlite" && *registrationStore != "postgres" {
+		log.Fatal("admission requires -registration-store=sqlite or -registration-store=postgres")
 	}
 	var registrations server.Store
 	switch *registrationStore {
@@ -535,20 +540,22 @@ func main() {
 	default:
 		log.Fatal("invalid -registration-store: expected memory, sqlite or postgres")
 	}
-	var receiptRun *admission.ReceiptRun
+	var run receiptRun
+	var receiptWatermark uplinkWatermarkStore
 	uplinkFloor, err := uplinkClockFloor(hook)
 	if err != nil {
 		log.Fatalf("load uplink receipt clock floor: %v", err)
 	}
 	if hook != nil {
-		_, persisted, err := devices.(*sqlite.Devices).UplinkWatermark(context.Background())
+		receiptWatermark = devices.(uplinkWatermarkStore) // Every durable device store has one.
+		_, persisted, err := receiptWatermark.UplinkWatermark(context.Background())
 		if err != nil {
 			log.Fatalf("load receipt watermark: %v", err)
 		}
 		if persisted.After(uplinkFloor) {
 			uplinkFloor = persisted
 		}
-		receiptRun, err = hook.bindings.OpenRun(context.Background())
+		run, err = hook.openRun(context.Background())
 		if err != nil {
 			log.Fatalf("open receipt run: %v", err)
 		}
@@ -649,11 +656,10 @@ func main() {
 		if hook == nil {
 			return
 		}
-		durable := devices.(*sqlite.Devices)
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
-			if err := durable.AdvanceUplinkWatermark(ctx, srv.ReceiptLowWatermark(admission.ReceiptDedupWindow)); err != nil && ctx.Err() == nil {
+			if err := receiptWatermark.AdvanceUplinkWatermark(ctx, srv.ReceiptLowWatermark(admission.ReceiptDedupWindow)); err != nil && ctx.Err() == nil {
 				log.Printf("advance receipt watermark: %v", err)
 			}
 			select {
@@ -901,8 +907,8 @@ func main() {
 		cleanShutdown = false
 		log.Print(err)
 	}
-	if receiptRun != nil && cleanShutdown {
-		if err := receiptRun.CloseRunIfNoPending(context.Background()); err != nil {
+	if run != nil && cleanShutdown {
+		if err := run.CloseRunIfNoPending(context.Background()); err != nil {
 			log.Printf("close receipt run: %v", err)
 		}
 	}

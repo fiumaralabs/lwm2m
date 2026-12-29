@@ -19,6 +19,27 @@ type AdmissionStore struct {
 // NewAdmissionStore creates an admission store backed by db's pool.
 func NewAdmissionStore(db *DB) *AdmissionStore { return &AdmissionStore{db: db.db} }
 
+// beginReadCommitted starts an admission transaction. The admission locks order
+// writers only if each statement sees what the previous lock holder committed,
+// so the level must not depend on the server's or session's default.
+func beginReadCommitted(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+	return db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
+}
+
+// execReadCommitted runs one statement in its own READ COMMITTED transaction.
+func execReadCommitted(ctx context.Context, db *sql.DB, query string, args ...any) (sql.Result, error) {
+	tx, err := beginReadCommitted(ctx, db)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
+}
+
 // Close leaves the borrowed pool open.
 func (s *AdmissionStore) Close() error { return nil }
 
@@ -46,7 +67,7 @@ func (s *AdmissionStore) AdmittedIdentities(ctx context.Context, tenant string) 
 }
 
 func (s *AdmissionStore) GrandfatherIdentities(ctx context.Context, tenant string, identities []string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -64,7 +85,7 @@ func (s *AdmissionStore) CommitRestored(ctx context.Context, effect func(*sql.Tx
 	if effect == nil {
 		return errors.New("admission: nil effect")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -92,7 +113,7 @@ func (s *AdmissionStore) CommitAdmitted(ctx context.Context, b admission.Binding
 	if effect == nil {
 		return errors.New("admission: nil effect")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}
@@ -165,7 +186,7 @@ func (s *AdmissionStore) CommitExisting(ctx context.Context, exchangeID, tenant,
 	if effect == nil {
 		return errors.New("admission: nil effect")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return err
 	}

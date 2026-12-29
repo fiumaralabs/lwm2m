@@ -131,7 +131,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		}
 		return true, nil, "skipped"
 	}
-	done, err := s.hook.bindings.BeginReceiptEffect()
+	done, err := s.hook.store().BeginReceiptEffect()
 	if err != nil {
 		return false, err, "error"
 	}
@@ -162,7 +162,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			if min := time.Unix(0, -1<<63).UTC(); from.Before(min) {
 				from = min
 			}
-			gapErr := s.hook.bindings.MarkPendingReceiptGap(gapCtx, "default", from, at, "receipt_lock_timeout")
+			gapErr := s.hook.store().MarkPendingReceiptGap(gapCtx, "default", from, at, "receipt_lock_timeout")
 			gapCancel()
 			if gapErr != nil {
 				return false, fmt.Errorf("admission: receipt lock timeout; cannot advance gap recovery: %w", gapErr), "error"
@@ -183,12 +183,12 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 	fresh := true
 	outcome := "recorded"
 	process := func() error {
-		seen, lookupErr := s.hook.bindings.HasUplink(ctx, "default", id, exchange, at)
+		seen, lookupErr := s.hook.store().HasUplink(ctx, "default", id, exchange, at)
 		if lookupErr != nil {
-			if err := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
+			if err := s.hook.store().MarkPendingReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
 				return fmt.Errorf("admission: cannot publish receipt lookup gap: %w", err)
 			}
-			if err := s.hook.bindings.RecordReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
+			if err := s.hook.store().RecordReceiptGap(ctx, "default", at, at, "receipt_lookup_failed"); err != nil {
 				return fmt.Errorf("admission: cannot persist receipt lookup gap: %w", err)
 			}
 		}
@@ -197,7 +197,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			outcome = "duplicate"
 			return nil
 		}
-		if err := s.hook.bindings.AdvanceReceiptRun(ctx, at); err != nil {
+		if err := s.hook.store().AdvanceReceiptRun(ctx, at); err != nil {
 			return fmt.Errorf("admission: cannot cover uplink effect: %w", err)
 		}
 		receiptKey := ""
@@ -213,7 +213,7 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		if err := effect(receiptKey); err != nil {
 			outcome = "error"
 			log.Printf("uplink effect failed; receipt not recorded: %v", err)
-			if gapErr := s.hook.bindings.MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); gapErr != nil {
+			if gapErr := s.hook.store().MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); gapErr != nil {
 				return fmt.Errorf("admission: cannot publish effect failure gap: %w", gapErr)
 			}
 			return nil
@@ -221,9 +221,9 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 		if lookupErr == nil {
 			var recorded bool
 			if exchange != "" && operation == "notify" {
-				recorded, lookupErr = s.hook.bindings.RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, accepted, len(m.Payload))
+				recorded, lookupErr = s.hook.store().RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, accepted, len(m.Payload))
 			} else {
-				recorded, lookupErr = s.hook.bindings.RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, time.Time{}, len(m.Payload))
+				recorded, lookupErr = s.hook.store().RecordCompletedUplinkBytes(ctx, "default", id, exchange, operation, at, time.Time{}, len(m.Payload))
 			}
 			if lookupErr != nil {
 				obs.Process.ReceiptPersistFailure()
@@ -279,7 +279,7 @@ func (s *admittingRegistrations) RecordUplink(reg *server.Registration, peer ser
 	commit := func() error {
 		var e error
 		for attempt := 0; attempt < 3; attempt++ {
-			fresh, e = s.hook.bindings.RecordUplink(ctx, "default", id, exchange, operation, at)
+			fresh, e = s.hook.store().RecordUplink(ctx, "default", id, exchange, operation, at)
 			if e == nil || ctx.Err() != nil {
 				break
 			}

@@ -43,7 +43,7 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 
 `store` selects `memory` (the default), `sqlite:<path>`, or `postgres:<dsn>` for device metadata and operations. PostgreSQL connection strings can contain credentials; protect the configuration file and avoid exposing the DSN in logs or shell history.
 
-Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission remains SQLite-only.
+Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission requires the matching durable registration store.
 
 ## Logging
 
@@ -73,6 +73,6 @@ Only enable `mqtt-trust-broker-acl` if the broker authenticates each publisher a
 
 ## Admission configuration
 
-Admission is off by default. `admission-url` enables construction of the optional client and requires `store` to be `sqlite:<path>`. The URL must be HTTPS with the path `/v1/admission-decisions`. `admission-timeout` defaults to `5s` and must be positive and no more than `30s`. `admission-request-key-ref` and `admission-response-key-ref` must name distinct environment variables containing the respective signing keys; do not put key values in the JSON configuration. These names also work as flags with a leading `-`.
+Admission is off by default. `admission-url` enables it and requires `store` to be `sqlite:<path>` with `-registration-store=sqlite`, or `postgres:<dsn>` with `-registration-store=postgres`. The URL must be HTTPS with the path `/v1/admission-decisions`. `admission-timeout` defaults to `5s` and must be positive and no more than `30s`. `admission-request-key-ref` and `admission-response-key-ref` must name distinct environment variables containing the respective signing keys; do not put key values in the JSON configuration. These names also work as flags with a leading `-`.
 
-This configuration prepares the client and persistent binding store only. Registration does not consult the client yet, so enabling it does not enforce an admission policy or disconnect existing devices.
+When enabled, Register asks the policy service about each new authenticated identity and rejects it unless the service allows it. Admitted devices and authenticated registrations restored at startup are not asked again and are never disconnected by this setting. See [Appendix D of the API document](API.md#appendix-d-admission-hook).

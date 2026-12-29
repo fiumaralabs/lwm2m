@@ -115,7 +115,7 @@ func (s *AdmissionStore) recordUplink(ctx context.Context, tenant, identity, exc
 	defer s.uplink.mu.Unlock()
 	defer publishFailure()
 	stage = "begin transaction"
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return false, err
 	}

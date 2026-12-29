@@ -44,7 +44,7 @@ func (s *AdmissionStore) AdvanceReceiptRun(ctx context.Context, at time.Time) er
 		return err
 	}
 	defer s.uplink.mu.Unlock()
-	result, err := s.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET started_ns=LEAST(started_ns,$1),high_water_ns=GREATEST(high_water_ns,$1) WHERE closed=0`, at.UnixNano())
+	result, err := execReadCommitted(ctx, s.db, `UPDATE admission_receipt_runs SET started_ns=LEAST(started_ns,$1),high_water_ns=GREATEST(high_water_ns,$1) WHERE closed=0`, at.UnixNano())
 	if err != nil {
 		return err
 	}
@@ -88,7 +88,7 @@ func (s *AdmissionStore) OpenRun(ctx context.Context) (*AdmissionReceiptRun, err
 }
 
 func (s *AdmissionStore) openRun(ctx context.Context) (id int64, err error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := beginReadCommitted(ctx, s.db)
 	if err != nil {
 		return 0, err
 	}
@@ -139,7 +139,7 @@ func (r *AdmissionReceiptRun) CloseRun(ctx context.Context) error {
 		u.effects.Store(0)
 		return admission.ErrReceiptRunBusy
 	}
-	if _, err := r.store.db.ExecContext(ctx, `UPDATE admission_receipt_runs SET closed=1 WHERE id=$1`, r.id); err != nil {
+	if _, err := execReadCommitted(ctx, r.store.db, `UPDATE admission_receipt_runs SET closed=1 WHERE id=$1`, r.id); err != nil {
 		u.effects.Store(0)
 		return err
 	}
