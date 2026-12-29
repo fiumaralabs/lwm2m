@@ -11,7 +11,10 @@ import (
 )
 
 // AdmissionStore uses a shared PostgreSQL pool; the owning DB controls its lifetime.
-type AdmissionStore struct{ db *sql.DB }
+type AdmissionStore struct {
+	db     *sql.DB
+	uplink admissionUplinkState
+}
 
 // NewAdmissionStore creates an admission store backed by db's pool.
 func NewAdmissionStore(db *DB) *AdmissionStore { return &AdmissionStore{db: db.db} }
