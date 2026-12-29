@@ -12,6 +12,54 @@ import (
 	"github.com/fiumaralabs/lwm2m/store/storetest"
 )
 
+func TestDeviceReplayCleanupBounded(t *testing.T) {
+	dsn := testDSN(t)
+	db, err := postgres.OpenDB(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	raw, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_, err = raw.Exec(`INSERT INTO device_replays(tenant,key,status,header,body,expires)
+		SELECT 'other', 'old-' || n, 201, '{}'::bytea, 'body'::bytea, 0 FROM generate_series(1,105) n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(key string) {
+		t.Helper()
+		_, _, _, err := db.Devices().ReplayDeviceCreate(context.Background(), "tenant", key, func() (int, http.Header, []byte) {
+			return 201, http.Header{}, []byte(key)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := raw.QueryRow(`SELECT count(*) FROM device_replays WHERE expires=0`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	create("new")
+	if got := count(); got != 5 {
+		t.Fatalf("expired replays after one create: got %d, want 5", got)
+	}
+	create("newer")
+	if got := count(); got != 0 {
+		t.Fatalf("expired replays after second create: got %d, want 0", got)
+	}
+	var live int
+	if err := raw.QueryRow(`SELECT count(*) FROM device_replays WHERE tenant='tenant' AND key IN ('new','newer')`).Scan(&live); err != nil || live != 2 {
+		t.Fatalf("live replays: %d, %v", live, err)
+	}
+}
+
 func TestDeviceReplayContract(t *testing.T) {
 	db, err := postgres.OpenDB(testDSN(t))
 	if err != nil {
