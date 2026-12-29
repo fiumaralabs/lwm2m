@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,28 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 		t.Fatal("connect to test database failed")
 	}
 	t.Cleanup(func() { _ = admin.Close(ctx) })
+	var serverVersion int
+	if err := admin.QueryRow(ctx, "SELECT current_setting('server_version_num')::integer").Scan(&serverVersion); err != nil {
+		t.Fatal("read PostgreSQL server version failed")
+	}
+	versionPattern := regexp.MustCompile(`([0-9]+)\.[0-9]+`)
+	for _, tool := range []string{"pg_dump", "pg_restore"} {
+		out, err := exec.Command(tool, "--version").Output()
+		if err != nil {
+			t.Fatalf("%s --version failed", tool)
+		}
+		version := versionPattern.FindStringSubmatch(string(out))
+		if len(version) != 2 {
+			t.Fatalf("cannot determine %s version", tool)
+		}
+		major, err := strconv.Atoi(version[1])
+		if err != nil {
+			t.Fatalf("invalid %s version", tool)
+		}
+		if major != serverVersion/10000 {
+			t.Skipf("%s major version %d does not match server major %d", tool, major, serverVersion/10000)
+		}
+	}
 	dbDSN := func(name string) string {
 		if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
 			u, err := url.Parse(dsn)
