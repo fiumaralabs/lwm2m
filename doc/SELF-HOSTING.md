@@ -45,24 +45,33 @@ On startup, the daemon applies pending embedded SQL migrations from
 migrators. The database user needs permission to create and modify the schema.
 Back up before upgrading; do not assume an older daemon can use a migrated schema.
 
-The daemon wires PostgreSQL stores for devices, security information, API keys,
-operations, events, observations, webhooks and delivery history, settings, and
-state. Time-series data uses PostgreSQL when enabled (`cmd/lwm2md/main.go`).
-Other PostgreSQL stores exist without daemon wiring. Bootstrap credentials,
-sessions and configs, OSCORE credentials, and firmware integration remain pending
-[#903](https://github.com/fiumaralabs/lwm2m/issues/903) (`store/postgres/`,
-`cmd/lwm2md/main.go`). In particular:
+With `-store=postgres:<dsn>`, the daemon uses PostgreSQL stores for devices,
+security information, API keys, operations, events, observations, webhooks and
+delivery history, settings, and state. Time-series data uses PostgreSQL when
+it is enabled (`cmd/lwm2md/main.go`). `TestPostgresDaemonRestart` checks device
+and operation persistence (`cmd/lwm2md/postgres_restart_test.go`).
+
+The daemon also wires PostgreSQL bootstrap credentials, sessions and configs,
+OSCORE credentials and transport, and firmware (`cmd/lwm2md/main.go`).
+`TestPostgresAdditionalStoresRestart` checks these stores across a restart and
+exercises bootstrap, firmware content delivery, and OSCORE registration after
+restart (`cmd/lwm2md/postgres_stores_restart_test.go`).
+
+Jobs, firmware updates, models, device profiles, EST configs, trust anchors,
+and audit use PostgreSQL stores (`cmd/lwm2md/main.go`).
+`TestPostgresRemainingStoresRestart` checks jobs, models, device profiles, EST
+configs, trust anchors, and audit across a restart
+(`cmd/lwm2md/postgres_remaining_restart_test.go`).
+
+The following limits apply:
 
 - Registrations default to memory. Add `-registration-store=postgres` alongside
   `-store=postgres:<dsn>` to persist them (`cmd/lwm2md/main.go`,
   `cmd/lwm2md/postgres_registration_restart_test.go`).
-- Admission requires SQLite and cannot be enabled with the PostgreSQL store
-  (`cmd/lwm2md/main.go`).
+- Admission requires `-registration-store=sqlite` and cannot be enabled with
+  the PostgreSQL store (`cmd/lwm2md/main.go`).
 - `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN
   (`cmd/lwm2md/backup.go`).
-- The daemon configures OSCORE transport only for SQLite, even though a PostgreSQL
-  OSCORE credential store exists (`cmd/lwm2md/main.go`,
-  `store/postgres/oscore_credentials.go`).
 
 For PostgreSQL backup and restore, use PostgreSQL's standard tools. For example,
 configure `PGSSLMODE` and any required TLS settings for the tools, and add a
