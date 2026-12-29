@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -88,6 +89,102 @@ func TestDevicesDeleteCredentials(t *testing.T) {
 	}
 	if _, ok := creds.Get("b", "device"); !ok {
 		t.Fatal("other tenant OSCORE removed")
+	}
+}
+
+func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
+	testDevicesDeleteConcurrentCredentialReplace(t, false)
+}
+
+func TestDevicesDeleteConcurrentOSCOREReplace(t *testing.T) {
+	testDevicesDeleteConcurrentCredentialReplace(t, true)
+}
+
+func testDevicesDeleteConcurrentCredentialReplace(t *testing.T, useOSCORE bool) {
+	t.Helper()
+	dsn := testDSN(t)
+	db, err := postgres.OpenDB(dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Devices().Create("a", store.Device{Endpoint: "device"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Security().Put(server.SecurityInfo{Endpoint: "device", PSKIdentity: "id", PSKKey: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	lockQuery := `SELECT 1 FROM security WHERE endpoint='device' FOR UPDATE`
+	updateQuery := `UPDATE security SET psk_key=$1 WHERE endpoint='device'`
+	if useOSCORE {
+		if _, err := db.OSCORECredentials().Put("a", "device", oscore.Params{MasterSecret: []byte{1}, SenderID: []byte{2}, RecipientID: []byte{3}}); err != nil {
+			t.Fatal(err)
+		}
+		lockQuery = `SELECT 1 FROM oscore_credentials WHERE tenant='a' AND endpoint='device' FOR UPDATE`
+		updateQuery = `UPDATE oscore_credentials SET params=$1 WHERE tenant='a' AND endpoint='device'`
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(ctx, lockQuery); err != nil {
+		t.Fatal(err)
+	}
+	observer, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer observer.Close(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- db.Devices().Delete("a", "device") }()
+	for {
+		var blocked bool
+		if err := observer.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)))`, conn.PgConn().PID()).Scan(&blocked); err != nil {
+			t.Fatal(err)
+		}
+		if blocked {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("delete completed before the security lock was released: %v", err)
+		case <-ctx.Done():
+			t.Fatal("delete did not wait for the security lock")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if _, err := tx.Exec(ctx, updateQuery, []byte{2}); err != nil {
+		t.Fatalf("replace credential: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("delete: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("delete did not finish")
+	}
+	if _, err := db.Devices().Get("a", "device"); !errors.Is(err, store.ErrDeviceNotFound) {
+		t.Fatalf("device remains: %v", err)
+	}
+	if _, ok := db.Security().ByEndpoint("device"); ok {
+		t.Fatal("security remains")
+	}
+	if useOSCORE {
+		if _, ok := db.OSCORECredentials().Get("a", "device"); ok {
+			t.Fatal("OSCORE credential remains")
+		}
 	}
 }
 

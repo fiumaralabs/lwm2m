@@ -119,6 +119,18 @@ func (s *Devices) Delete(tenant, endpoint string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// Match the table-lock order of credential-set operations before locking rows.
+	if _, err := tx.Exec(`LOCK TABLE devices IN ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	// Credential triggers lock the generation row after their credential row.
+	// Take those locks first so deletion follows the same order.
+	if _, err := tx.Exec(`SELECT 1 FROM security WHERE endpoint=$1 FOR UPDATE`, endpoint); err != nil {
+		return errors.New("postgres: security credential removal failed")
+	}
+	if _, err := tx.Exec(`SELECT 1 FROM oscore_credentials WHERE tenant=$1 AND endpoint=$2 FOR UPDATE`, tenant, endpoint); err != nil {
+		return errors.New("postgres: OSCORE credential removal failed")
+	}
 	result, err := tx.Exec("DELETE FROM devices WHERE tenant=$1 AND endpoint=$2", tenant, endpoint)
 	if err != nil {
 		return err
