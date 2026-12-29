@@ -13,6 +13,7 @@ func TestAdmissionFlagsAndFileFailFast(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
+	postgres := []string{"-store=postgres:postgres://127.0.0.1:1/db", "-admission-url=https://example.com/v1/admission-decisions", "-admission-request-key-ref=REQUEST", "-admission-response-key-ref=RESPONSE"}
 	tests := []struct {
 		name   string
 		args   []string
@@ -21,6 +22,8 @@ func TestAdmissionFlagsAndFileFailFast(t *testing.T) {
 	}{
 		{"flags", []string{"-admission-url=https://example.com/v1/admission-decisions"}, "", "admission requires -store=sqlite"},
 		{"config", nil, `{"admission-url":"https://example.com/v1/admission-decisions"}`, "admission requires -store=sqlite"},
+		{"max conns flag", append(postgres[:len(postgres):len(postgres)], "-admission-postgres-max-conns=0"), "", "admission-postgres-max-conns must be at least 1"},
+		{"max conns config", postgres, `{"admission-postgres-max-conns":-1}`, "admission-postgres-max-conns must be at least 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
