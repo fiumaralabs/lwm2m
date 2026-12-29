@@ -1,6 +1,7 @@
 package dtlscoap
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -17,8 +18,8 @@ func TestResumedPSKReportsIdentityToHandshakeCallback(t *testing.T) {
 	key := []byte("0123456789abcdef")
 	var lookups atomic.Int32
 	serverSessions := NewSessionStore(time.Hour, 100, time.Now)
-	cfg := Config{Sessions: serverSessions, Options: []dtls.ServerOption{
-		dtls.WithPSK(func([]byte) ([]byte, error) { lookups.Add(1); return key, nil }),
+	cfg := Config{Options: []dtls.ServerOption{
+		WithPSKLookup(func([]byte) ([]byte, error) { lookups.Add(1); return key, nil }),
 		dtls.WithCipherSuites(ciphersuite.TLS_PSK_WITH_AES_128_CCM_8),
 		dtls.WithMaxVersion(protocol.Version1_2),
 		dtls.WithSessionStore(serverSessions),
@@ -46,8 +47,9 @@ func TestResumedPSKReportsIdentityToHandshakeCallback(t *testing.T) {
 		}
 	}()
 	sessions := &testSessions{m: make(map[string]dtls.Session)}
+	var sessionIDs [2][]byte
 	for i := 0; i < 2; i++ {
-		c, err := dtls.Dial("udp", l.Addr().(*net.UDPAddr), dtls.WithPSK(func([]byte) ([]byte, error) { return key, nil }), dtls.WithPSKIdentityHint([]byte("device-id")), dtls.WithCipherSuites(ciphersuite.TLS_PSK_WITH_AES_128_CCM_8), dtls.WithMaxVersion(protocol.Version1_2), dtls.WithSessionStore(sessions))
+		c, err := dtls.Dial("udp", l.Addr().(*net.UDPAddr), WithClientPSK([]byte("device-id"), key), dtls.WithCipherSuites(ciphersuite.TLS_PSK_WITH_AES_128_CCM_8), dtls.WithMaxVersion(protocol.Version1_2), dtls.WithSessionStore(sessions))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,9 +62,15 @@ func TestResumedPSKReportsIdentityToHandshakeCallback(t *testing.T) {
 		if got := <-identities; got != "device-id" {
 			t.Fatalf("handshake %d identity = %q, want device-id", i, got)
 		}
+		st, _ := c.ConnectionState()
+		sessionIDs[i] = st.SessionID
 		_ = c.Close()
 	}
-	if got := lookups.Load(); got != 1 {
-		t.Fatalf("PSK lookups = %d, want one full handshake followed by resumption", got)
+	if len(sessionIDs[0]) == 0 || !bytes.Equal(sessionIDs[0], sessionIDs[1]) {
+		t.Fatalf("session IDs %x, %x; want one full handshake followed by resumption", sessionIDs[0], sessionIDs[1])
+	}
+	// pion checks that the identity still has the same key before it resumes.
+	if got := lookups.Load(); got != 2 {
+		t.Fatalf("PSK lookups = %d, want one per handshake", got)
 	}
 }

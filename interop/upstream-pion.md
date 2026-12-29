@@ -2,23 +2,23 @@
 
 Decision (2026-12-29): patches 1 and 2 are optional and will not be submitted upstream for v1.0. No requirement is pending on pion.
 
-The module depends on upstream `github.com/pion/dtls/v4` at `v4.0.0-rc.3`, the newest tag (pion/dtls `main` is v4; there is no stable v4 yet). Until October 2026 it used a fork of pion/dtls v3 carrying five LwM2M patches. The owner decided against a forked DTLS stack: a security library we patch ourselves is one we must also audit and rebase ourselves. So the fork was dropped, and each patch is either re-implemented outside pion, already upstream, or lost until pion takes it.
+The module depends on upstream `github.com/pion/dtls/v4` at `v4.0.4` (since #960; before that `v4.0.0-rc.3`, whose DTLS 1.2 server did not check the client's Finished). Until October 2026 it used a fork of pion/dtls v3 carrying five LwM2M patches. The owner decided against a forked DTLS stack: a security library we patch ourselves is one we must also audit and rebase ourselves. So the fork was dropped, and each patch is either re-implemented outside pion, already upstream, or lost until pion takes it.
 
 | Patch | Upstream state | Here, without patching pion |
 |---|---|---|
 | 1 RFC 7250 raw public keys | PR branch `rfc7250-raw-public-keys`, not submitted (a feature: ask maintainers first) | **Lost.** It changes the handshake, which cannot be done outside pion. The server and Bootstrap-Server do not offer RPK, and RPK credentials are refused with `server.ErrRPKUnsupported` (security store, `coap.Binding.DTLSConfig`, Leshan REST). SEC-03, SEC-09 and BS-10 are in `spec/coverage-unsupported.txt`. |
-| 2 alert 115 for an unknown PSK identity | PR branch `unknown-psk-identity-alert` | **Lost.** rc.3 sends `internal_error` (80) when the PSK callback fails, and has no option or error type to pick the alert: the alert is chosen inside its handshake state machine. SEC-12 does not depend on it: the table is about the client, and RFC 4279 makes sending 115 a MAY. |
-| 3 a resumed session keeps the PSK identity | PR branch `resume-keeps-psk-identity` | **Re-implemented** in `internal/dtlscoap`: after each full handshake the listener records the PSK identity with the session in its `SessionStore`, and a resumed `Conn` returns it from `ConnectionState`. Test: `TestSessionResumptionAndKeyUniqueness` (fails if the restore is removed). |
+| 2 alert 115 for an unknown PSK identity | PR branch `unknown-psk-identity-alert` | **Lost.** v4.0.4 sends `internal_error` (80) when the PSK callback returns an error, as ours does for an unknown identity, and `handshake_failure` (40) when it returns no key. Neither is 115: the alert is chosen inside its handshake state machine. SEC-12 does not depend on it: the table is about the client, and RFC 4279 makes sending 115 a MAY. |
+| 3 a resumed session keeps the PSK identity | Upstream in v4.0.4 (`Session.IdentityHint`); branch `resume-keeps-psk-identity` is obsolete | Nothing to do: our own bookkeeping in `internal/dtlscoap` is removed. pion also refuses to resume when the identity's key has changed. Test: `TestResumedPSKReportsIdentityToHandshakeCallback`. |
 | 4 client-preferred ECDHE curve | Upstream since rc.3 (`selectEllipticCurve`) | Nothing to do. Test: `TestCurvesAndSignatures`. |
 | 5 a new handshake from an address with a live association | PR branch `new-handshake-same-address`; #253 was "won't implement" | **Re-implemented** in `internal/dtlscoap/demux.go`. pion v4 exports `dtls.Server(net.PacketConn, addr, opts...)`, so the listener runs its own UDP demux with the RFC 6347 §4.2.8 semantics of the branch, and routes CIDs itself (a per-connection CID generator tells it which connection owns each CID). Test: `TestDTLSNewHandshakeFromSamePort` (1.2, 1.2+CID, 1.3, 1.3+CID; with a stray ClientHello from the client's address). |
 
-What changing upstream would let us delete: patch 3 upstream removes the identity bookkeeping in `internal/dtlscoap`. Patch 5 upstream removes `demux.go`, and the listener goes back to `dtls.Listen`. Patch 1 would let SEC-03, SEC-09 and BS-10 be proven once RPK and its tests come back. Patch 2 would let `TestDTLSAlerts` assert 115.
+What changing upstream would let us delete: patch 5 upstream removes `demux.go`, and the listener goes back to `dtls.Listen`. Patch 1 would let SEC-03, SEC-09 and BS-10 be proven once RPK and its tests come back. Patch 2 would let `TestDTLSAlerts` assert 115.
 
 Other consequences of the move:
 
-- **DTLS 1.3** is on next to 1.2 (pion negotiates) on the Server and Bootstrap-Server listeners. rc.3 has DTLS 1.3 with certificates only: external PSK for 1.3 (and so PSK with PFS, /0/x/22 bit 2) is on pion `main` after rc.3. LwM2M clients we interoperate with (Anjay, Wakaama, Zephyr, all mbedTLS or tinydtls) speak DTLS 1.2 and keep negotiating it.
+- **DTLS 1.3** is on next to 1.2 (pion negotiates) on the Server and Bootstrap-Server listeners. v4.0.4 also accepts external PSKs over 1.3, with the same lookup as 1.2; there is no option to turn that off for 1.3 only. /0/x/22 still offers certificates only. LwM2M clients we interoperate with (Anjay, Wakaama, Zephyr, all mbedTLS or tinydtls) speak DTLS 1.2 and keep negotiating it.
 - **go-coap** still depends on pion/dtls v3 for its own DTLS helpers, which we do not use. `internal/dtlscoap` feeds go-coap `net.Conn`s from v4; no go-coap fork.
-- **API**: v4 has no `Config` struct. `coap.DTLSConfig` (and `bootstrap.DTLSConfig`, now the same type) takes `Options []dtls.ServerOption`; `coap.Binding.DTLSConfig` returns that struct and an error; `fota.FileServer.ListenDTLS` and `testclient.DialDTLS` take options.
+- **API**: v4 has no `Config` struct, and `dtls.WithPSK` takes a client offer and a server callback (`internal/dtlscoap` has `WithPSKLookup` and `WithClientPSK` for our one-key lookups). `coap.DTLSConfig` (and `bootstrap.DTLSConfig`, now the same type) takes `Options []dtls.ServerOption`; `coap.Binding.DTLSConfig` returns that struct and an error; `fota.FileServer.ListenDTLS` and `testclient.DialDTLS` take options.
 - **0xC023** (`TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256`) is still ours (`security/dtls`), ported to v4's public `ciphersuite.ConnectionSuite` contract.
 
 ## Reviewer notes per PR branch
@@ -40,7 +40,7 @@ These notes are for the maintainer who will submit the patches, not PR text. pio
 |---|---|---|---|
 | 1 RFC 7250 raw public keys | `rfc7250-raw-public-keys` | 0a4943c | ready, feature: ask maintainers first |
 | 2 alert 115 unknown_psk_identity | `unknown-psk-identity-alert` | 2f94f80 | ready |
-| 3 resumed session keeps PSK identity | `resume-keeps-psk-identity` | 2f84593 | ready; worked around here |
+| 3 resumed session keeps PSK identity | `resume-keeps-psk-identity` | 2f84593 | obsolete: upstream in v4.0.4 |
 | 4 client-preferred ECDHE curve | none | | already on main and in rc.3; v3 backport is open PR #1153 |
 | 5 new handshake from a port with a live association | `new-handshake-same-address` | 257558c | ready; worked around here; #253 was "won't implement" |
 

@@ -13,7 +13,7 @@
 # the test binary, for CI: docker run --rm lwm2m-peers-test.
 
 ARG UBUNTU=ubuntu:24.04
-ARG GO_IMAGE=golang:1.26.5
+ARG GO_IMAGE=golang:1.26.12
 
 FROM ${UBUNTU} AS base
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends \
