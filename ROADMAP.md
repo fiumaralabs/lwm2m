@@ -4,7 +4,7 @@ Where the project stands and what is left to make it a feature-complete, product
 
 ## Where we are
 
-- **Spec coverage:** 273 requirement rows from OMA LwM2M 1.0.2, 1.1.1 and 1.2.2 (Core and Transport) in `spec/`. 265 are proven by tests (`// Proves:`, enforced by `TestSpecCoverage`), 4 are informative (no implementable behaviour, reason in `spec/coverage-informative.txt`), and 4 are pending on upstream pion/dtls (`spec/coverage-pending.txt`). Every proving test was audited with mutation checks.
+- **Spec coverage:** 273 requirement rows from OMA LwM2M 1.0.2, 1.1.1 and 1.2.2 (Core and Transport) in `spec/`. 266 are proven by tests (`// Proves:`, enforced by `TestSpecCoverage`), 4 are informative (no implementable behaviour, reason in `spec/coverage-informative.txt`), 3 are not supported (reason in `spec/coverage-unsupported.txt`) and none are pending. The 3 are all raw public keys (RPK): optional for a 1.2 Server, required by 1.1.1, and a known gap for the Bootstrap-Server, where 1.1 and 1.2 require it. Every proving test was audited with mutation checks.
 - **Interop:**
   - The Zephyr LwM2M interop suite passes 66/66, unchanged, against `lwm2md`.
   - Anjay 3.15, Anjay Lite and Wakaama pass in CI (`interop/peers`).
@@ -17,16 +17,18 @@ Priorities: **P0** blocks feature-completeness or correctness; **P1** needed for
 
 ---
 
-## 1. Upstream: close the four pending requirements (P0)
+## 1. Upstream pion/dtls and go-coap (optional, after v1.0)
 
-| Item | Unblocks | Status | Next step |
+None of this blocks v1.0. The first two patches will not be submitted upstream for v1.0; the drafts stay on our fork.
+
+| Item | What it would add | Status | Next step |
 |---|---|---|---|
-| RFC 7250 raw public keys in pion/dtls | SEC-03, SEC-09, BS-10 (RPK mode) | Draft for review: fiumaralabs/dtls#1 (branch `rfc7250-raw-public-keys`) | Review, rebase on pion main, discuss API shape with maintainers, submit. Then re-enable RPK (`server.ErrRPKUnsupported` goes away), restore the RPK tests and OpenSSL RPK interop |
-| `unknown_psk_identity` (115) alert | SEC-12 | Draft for review: fiumaralabs/dtls#2 (branch `unknown-psk-identity-alert`) | Same; then `TestDTLSAlerts` asserts 115 |
+| RFC 7250 raw public keys in pion/dtls | RPK mode: SEC-03, SEC-09 and the Bootstrap-Server gap BS-10 | Not submitted. Draft: fiumaralabs/dtls#1 (branch `rfc7250-raw-public-keys`) | If RPK is needed: review, rebase on pion main, discuss API shape with maintainers, submit. Then re-enable RPK (`server.ErrRPKUnsupported` goes away), restore the RPK tests and OpenSSL RPK interop |
+| `unknown_psk_identity` (115) alert | A clearer alert for the client than `internal_error` (80). RFC 4279 makes sending it a MAY; no requirement waits for it | Not submitted. Draft: fiumaralabs/dtls#2 (branch `unknown-psk-identity-alert`) | Same; then `TestDTLSAlerts` asserts 115 |
 | DTLS 1.3 external PSK and PSK with PFS | PSK clients over DTLS 1.3; TLS13-05 features beyond certificates | Merged on pion main after v4.0.0-rc.3 | Move to the next pion v4 release; extend `SupportedTLS13Features` and add tests |
 | pion/dtls v4 final release | Stable dependency (we are on an rc) | Upstream | Move when tagged |
 | go-coap on pion/dtls v4 | Drop the indirect pion/dtls v3 dependency and parts of `internal/dtlscoap` | go-coap v3 depends on pion v3 | Propose a go-coap PR (or follow theirs) |
-| Optional: our other two pion patches | Upstream value only; we re-implemented both in our code | Branches `resume-keeps-psk-identity`, `new-handshake-same-address` in the fork | Offer upstream after #1/#2; #253 (similar to the port-reuse fix) was declined before |
+| Our other two pion patches | Upstream value only; we re-implemented both in our code | Branches `resume-keeps-psk-identity`, `new-handshake-same-address` in the fork | Offer upstream; #253 (similar to the port-reuse fix) was declined before |
 
 Pion's contribution policy applies: the submitter reviews and explains the code and writes PR descriptions in their own words. Reviewer notes are in `interop/upstream-pion.md`.
 

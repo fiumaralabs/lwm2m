@@ -24,10 +24,10 @@ import (
 // Bootstrapping over TLS (CoAP over TLS, binding T) with certificates:
 // the endpoint is the verified client certificate's CN. Go's crypto/tls
 // has no TLS-PSK or RPK, so those credentials are served over DTLS (see
-// TestInt1BootstrapPSK; RPK is pending, see TestInt2BootstrapCertificate)
+// TestInt1BootstrapPSK; RPK is refused, see TestInt2BootstrapCertificate)
 // and OSCORE (TestOSCOREBootstrapPSKAppendixB2). The default PSK lookup
 // refuses a low-entropy (D)TLS PSK: the handshake fails. These are BS-10's
-// certificate and PSK parts; the row is pending for RPK.
+// certificate and PSK parts; the row is unsupported because of RPK.
 func TestBootstrapOverTLSAndWeakPSK(t *testing.T) {
 	h := newHarness(t)
 	k := newPKI(t)

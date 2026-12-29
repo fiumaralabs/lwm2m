@@ -16,8 +16,7 @@ import (
 // CertificateModes are the certificate-based security modes of a DTLS
 // listener (T §5.2.9.3). PSK clients keep working on the same port, so
 // one listener serves security modes 0 and 2. Mode 1 (RPK, RFC 7250)
-// needs pion/dtls support that is pending upstream (branch
-// rfc7250-raw-public-keys), so it is neither offered nor accepted.
+// is not supported by pion/dtls, so it is neither offered nor accepted.
 type CertificateModes struct {
 	// Certificates are the server's X.509 chains, chosen by the client's
 	// SNI when there are several (SEC-14). A credential that is not an

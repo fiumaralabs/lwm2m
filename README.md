@@ -11,9 +11,9 @@ Module: `github.com/fiumaralabs/lwm2m`
 
 `TestSpecCoverage` (`go test -run TestSpecCoverage .`) ties the two together:
 - every requirement ID must be claimed by a test comment `// Proves: <ID>`,
-- or be listed, with the reason, in `spec/coverage-pending.txt` (not done yet) or `spec/coverage-informative.txt` (no implementable behaviour).
+- or be listed in `spec/coverage-pending.txt` (not done yet), `spec/coverage-informative.txt` (no implementable behaviour, with the reason) or `spec/coverage-unsupported.txt` (deliberately not supported, with the reason).
 
-The spec is fully implemented when `coverage-pending.txt` is empty. After adding tests, run `./scripts/prune-coverage.py`.
+Nothing is pending. Raw public keys (RPK) are not supported, because pion/dtls has no RFC 7250. RPK is optional for a 1.2 Server, but LwM2M 1.1.1 requires it for a Server, and 1.1 and 1.2 require it for a Bootstrap-Server, so those are known gaps. After adding tests, run `./scripts/prune-coverage.py`.
 
 What is left to make it feature-complete and production-ready is in [ROADMAP.md](ROADMAP.md).
 

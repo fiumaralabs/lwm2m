@@ -1,0 +1,8 @@
+# Requirement rows this implementation deliberately does not support, each with the reason.
+# Format: ID reason. Not listed here: work still to do (coverage-pending.txt) and rows
+# without server behaviour (coverage-informative.txt). Remove an ID once a test proves it.
+# All three rows are about raw public keys (RPK): pion/dtls has no RFC 7250, we carry no
+# fork, and RPK credentials are refused with server.ErrRPKUnsupported.
+SEC-03 RPK mode is not supported. LwM2M 1.2.2 makes each security mode conditional for the Server ("If a LwM2M Server supports RPK it MUST..."), so RPK is optional there; 1.1.1 required PSK, RPK and X.509, so this is a gap against 1.1.1. The PSK and X.509 modes are proven by TestSecurityModesOnePort.
+SEC-09 Applies only if the Server supports RPK (LwM2M 1.2.2), and it does not: no RPK suites, key pair or exact client key match. In 1.1.1, where the RPK mode was required, this is part of the SEC-03 gap.
+BS-10 Known gap, not an optional feature: LwM2M 1.1 and 1.2 say a Bootstrap-Server MUST support bootstrapping with PSK, RPK and certificates, and this one has no RPK. The rest is proven: PSK by TestInt1BootstrapPSK, certificates by TestInt2BootstrapCertificate, refusal of short PSKs by TestBootstrapOverTLSAndWeakPSK, OSCORE PSK by TestOSCOREBootstrapPSKAppendixB2.

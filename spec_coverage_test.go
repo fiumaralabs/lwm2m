@@ -17,54 +17,63 @@ import (
 //
 //	// Proves: REG-04, SEC-06
 //
-// IDs not yet proven are listed in spec/coverage-pending.txt. Rows that
-// carry no implementable server behaviour (meta-text, deployment advice)
-// are listed in spec/coverage-informative.txt, each with a written reason.
-// The test fails when an ID is in none of the three sets, in more than one,
-// when an informative entry has no reason, or when a test claims an
-// unknown ID. The spec is fully implemented when coverage-pending.txt is
-// empty.
+// Every other ID is in exactly one of three lists:
+//   - spec/coverage-pending.txt: not yet proven, work still to do.
+//   - spec/coverage-informative.txt: no implementable server behaviour
+//     (meta-text, deployment advice), each with a written reason.
+//   - spec/coverage-unsupported.txt: deliberately not supported, each with
+//     a written reason.
+//
+// The test fails when an ID is neither proven nor listed, is in two lists,
+// or is proven and still listed; when an informative or unsupported entry
+// has no reason; and when a list or a test names an unknown ID. An empty
+// coverage-pending.txt means no work is waiting, not full support: read
+// coverage-unsupported.txt for what is missing.
 func TestSpecCoverage(t *testing.T) {
 	defined := specIDs(t)
-	proven := provenIDs(t)
-	pending := pendingIDs(t)
-	informative := informativeIDs(t)
+	pending := readCoverageList(t, "spec/coverage-pending.txt", false)
+	informative := readCoverageList(t, "spec/coverage-informative.txt", true)
+	unsupported := readCoverageList(t, "spec/coverage-unsupported.txt", true)
 
-	for id := range proven {
-		if !defined[id] {
-			t.Errorf("a test claims unknown requirement %s", id)
-		}
+	for _, p := range coverageProblems(defined, provenIDs(t), pending, informative, unsupported) {
+		t.Error(p)
 	}
-	var missing, stale []string
-	for id := range defined {
-		switch {
-		case proven[id] && (pending[id] || informative[id] != ""):
-			stale = append(stale, id)
-		case pending[id] && informative[id] != "":
-			t.Errorf("%s is both pending and informative", id)
-		case !proven[id] && !pending[id] && informative[id] == "":
-			missing = append(missing, id)
-		}
+	listed := len(pending.ids) + len(informative.ids) + len(unsupported.ids)
+	t.Logf("requirements: %d defined, %d proven, %d informative, %d unsupported, %d pending",
+		len(defined), len(defined)-listed, len(informative.ids), len(unsupported.ids), len(pending.ids))
+}
+
+// TestSpecCoverageRules feeds the coverage check a fixture spec with one
+// requirement, A-01, that is wrong in one way per case.
+func TestSpecCoverageRules(t *testing.T) {
+	defined := map[string]bool{"A-01": true}
+	yes, no := map[string]bool{"A-01": true}, map[string]bool{}
+	list := func(file string, reasoned bool, lines ...string) coverageList {
+		return parseCoverageList(file, reasoned, lines)
 	}
-	for id := range informative {
-		if !defined[id] {
-			t.Errorf("coverage-informative.txt lists unknown requirement %s", id)
-		}
+	for _, c := range []struct {
+		name   string
+		proven map[string]bool
+		lists  []coverageList
+		want   string // substring of the only problem; empty = no problem
+	}{
+		{"proven", yes, nil, ""},
+		{"unsupported with reason", no, []coverageList{list("unsupported", true, "# note", "", "A-01 no RFC 7250")}, ""},
+		{"pending needs no reason", no, []coverageList{list("pending", false, "A-01")}, ""},
+		{"nowhere", no, nil, "A-01 has no proving test and is in no coverage list"},
+		{"unsupported without reason", no, []coverageList{list("unsupported", true, "A-01 ")}, "unsupported: A-01 has no reason"},
+		{"unsupported but proven", yes, []coverageList{list("unsupported", true, "A-01 no RFC 7250")}, "unsupported: A-01 is proven, remove it"},
+		{"unsupported unknown", yes, []coverageList{list("unsupported", true, "B-01 no RFC 7250")}, "unsupported: unknown requirement B-01"},
+		{"in two lists", no, []coverageList{list("pending", false, "A-01"), list("unsupported", true, "A-01 no RFC 7250")}, "A-01 is in both pending and unsupported"},
+		{"test claims unknown", map[string]bool{"A-01": true, "B-01": true}, nil, "a test claims unknown requirement B-01"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := coverageProblems(defined, c.proven, c.lists...)
+			if c.want == "" && len(got) != 0 || c.want != "" && (len(got) != 1 || !strings.Contains(got[0], c.want)) {
+				t.Errorf("problems %q, want %q", got, c.want)
+			}
+		})
 	}
-	for id := range pending {
-		if !defined[id] {
-			t.Errorf("coverage-pending.txt lists unknown requirement %s", id)
-		}
-	}
-	sort.Strings(missing)
-	sort.Strings(stale)
-	if len(missing) > 0 {
-		t.Errorf("requirements with no proving test and not pending: %s", strings.Join(missing, ", "))
-	}
-	if len(stale) > 0 {
-		t.Errorf("proven requirements still in coverage-pending.txt or coverage-informative.txt (remove them): %s", strings.Join(stale, ", "))
-	}
-	t.Logf("requirements: %d defined, %d proven, %d informative, %d pending", len(defined), len(defined)-len(pending)-len(informative), len(informative), len(pending))
 }
 
 var (
@@ -114,34 +123,67 @@ func provenIDs(t *testing.T) map[string]bool {
 	return ids
 }
 
-func pendingIDs(t *testing.T) map[string]bool {
-	ids := map[string]bool{}
-	eachLine(t, "spec/coverage-pending.txt", func(line string) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			return
-		}
-		ids[strings.Fields(line)[0]] = true
-	})
-	return ids
+// coverageList is one of the spec/coverage-*.txt files.
+type coverageList struct {
+	file     string
+	ids      map[string]bool
+	problems []string // entries without a required reason
 }
 
-// informativeIDs reads "ID reason..." lines; a missing reason fails.
-func informativeIDs(t *testing.T) map[string]string {
-	ids := map[string]string{}
-	eachLine(t, "spec/coverage-informative.txt", func(line string) {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			return
+func readCoverageList(t *testing.T, path string, reasoned bool) coverageList {
+	var lines []string
+	eachLine(t, path, func(line string) { lines = append(lines, line) })
+	return parseCoverageList(path, reasoned, lines)
+}
+
+// parseCoverageList reads "ID reason..." lines. With reasoned set, an
+// entry without a reason is a problem.
+func parseCoverageList(file string, reasoned bool, lines []string) coverageList {
+	l := coverageList{file: file, ids: map[string]bool{}}
+	for _, line := range lines {
+		f := strings.Fields(line)
+		if len(f) == 0 || strings.HasPrefix(f[0], "#") {
+			continue
 		}
-		id, reason, _ := strings.Cut(line, " ")
-		if strings.TrimSpace(reason) == "" {
-			t.Errorf("coverage-informative.txt: %s has no reason", id)
-			reason = "-"
+		l.ids[f[0]] = true
+		if reasoned && len(f) == 1 {
+			l.problems = append(l.problems, file+": "+f[0]+" has no reason")
 		}
-		ids[id] = strings.TrimSpace(reason)
-	})
-	return ids
+	}
+	return l
+}
+
+// coverageProblems checks that every defined ID is either proven or in
+// exactly one list, and that nothing names an unknown ID.
+func coverageProblems(defined, proven map[string]bool, lists ...coverageList) []string {
+	var out []string
+	for id := range proven {
+		if !defined[id] {
+			out = append(out, "a test claims unknown requirement "+id)
+		}
+	}
+	listedIn := map[string]string{}
+	for _, l := range lists {
+		out = append(out, l.problems...)
+		for id := range l.ids {
+			switch {
+			case !defined[id]:
+				out = append(out, l.file+": unknown requirement "+id)
+			case proven[id]:
+				out = append(out, l.file+": "+id+" is proven, remove it")
+			case listedIn[id] != "":
+				out = append(out, id+" is in both "+listedIn[id]+" and "+l.file)
+			}
+			listedIn[id] = l.file
+		}
+	}
+	for id := range defined {
+		if !proven[id] && listedIn[id] == "" {
+			out = append(out, id+" has no proving test and is in no coverage list")
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func eachLine(t *testing.T, path string, fn func(string)) {

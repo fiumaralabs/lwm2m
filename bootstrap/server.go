@@ -149,7 +149,8 @@ const MinPSKKey = 16
 // (coap.DTLSConfig): Options go to pion/dtls after the defaults. PSK
 // defaults to a lookup in the security store; X.509 needs Certificates,
 // ClientCAs and ClientAuth (coap.Binding.DTLSConfig builds them). RPK
-// (RFC 7250) is not available: pion/dtls lacks it (BS-10 pending).
+// (RFC 7250) is not supported, because pion/dtls lacks it: a known gap
+// against BS-10.
 type DTLSConfig = coap.DTLSConfig
 
 // ListenDTLS serves CoAP over DTLS 1.2 and 1.3 on addr. BS-10: the
