@@ -176,6 +176,15 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	if durable, ok := devices.(*postgresDevices); ok {
 		keys = keys.WithStore(durable.db.APIKeys())
+		auditStore = durable.db.Devices().Audit()
+		jobStore = durable.db.Jobs()
+		firmwareUpdates = durable.db.FirmwareUpdates()
+		models = durable.db.Models()
+		profiles = durable.db.DeviceProfiles()
+		estConfigs = durable.db.ESTConfigs()
+		anchors := durable.db.Devices().TrustAnchors(0)
+		trustAnchors = anchors
+		estRotator = anchors.(apiv1.ESTIssuerRotator)
 		if firmwareStore == nil {
 			firmwareStore = durable.db.Firmware()
 		}
@@ -601,8 +610,15 @@ func main() {
 	sessions := bootstrapSessions(devices)
 	runner := &apiv1.JobRunner{}
 	wakeRunner := make(chan struct{}, 1)
+	var recoverClaims func(context.Context) (int, error)
 	if durable, ok := devices.(*sqlite.Devices); ok {
-		if count, err := durable.Jobs().RecoverJobClaimsCount(ctx); err != nil {
+		recoverClaims = durable.Jobs().RecoverJobClaimsCount
+	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		recoverClaims = durable.db.Jobs().RecoverJobClaimsCount
+	}
+	if recoverClaims != nil {
+		if count, err := recoverClaims(ctx); err != nil {
 			log.Fatalf("recover job claims: %v", err)
 		} else if count > 0 {
 			wakeRunner <- struct{}{}
@@ -671,7 +687,7 @@ func main() {
 		log.Fatal(err)
 	}
 	recoveryDone := make(chan struct{})
-	if durable, ok := devices.(*sqlite.Devices); ok {
+	if recoverClaims != nil {
 		go func() {
 			defer close(recoveryDone)
 			ticker := time.NewTicker(*jobRecoveryInterval)
@@ -681,7 +697,7 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					count, err := durable.Jobs().RecoverJobClaimsCount(ctx)
+					count, err := recoverClaims(ctx)
 					if err != nil && ctx.Err() == nil {
 						log.Printf("recover job claims: %v", err)
 					} else if count > 0 {
