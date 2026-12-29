@@ -74,6 +74,9 @@ func bootstrapSessions(stores ...store.Devices) apiv1.BootstrapSessionStore {
 		if durable, ok := stores[0].(*sqlite.Devices); ok {
 			return durable.BootstrapSessions()
 		}
+		if durable, ok := stores[0].(*postgresDevices); ok {
+			return durable.db.BootstrapSessions()
+		}
 	}
 	return apiv1.NewMemoryBootstrapSessionStore()
 }
@@ -173,6 +176,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	if durable, ok := devices.(*postgresDevices); ok {
 		keys = keys.WithStore(durable.db.APIKeys())
+		if firmwareStore == nil {
+			firmwareStore = durable.db.Firmware()
+		}
 		operationStore = durable.db.Operations()
 		events = durable.db.Events()
 		observationStore = durable.db.Observations()
@@ -308,10 +314,16 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		bootstrapCredentials = durable.BootstrapCredentials()
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		bootstrapCredentials = durable.db.BootstrapCredentials()
+	}
 	deviceCreates, _ := devices.(store.DeviceCreateStore)
 	var oscoreCredentials store.OSCORECredentials
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		oscoreCredentials = sqlite.OSCORECredentials(durable)
+	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		oscoreCredentials = durable.db.OSCORECredentials()
 	}
 	var receipts apiv1.UplinkReceiptStore
 	if registrations, ok := cfg.Store.(*admittingRegistrations); ok && registrations.hook != nil && registrations.hook.bindings != nil {
@@ -550,6 +562,9 @@ func main() {
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		leshanOSCORE = sqlite.OSCORECredentials(durable)
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		leshanOSCORE = durable.db.OSCORECredentials()
+	}
 	api := leshanapi.New(leshanapi.Options{Prefix: *prefix, Schema: models.Schema, ServerCertificate: info.certificateLeaf,
 		OSCORECredentials: leshanOSCORE, OSCORETenant: "default", InvalidateOSCORE: func(ep string) {
 			if info.invalidateOSCORE != nil {
@@ -598,7 +613,13 @@ func main() {
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		info.firmware = durable.Firmware()
 	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		info.firmware = durable.db.Firmware()
+	}
 	_, info.oscore = devices.(*sqlite.Devices) // The lookup below uses this same store.
+	if _, ok := devices.(*postgresDevices); ok {
+		info.oscore = true
+	}
 	info.invalidateOSCORE = func(ep string) { cb.EnableOSCORE().Remove(ep) }
 	srv, native, executor, dispatcher := newDaemonWithAdmissionEST(server.Config{Store: registrations, OnEvent: onEvent, Schema: models.Schema, Security: security, BlockSize: *blockSize, UplinkClockFloor: uplinkFloor}, api, keys, *timeSeries, sessions, runner, hook, devices, estConfigs, func() {
 		select {
@@ -629,6 +650,9 @@ func main() {
 	cb = newMetricsBinding(srv)
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		configureDaemonOSCORE(cb, durable)
+	}
+	if durable, ok := devices.(*postgresDevices); ok {
+		configurePostgresDaemonOSCORE(cb, durable)
 	}
 	if err := mountEST(cb, srv, devices, estConfigs); err != nil {
 		log.Fatalf("mount EST: %v", err)
@@ -770,6 +794,9 @@ func main() {
 
 	var configs leshanapi.BootstrapStore = bootstrap.NewMemoryConfigStore()
 	if durable, ok := devices.(*sqlite.Devices); ok {
+		configs = durable.BootstrapConfigs()
+	}
+	if durable, ok := devices.(*postgresDevices); ok {
 		configs = durable.BootstrapConfigs()
 	}
 	recordSession := apiv1.NewBootstrapSessionRecorder(sessions, "default")
