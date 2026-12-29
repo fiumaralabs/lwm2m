@@ -94,6 +94,9 @@ func (s *AdmissionStore) CommitAdmitted(ctx context.Context, b admission.Binding
 		return err
 	}
 	defer tx.Rollback()
+	if err = lockExchange(ctx, tx, b.ExchangeID); err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO admission_exchange_bindings (exchange_id,tenant_id,identity_id,fingerprint,request_digest,decision_digest,applied,expires_at,first_seen) VALUES ($1,$2,$3,$4,$5,$6,1,$7,$8) ON CONFLICT(exchange_id) DO NOTHING`, b.ExchangeID, b.TenantID, b.IdentityID, b.Fingerprint, b.RequestDigest, b.DecisionDigest, r.ExpiresAt.UTC().Format(time.RFC3339Nano), now().UnixNano())
 	if err != nil {
 		return err
