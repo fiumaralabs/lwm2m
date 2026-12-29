@@ -2,18 +2,268 @@ package postgres
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
 	"database/sql"
 	"encoding/gob"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
+	"github.com/fiumaralabs/lwm2m/operations"
 )
 
 // Jobs stores jobs and tasks in the shared connection pool.
-type Jobs struct{ db *sql.DB }
+type Jobs struct {
+	db    *sql.DB
+	clock func() time.Time
+}
+
+func (s *Jobs) WithClock(clock func() time.Time) *Jobs { return &Jobs{db: s.db, clock: clock} }
+func (s *Jobs) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
+const jobClaimTTL = 5 * time.Minute
+
+// ClaimTasks serializes rollout slot allocation with job status changes.
+func (s *Jobs) ClaimTasks(tenant, id string) ([]apiv1.JobTask, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var data []byte
+	err = tx.QueryRow(`SELECT payload FROM jobs WHERE tenant=$1 AND id=$2 FOR UPDATE`, tenant, id).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	job := decodeJob(data)
+	if job.Status != "running" {
+		return nil, nil
+	}
+	rows, err := tx.Query(`SELECT payload FROM job_tasks WHERE tenant=$1 AND job_id=$2 ORDER BY device`, tenant, id)
+	if err != nil {
+		return nil, err
+	}
+	available := job.Rollout.MaxConcurrent
+	var pending []apiv1.JobTask
+	for rows.Next() {
+		if err = rows.Scan(&data); err != nil {
+			break
+		}
+		task := decodeTask(data)
+		switch task.Status {
+		case "dispatching", "running":
+			available--
+		case "pending":
+			pending = append(pending, task)
+		}
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	var claimed []apiv1.JobTask
+	for _, task := range pending {
+		if available <= 0 {
+			break
+		}
+		var token [16]byte
+		if _, err = rand.Read(token[:]); err != nil {
+			return nil, err
+		}
+		task.ClaimToken = hex.EncodeToString(token[:])
+		task.Status = "dispatching"
+		data, err = encodeTask(task)
+		if err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(`UPDATE job_tasks SET payload=$1 WHERE tenant=$2 AND job_id=$3 AND device=$4`, data, tenant, id, task.Device); err != nil {
+			return nil, err
+		}
+		if _, err = tx.Exec(`INSERT INTO job_claim_leases(tenant,job_id,device,owner,expires_at) VALUES($1,$2,$3,$4,$5) ON CONFLICT(tenant,job_id,device) DO UPDATE SET owner=excluded.owner,expires_at=excluded.expires_at`, tenant, id, task.Device, task.ClaimToken, s.now().Add(jobClaimTTL).UnixNano()); err != nil {
+			return nil, err
+		}
+		claimed = append(claimed, task)
+		available--
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+func (s *Jobs) RenewJobClaims(ctx context.Context, tenant, job string, tasks []apiv1.JobTask) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var data []byte
+	if err = tx.QueryRowContext(ctx, `SELECT payload FROM jobs WHERE tenant=$1 AND id=$2 FOR UPDATE`, tenant, job).Scan(&data); err != nil {
+		return err
+	}
+	now := s.now()
+	for _, task := range tasks {
+		if task.ClaimToken == "" {
+			continue
+		}
+		r, err := tx.ExecContext(ctx, `UPDATE job_claim_leases SET expires_at=$1 WHERE tenant=$2 AND job_id=$3 AND device=$4 AND owner=$5 AND expires_at>$6`, now.Add(jobClaimTTL).UnixNano(), tenant, job, task.Device, task.ClaimToken, now.UnixNano())
+		if err != nil {
+			return err
+		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 1 {
+			continue
+		}
+		err = tx.QueryRowContext(ctx, `SELECT payload FROM job_tasks WHERE tenant=$1 AND job_id=$2 AND device=$3`, tenant, job, task.Device).Scan(&data)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if err == nil {
+			current := decodeTask(data)
+			if current.Status == "running" && current.Operation != "" {
+				continue
+			}
+		}
+		return errors.New("job claim lost")
+	}
+	return tx.Commit()
+}
+
+// RecoverJobClaims reconciles expired or legacy dispatch claims.
+func (s *Jobs) RecoverJobClaims(ctx context.Context) error {
+	_, err := s.RecoverJobClaimsCount(ctx)
+	return err
+}
+
+func (s *Jobs) RecoverJobClaimsCount(ctx context.Context) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	// All claim writers lock the parent job first, including operation creation.
+	rows, err := tx.QueryContext(ctx, `SELECT tenant,id,payload FROM jobs ORDER BY tenant,id FOR UPDATE`)
+	if err != nil {
+		return 0, err
+	}
+	type jobRow struct {
+		tenant, id string
+		data       []byte
+	}
+	var jobs []jobRow
+	for rows.Next() {
+		var j jobRow
+		if err = rows.Scan(&j.tenant, &j.id, &j.data); err != nil {
+			break
+		}
+		jobs = append(jobs, j)
+	}
+	if err == nil {
+		err = rows.Err()
+	}
+	rows.Close()
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, j := range jobs {
+		rows, err = tx.QueryContext(ctx, `SELECT t.payload FROM job_tasks t LEFT JOIN job_claim_leases l ON l.tenant=t.tenant AND l.job_id=t.job_id AND l.device=t.device WHERE t.tenant=$1 AND t.job_id=$2 AND (l.owner IS NULL OR l.expires_at <= $3)`, j.tenant, j.id, s.now().UnixNano())
+		if err != nil {
+			return 0, err
+		}
+		var tasks []apiv1.JobTask
+		for rows.Next() {
+			var data []byte
+			if err = rows.Scan(&data); err != nil {
+				break
+			}
+			task := decodeTask(data)
+			if task.Status == "dispatching" {
+				tasks = append(tasks, task)
+			}
+		}
+		if err == nil {
+			err = rows.Err()
+		}
+		rows.Close()
+		if err != nil {
+			return 0, err
+		}
+		for _, task := range tasks {
+			opRows, e := tx.QueryContext(ctx, `SELECT body,COALESCE(job_step,0) FROM operations WHERE tenant=$1 AND device=$2`, j.tenant, task.Device)
+			if e != nil {
+				return 0, e
+			}
+			found := ""
+			for opRows.Next() {
+				var body string
+				var step int
+				var op operations.Operation
+				if e = opRows.Scan(&body, &step); e != nil {
+					break
+				}
+				if e = json.Unmarshal([]byte(body), &op); e != nil {
+					break
+				}
+				if (task.Operation != "" && op.ID == task.Operation) || (op.Job != nil && *op.Job == j.id && step == task.Step) {
+					if found != "" {
+						e = fmt.Errorf("multiple operations for orphaned job %q device %q step %d", j.id, task.Device, task.Step)
+						break
+					}
+					found = op.ID
+				}
+			}
+			if e == nil {
+				e = opRows.Err()
+			}
+			opRows.Close()
+			if e != nil {
+				return 0, e
+			}
+			if found != "" {
+				task.Status, task.Operation = "running", found
+			} else if decodeJob(j.data).Status == "cancelled" {
+				task.Status, task.Operation = "cancelled", ""
+			} else {
+				task.Status, task.Operation = "pending", ""
+			}
+			task.ClaimToken = ""
+			if _, err = tx.ExecContext(ctx, `DELETE FROM job_claim_leases WHERE tenant=$1 AND job_id=$2 AND device=$3`, j.tenant, j.id, task.Device); err != nil {
+				return 0, err
+			}
+			data, e := encodeTask(task)
+			if e != nil {
+				return 0, e
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE job_tasks SET payload=$1 WHERE tenant=$2 AND job_id=$3 AND device=$4`, data, j.tenant, j.id, task.Device); err != nil {
+				return 0, err
+			}
+			count++
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
 
 var _ apiv1.JobStore = (*Jobs)(nil)
 
@@ -237,7 +487,7 @@ func (s *Jobs) ListTasks(tenant, id, status string) []apiv1.JobTask {
 }
 
 func (s *Jobs) PutTask(tenant, id string, task apiv1.JobTask) bool {
-	if task.Device == "" || task.ClaimToken != "" {
+	if task.Device == "" {
 		return false
 	}
 	switch task.Status {
@@ -254,6 +504,23 @@ func (s *Jobs) PutTask(tenant, id string, task apiv1.JobTask) bool {
 		return false
 	}
 	failJobs(err)
+	var owner string
+	var expiry int64
+	err = tx.QueryRow(`SELECT owner,expires_at FROM job_claim_leases WHERE tenant=$1 AND job_id=$2 AND device=$3`, tenant, id, task.Device).Scan(&owner, &expiry)
+	if err != nil && err != sql.ErrNoRows {
+		failJobs(err)
+	}
+	if err == nil && (task.ClaimToken != owner || expiry <= s.now().UnixNano()) {
+		return false
+	}
+	if err == sql.ErrNoRows && task.ClaimToken != "" {
+		return false
+	}
+	if err == nil && task.Status != "dispatching" {
+		_, err = tx.Exec(`DELETE FROM job_claim_leases WHERE tenant=$1 AND job_id=$2 AND device=$3`, tenant, id, task.Device)
+		failJobs(err)
+		task.ClaimToken = ""
+	}
 	if task.Status == "pending" && decodeJob(data).Status == "cancelled" {
 		task.Status = "cancelled"
 	}
