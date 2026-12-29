@@ -8,7 +8,10 @@ import (
 )
 
 // DB owns the connection pool shared by the PostgreSQL stores.
-type DB struct{ db *sql.DB }
+type DB struct {
+	db      *sql.DB
+	devices *Devices
+}
 
 // OpenDB connects and applies pending migrations.
 func OpenDB(dsn string) (*DB, error) {
@@ -20,7 +23,7 @@ func OpenDB(dsn string) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
-	return &DB{db: db}, nil
+	return &DB{db: db, devices: &Devices{db: db}}, nil
 }
 
 // Settings returns a settings store using the shared connection pool.
@@ -43,7 +46,7 @@ func (d *DB) Operations() *Operations { return &Operations{db: d.db} }
 func (d *DB) Events() *Events { return &Events{db: d.db} }
 
 // Devices returns a device store using the shared connection pool.
-func (d *DB) Devices() *Devices { return &Devices{db: d.db} }
+func (d *DB) Devices() *Devices { return d.devices }
 
 // Security returns a security store using the shared connection pool.
 func (d *DB) Security() *SecurityStore { return &SecurityStore{db: d.db} }
@@ -55,7 +58,9 @@ func (d *DB) Observations() *Observations { return &Observations{db: d.db} }
 func (d *DB) State() store.State { return &State{db: d.db} }
 
 // OSCORECredentials returns an OSCORE credential store using the shared pool.
-func (d *DB) OSCORECredentials() store.OSCORECredentials { return &OSCORECredentials{db: d.db} }
+func (d *DB) OSCORECredentials() store.OSCORECredentials {
+	return &OSCORECredentials{db: d.db, devices: d.devices}
+}
 
 // DTLSSessions returns an unbound DTLS session store using the shared pool.
 func (d *DB) DTLSSessions() store.DTLSSessionStore { return &DTLSSessions{db: d.db} }

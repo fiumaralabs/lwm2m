@@ -34,7 +34,16 @@ func lockCredentialDevice(tx *sql.Tx, tenant, endpoint string) error {
 	return nil
 }
 
+// SetCredentialCommitBarrier configures commit fencing before use.
+func (s *Devices) SetCredentialCommitBarrier(b store.CredentialCommitBarrier) {
+	s.credentialCommitBarrier = b
+}
+
 func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.SecurityInfo, p oscore.Params) (bool, error) {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	if security.Endpoint != endpoint || len(security.PublicKey) != 0 {
 		return false, errors.New("postgres: invalid security credential")
 	}
@@ -93,6 +102,10 @@ func (s *Devices) PutCredentialSet(tenant, endpoint string, security server.Secu
 }
 
 func (s *Devices) DeleteCredentialSet(tenant, endpoint string) (bool, error) {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, errOSCOREWrite
