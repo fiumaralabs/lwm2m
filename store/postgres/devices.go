@@ -19,8 +19,9 @@ import (
 
 // Devices stores provisioned device metadata.
 type Devices struct {
-	db               *sql.DB
-	deviceCreateHook func(string) error
+	db                      *sql.DB
+	deviceCreateHook        func(string) error
+	credentialCommitBarrier store.CredentialCommitBarrier
 }
 
 var _ store.Devices = (*Devices)(nil)
@@ -114,6 +115,10 @@ func (s *Devices) List(tenant string, f store.DeviceFilter, cursor string, limit
 }
 
 func (s *Devices) Delete(tenant, endpoint string) error {
+	if s.credentialCommitBarrier != nil {
+		s.credentialCommitBarrier.Lock()
+		defer s.credentialCommitBarrier.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err

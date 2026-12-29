@@ -18,7 +18,10 @@ import (
 )
 
 // OSCORECredentials persists unencrypted credentials. Protect the database and backups.
-type OSCORECredentials struct{ db *sql.DB }
+type OSCORECredentials struct {
+	db      *sql.DB
+	devices *Devices
+}
 
 var _ store.OSCORECredentials = (*OSCORECredentials)(nil)
 var errOSCOREWrite = errors.New("postgres: OSCORE credential write failed")
@@ -55,6 +58,10 @@ func nonNilBytes(b []byte) []byte {
 	return b
 }
 func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool, error) {
+	if s.devices != nil && s.devices.credentialCommitBarrier != nil {
+		s.devices.credentialCommitBarrier.Lock()
+		defer s.devices.credentialCommitBarrier.Unlock()
+	}
 	if bytes.Equal(p.SenderID, p.RecipientID) {
 		return false, store.ErrEqualOSCOREIDs
 	}
@@ -89,6 +96,10 @@ func (s *OSCORECredentials) Put(tenant, endpoint string, p oscore.Params) (bool,
 	return !inserted, nil
 }
 func (s *OSCORECredentials) Delete(tenant, endpoint string) bool {
+	if s.devices != nil && s.devices.credentialCommitBarrier != nil {
+		s.devices.credentialCommitBarrier.Lock()
+		defer s.devices.credentialCommitBarrier.Unlock()
+	}
 	r, err := s.db.Exec(`DELETE FROM oscore_credentials WHERE tenant=$1 AND endpoint=$2`, tenant, endpoint)
 	if err != nil {
 		return false
