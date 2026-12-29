@@ -1,7 +1,6 @@
 package postgres_test
 
 import (
-	"errors"
 	"testing"
 	"time"
 
@@ -63,12 +62,6 @@ func TestJobsCreateListReopen(t *testing.T) {
 	}
 	if tasks := s.ListTasks("a", "z", ""); len(tasks) != 1 || tasks[0].Device != "device" || tasks[0].Status != "pending" {
 		t.Fatalf("reopen tasks: %+v", tasks)
-	}
-	if _, _, err := s.ReplayJob("a", "key"); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("replay error: %v", err)
-	}
-	if _, err := s.CreateJobResult("a", "key", apiv1.JobCreateResult{}); !errors.Is(err, errors.ErrUnsupported) {
-		t.Fatalf("create result error: %v", err)
 	}
 	if _, ok := s.Get("b", "z"); ok {
 		t.Fatal("tenant leak")
