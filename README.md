@@ -15,7 +15,7 @@ Module: `github.com/fiumaralabs/lwm2m`
 
 Nothing is pending. Raw public keys (RPK) are not supported, because pion/dtls has no RFC 7250. RPK is optional for a 1.2 Server, but LwM2M 1.1.1 requires it for a Server, and 1.1 and 1.2 require it for a Bootstrap-Server, so those are known gaps. After adding tests, run `./scripts/prune-coverage.py`.
 
-What is left to make it feature-complete and production-ready is in [ROADMAP.md](ROADMAP.md).
+What each release contains and its known limits are in [CHANGELOG.md](CHANGELOG.md). What is left for v1.0 and after is in [ROADMAP.md](ROADMAP.md).
 
 ## Packages
 
@@ -47,10 +47,12 @@ A public demo server runs at [demo.lwm2m.fiumaralabs.com](https://demo.lwm2m.fiu
 
 ```sh
 # NoSec
-go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@deploy-demo -server coap://demo.lwm2m.fiumaralabs.com:5683
+go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest -server coap://demo.lwm2m.fiumaralabs.com:5683
 # DTLS-PSK (public demo key; the PSK identity is the endpoint name)
-go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@deploy-demo -server coaps://demo.lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
+go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest -server coaps://demo.lwm2m.fiumaralabs.com:5684 -psk 000102030405060708090a0b0c0d0e0f
 ```
+
+An endpoint name already registered with DTLS-PSK is refused over NoSec (4.00 Bad Request). This is by design (SEC-07), so pick a fresh name when you switch.
 
 The endpoint name is random (`demo-xxxxxx`) unless you pass `-ep`; it is listed publicly on the page. Other flags: `-lwm2m 1.0|1.1|1.2`, `-lifetime` (default 300 s, at most 3600), `-binding UQ` (queue mode), `-send 30s` (LwM2M 1.1+ Send). `-h` lists them.
 

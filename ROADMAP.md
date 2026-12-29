@@ -8,18 +8,36 @@ Where the project stands and what is left to make it a feature-complete, product
 - **Interop:**
   - The Zephyr LwM2M interop suite passes 66/66, unchanged, against `lwm2md`.
   - Anjay 3.15, Anjay Lite and Wakaama pass in CI (`interop/peers`).
-- **Transports:** CoAP over UDP, DTLS 1.2/1.3 (PSK, X.509, CID), TCP/TLS (incl. TLS 1.3) and WebSockets; MQTT, HTTP, SMS (incl. Secured mode), NIDD and LoRaWAN.
+- **Transports:** CoAP over UDP, DTLS 1.2 (PSK, X.509, CID) and 1.3 (X.509), TCP, TLS over TCP (X.509, incl. TLS 1.3) and WebSockets; MQTT, HTTP, SMS (incl. Secured mode), NIDD and LoRaWAN.
 - **Security:** OSCORE (with Echo and Appendix B.2), EST, COSE.
 - **Other:** gateway objects, access control, FOTA, a Leshan-compatible REST API.
 - **Dependencies:** upstream `pion/dtls/v4` (release candidate), no forks.
 
-Priorities: **P0** blocks feature-completeness or correctness; **P1** needed for production use; **P2** depth, polish, wider interop.
+What each release contains is in [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
-## 1. Upstream pion/dtls and go-coap (optional, after v1.0)
+## v1.0
 
-None of this blocks v1.0. The first two patches will not be submitted upstream for v1.0; the drafts stay on our fork.
+The scope is the [v1.0 milestone](https://github.com/fiumaralabs/lwm2m/milestone/8). Before v1.0 the Go API and the configuration may change between minor versions.
+
+| Item | Issue |
+|---|---|
+| **Real devices.** On an nRF9151 DK over LTE-M, NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake passed. Still to do from `interop/REAL-DEVICE.md`: bootstrap, firmware pull over Block2, and packet captures for CID, NAT rebind and session resumption. Turn the passing checks into a repeatable script. | [#951](https://github.com/fiumaralabs/lwm2m/issues/951) |
+| **TLS-PSK over TCP.** Go's crypto/tls has no PSK cipher suites. Compare the options and decide whether to support it. | [#952](https://github.com/fiumaralabs/lwm2m/issues/952) |
+| **ETS 1.1-int-406** (bootstrap and register over TCP with TLS-PSK). Depends on the #952 decision. | [#689](https://github.com/fiumaralabs/lwm2m/issues/689) |
+| **DTLS session resumption**, opt-in, with a durable store so clients can resume after a restart. | [#474](https://github.com/fiumaralabs/lwm2m/issues/474), [#523](https://github.com/fiumaralabs/lwm2m/issues/523) |
+| **pion/dtls: store a session only after a completed handshake**, so resumption can rely on the store. | [#503](https://github.com/fiumaralabs/lwm2m/issues/503) |
+
+---
+
+## After v1.0
+
+None of this blocks v1.0. Priorities: **P1** needed for larger production deployments; **P2** depth, polish, wider interop.
+
+### Upstream pion/dtls and go-coap (optional)
+
+The first two patches will not be submitted upstream for v1.0; the drafts stay on our fork.
 
 | Item | What it would add | Status | Next step |
 |---|---|---|---|
@@ -32,20 +50,22 @@ None of this blocks v1.0. The first two patches will not be submitted upstream f
 
 Pion's contribution policy applies: the submitter reviews and explains the code and writes PR descriptions in their own words. Reviewer notes are in `interop/upstream-pion.md`.
 
-## 2. Validation on real devices and wider interop (P0/P1)
+### Wider interop (P1)
 
-- **P0: real devices on cellular.** Follow `interop/REAL-DEVICE.md` (nRF9160/nRF9151 with modem-offloaded DTLS, and a Zephyr+mbedTLS board). It checks CID, surviving a NAT rebind without a new handshake, session resumption, queue-mode wake and firmware pull over Block2. Check the NCS Kconfig names against the SDK version you use, then turn the results into a recurring test.
+- **P1: more real devices.** Beyond the nRF91 DK in v1.0: a Zephyr+mbedTLS board and other modems, as a recurring test.
 - **P1: full OMA ETS automation.** `spec/ets-1.2.md` lists 155 ETS INT 1.2 cases; the Zephyr suite automates 60. Script the rest with `testclient` as the peer, starting with the 1.2-only cases (Profile ID int-110/111, Bootstrap-Pack int-11/12, attributes in Observe int-312/313, Discover depth int-264/266) and the multi-server cases. Needs ETS fixtures: a test CA, DNS names and a second server instance.
 - **P1: interop for transports with no open-source peer.** OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are proven only against our own `testclient`. Track commercial or new clients (Anjay commercial OSCORE/EST, modem LwM2M clients, LoRaWAN network servers) and run them when available, for example at an OMA TestFest.
 - **P2: peer gaps.**
   - Wakaama's LwM2M 1.0 example fails to compile at the pinned commit; 1.0 is covered by Anjay `-V 1.0` instead.
 - **P2: Zephyr interop on the local colima VM is flaky under load** (CI is 66/66). Make local runs robust by giving the VM more CPU or pinning the DUT.
 
-## 3. Feature gaps and known limits (P1)
+### Feature gaps and known limits (P1)
+
+These limits apply to the current code.
 
 **Security and transports**
 - The Leshan API supports OSCORE-only security information when an OSCORE credential store is configured. Mixed TLS and OSCORE writes are rejected because there is no cross-store atomic write contract.
-- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`).
+- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`). TLS-PSK is decided in v1.0 (#952).
 - PSK pattern checks reject obvious weak credentials but cannot establish entropy (`security/psk.go:5`).
 - SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts (`transport/sms/securedpacket.go:90`).
 
@@ -68,12 +88,12 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
   - The configured server certificate is exposed; server RPK is not exposed.
   - REQUEST_RESPONSE is emitted for completed delayed queue-mode requests when `leshanapi.Options.DelayedQueueMode` is enabled. SLEEPING and COAPLOG are not emitted.
 
-## 4. Production readiness (P1)
+### Production readiness (P1)
 
-- **Persistence.** Add durable storage for remaining in-memory state, including DTLS sessions. OSCORE credentials and sender sequence reservations can use SQLite in `lwm2md` (#424, #440); in-memory configurations remain non-durable. DTLS resumption remains off by default; the PSK-enabled listener disables it, while certificate-only configuration can opt in (#474, #523).
+- **Persistence.** Add durable storage for remaining in-memory state (DTLS sessions are in v1.0). OSCORE credentials and sender sequence reservations can use SQLite in `lwm2md` (#424, #440); in-memory configurations remain non-durable.
 - **Scale-out.** Routing by Connection ID across nodes, sharing DTLS session state, and node restarts without forcing every device to re-handshake (the original M10 milestone). Also leader-free expiry, and fan-out of observations and events.
 - **Native northbound API.** Continue implementing and validating the contract in [doc/API.md](doc/API.md), including queued commands, events, webhooks, tenancy and authorisation. The native API exists; `leshanapi` remains available for compatibility.
-- **Operations.** Extend metrics to cover remaining operational needs and improve tracing and release tooling (tagged releases, changelog, semver; we are pre-v0.1). Native `/v1` requests carry request IDs and produce structured access logs. Server-observed inbound confirmable duplicates are counted by `lwm2m_coap_retransmissions_total` (#582).
+- **Operations.** Extend metrics to cover remaining operational needs and improve tracing and release tooling. Native `/v1` requests carry request IDs and produce structured access logs. Server-observed inbound confirmable duplicates are counted by `lwm2m_coap_retransmissions_total` (#582).
 - **Hardening.**
   - Continue expanding fuzzing of parsers and protocols beyond the existing targets and fuzz smoke runner (#553).
   - Run load and soak tests: 100k+ registrations, sleepy-fleet wake storms, NAT-rebind storms. The opt-in load harness also exercises SQLite registration persistence across a store reopen.
@@ -81,12 +101,12 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
   - The nightly `-race` stress job guards against the one race seen once before.
 - **Resource bounds.** OSCORE observation cleanup is bounded per registration ([#652](https://github.com/fiumaralabs/lwm2m/pull/652)). SMS OSCORE lookup uses the optional `server.SMSLookup` index; stores without it use bounded hints and fall back to a scan (`transport/sms/sms.go:434`, `transport/sms/sms.go:461`). Leshan SSE uses a bounded per-subscriber channel and drops events for stalled readers (`leshanapi/events.go:39`, `leshanapi/events.go:110`).
 
-## 5. Spec work (P2)
+### Spec work (P2)
 
 - Implementation gap-fills are recorded in `spec/standards-1.2.md` A-32–A-37.
 - Track OMA LwM2M releases after 1.2.2 and new ETS versions, and re-run the requirement extraction for each.
 - Report the TS and ETS errata found (malformed TLV examples, the MQTT Send opcode, the stale HTTP Bootstrap-Read table, about 25 ETS errors) to OMA.
 
-## 6. Housekeeping (P2)
+### Housekeeping (P2)
 
 - Keep `doc/ARCHITECTURE.md`, `README.md` and the package docs in step with each item above.

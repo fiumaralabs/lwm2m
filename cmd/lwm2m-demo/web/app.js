@@ -26,8 +26,6 @@
   const LOCAL = ["localhost", "127.0.0.1", "::1", "[::1]", ""];
   const HOST = LOCAL.includes(location.hostname) ? "demo.lwm2m.fiumaralabs.com" : location.hostname;
   const PSK = "000102030405060708090a0b0c0d0e0f";
-  // Module version for `go run ...@REF`; becomes "latest" once cmd/lwm2m-client is on main.
-  const GO_REF = "deploy-demo";
   const announce = (t) => { $("#announce").textContent = t; };
 
   const S = {
@@ -128,11 +126,11 @@
   const CLIENTS = {
     go: {
       intro: "A simulated battery-powered sensor from this repository: Device, Connectivity Monitoring, Location, Temperature, Humidity and Voltage, with values that change over time. No hardware needed; needs Go 1.21 or newer.",
-      code: (ep, sec) => [`go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@${GO_REF} \\`,
+      code: (ep, sec) => [`go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest \\`,
         sec === "psk" ? `  -server coaps://${HOST}:5684 -psk ${PSK} -ep ${ep}` : `  -server coap://${HOST}:5683 -ep ${ep}`],
       note: (sec) => [(sec === "psk" ? "-psk is the key in hex; the PSK identity is the endpoint name. " : "") +
         "It prints one line per server request, sends an Update every half lifetime (default 300 s) and deregisters on Ctrl-C. Run with -h for options (-lwm2m 1.0/1.1/1.2, -binding UQ, -send). ",
-        link("Source", "https://github.com/fiumaralabs/lwm2m/tree/" + GO_REF + "/cmd/lwm2m-client")],
+        link("Source", "https://github.com/fiumaralabs/lwm2m/tree/main/cmd/lwm2m-client")],
     },
     zephyr: {
       intro: "The lwm2m_client sample from the Zephyr tree. Replace <board> with your board target.",

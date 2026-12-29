@@ -31,7 +31,7 @@ This is software interoperability evidence, not a claim about hardware.
 
 ## Unknown PSK identity alert
 
-`0002-Send-unknown-PSK-identity-alert.patch` lets a server PSK callback return `dtls.ErrUnknownPSKIdentity`, including wrapped errors, to send the fatal `unknown_psk_identity` alert (115). Other callback errors still send `internal_error` (80). The client callback receives a server identity *hint*, not a client identity, and is unchanged. This patch is prepared for Mattia to submit; it has not been submitted upstream.
+`0002-Send-unknown-PSK-identity-alert.patch` lets a server PSK callback return `dtls.ErrUnknownPSKIdentity`, including wrapped errors, to send the fatal `unknown_psk_identity` alert (115). Other callback errors still send `internal_error` (80). The client callback receives a server identity *hint*, not a client identity, and is unchanged. This patch is optional (RFC 4279 makes sending alert 115 a MAY) and is not being submitted upstream ([#953](https://github.com/fiumaralabs/lwm2m/issues/953) is closed). It is kept here for reference.
 
 The base is pion/dtls `v4.0.0-rc.3`, commit `141c5f334f3120fdf6e57ef60f33da0f08b25660`. The patch applies independently on that base and also after 0001, although the patches modify different files. From this repository's root:
 
