@@ -45,8 +45,8 @@ func mustExec(t *testing.T, db interface {
 	}
 }
 
-// waitBlocked waits until a session is queued behind a lock held by tx.
-func waitBlocked(t *testing.T, tx *sql.Tx) {
+// waitBlockedBy waits until a session is queued behind a lock held by tx.
+func waitBlockedBy(t *testing.T, tx *sql.Tx) {
 	t.Helper()
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		var blocked bool
@@ -231,7 +231,7 @@ func TestAdmissionReceiptRunRecoveryWaitsForAdvance(t *testing.T) {
 	mustExec(t, tx, `UPDATE admission_receipt_runs SET high_water_ns=$1 WHERE closed=0`, future.UnixNano())
 	opened := make(chan error, 1)
 	go func() { _, err := tryOpenRun(next); opened <- err }()
-	waitBlocked(t, tx)
+	waitBlockedBy(t, tx)
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
