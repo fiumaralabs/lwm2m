@@ -40,6 +40,9 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	if _, err = s.db.ExecContext(ctx, `DELETE FROM device_replays WHERE tenant=$1 AND key=$2 AND expires <= $3`, tenant, key, time.Now().UnixNano()); err != nil {
 		return 0, nil, nil, err
 	}
+	if _, err = s.db.ExecContext(ctx, `DELETE FROM device_replays WHERE ctid IN (SELECT ctid FROM device_replays WHERE expires <= $1 ORDER BY expires LIMIT 100 FOR UPDATE SKIP LOCKED)`, time.Now().UnixNano()); err != nil {
+		return 0, nil, nil, err
+	}
 	status, header, body = run()
 	persistCtx := context.WithoutCancel(ctx)
 	storedStatus, storedHeader, storedBody, err := readReplay(persistCtx, tx, tenant, key)
