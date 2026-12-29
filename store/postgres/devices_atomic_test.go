@@ -93,6 +93,15 @@ func TestDevicesDeleteCredentials(t *testing.T) {
 }
 
 func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
+	testDevicesDeleteConcurrentCredentialReplace(t, false)
+}
+
+func TestDevicesDeleteConcurrentOSCOREReplace(t *testing.T) {
+	testDevicesDeleteConcurrentCredentialReplace(t, true)
+}
+
+func testDevicesDeleteConcurrentCredentialReplace(t *testing.T, useOSCORE bool) {
+	t.Helper()
 	dsn := testDSN(t)
 	db, err := postgres.OpenDB(dsn)
 	if err != nil {
@@ -104,6 +113,15 @@ func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
 	}
 	if err := db.Security().Put(server.SecurityInfo{Endpoint: "device", PSKIdentity: "id", PSKKey: []byte{1}}); err != nil {
 		t.Fatal(err)
+	}
+	lockQuery := `SELECT 1 FROM security WHERE endpoint='device' FOR UPDATE`
+	updateQuery := `UPDATE security SET psk_key=$1 WHERE endpoint='device'`
+	if useOSCORE {
+		if _, err := db.OSCORECredentials().Put("a", "device", oscore.Params{MasterSecret: []byte{1}, SenderID: []byte{2}, RecipientID: []byte{3}}); err != nil {
+			t.Fatal(err)
+		}
+		lockQuery = `SELECT 1 FROM oscore_credentials WHERE tenant='a' AND endpoint='device' FOR UPDATE`
+		updateQuery = `UPDATE oscore_credentials SET params=$1 WHERE tenant='a' AND endpoint='device'`
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -117,7 +135,7 @@ func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback(context.Background())
-	if _, err := tx.Exec(ctx, `SELECT 1 FROM security WHERE endpoint='device' FOR UPDATE`); err != nil {
+	if _, err := tx.Exec(ctx, lockQuery); err != nil {
 		t.Fatal(err)
 	}
 	observer, err := pgx.Connect(ctx, dsn)
@@ -143,8 +161,8 @@ func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
 		case <-time.After(10 * time.Millisecond):
 		}
 	}
-	if _, err := tx.Exec(ctx, `UPDATE security SET psk_key=$1 WHERE endpoint='device'`, []byte{2}); err != nil {
-		t.Fatalf("replace security: %v", err)
+	if _, err := tx.Exec(ctx, updateQuery, []byte{2}); err != nil {
+		t.Fatalf("replace credential: %v", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -162,6 +180,11 @@ func TestDevicesDeleteConcurrentSecurityReplace(t *testing.T) {
 	}
 	if _, ok := db.Security().ByEndpoint("device"); ok {
 		t.Fatal("security remains")
+	}
+	if useOSCORE {
+		if _, ok := db.OSCORECredentials().Get("a", "device"); ok {
+			t.Fatal("OSCORE credential remains")
+		}
 	}
 }
 
