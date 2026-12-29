@@ -32,11 +32,32 @@ func (s *Operations) Create(ctx context.Context, tenant string, o operations.Ope
 	if err != nil {
 		return err
 	}
-	// PostgreSQL does not yet have a jobs store with which to validate claims.
-	if o.Job != nil && o.ClaimToken != "" {
-		return errors.New("job claim lost")
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
-	result, err := s.db.ExecContext(ctx, "INSERT INTO operations(tenant,id,device,status,seq,body,job_step) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tenant,id) DO NOTHING", tenant, o.ID, o.Device, o.Status, o.CreatedAt.UnixNano(), string(body), o.JobStep)
+	defer tx.Rollback()
+	if o.Job != nil && o.ClaimToken != "" {
+		var payload []byte
+		if err = tx.QueryRowContext(ctx, `SELECT payload FROM jobs WHERE tenant=$1 AND id=$2 FOR UPDATE`, tenant, *o.Job).Scan(&payload); err != nil {
+			return err
+		}
+		if decodeJob(payload).Status != "running" {
+			return errors.New("job is not running")
+		}
+		var owner string
+		var expiry int64
+		if err = tx.QueryRowContext(ctx, `SELECT owner,expires_at FROM job_claim_leases WHERE tenant=$1 AND job_id=$2 AND device=$3`, tenant, *o.Job, o.Device).Scan(&owner, &expiry); err != nil {
+			if err == sql.ErrNoRows {
+				return errors.New("job claim lost")
+			}
+			return err
+		}
+		if owner != o.ClaimToken || expiry <= time.Now().UnixNano() {
+			return errors.New("job claim lost")
+		}
+	}
+	result, err := tx.ExecContext(ctx, "INSERT INTO operations(tenant,id,device,status,seq,body,job_step) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(tenant,id) DO NOTHING", tenant, o.ID, o.Device, o.Status, o.CreatedAt.UnixNano(), string(body), o.JobStep)
 	if err != nil {
 		return err
 	}
@@ -44,7 +65,10 @@ func (s *Operations) Create(ctx context.Context, tenant string, o operations.Ope
 	if err == nil && n == 0 {
 		return store.ErrExists
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanOperation(row interface{ Scan(...any) error }) (operations.Operation, error) {
