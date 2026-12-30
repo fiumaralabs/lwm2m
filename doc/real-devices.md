@@ -1,9 +1,15 @@
 # nRF91 real-device test plan
 
-**UNTESTED on hardware.** This is a proposed procedure, not an interoperability
-claim. Keep this status until a run record with the results below exists. A
-simulated-client run only tests the checker, not the modem, board, firmware,
-DTLS, carrier, power behavior, or FOTA.
+**Hardware status.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem
+firmware 2.0.4) over LTE-M against the public demo server running v0.1.0
+(cf090a2): NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake.
+Bootstrap and firmware updates are untested on hardware. See
+[#951](https://github.com/fiumaralabs/lwm2m/issues/951) for the results.
+
+Those checks ran against the public demo server, not with the procedure and
+script below, which have no hardware run record yet. A simulated-client run only
+tests the checker, not the modem, board, firmware, DTLS, carrier, power
+behavior, or FOTA.
 
 ## Test setup
 
@@ -17,19 +23,20 @@ DTLS, carrier, power behavior, or FOTA.
 - Use an isolated server and a test device. Ensure the device can reach the
   server's CoAP/DTLS address and the test operator can reach its HTTP API.
   Do not use production devices, credentials, or firmware for this plan.
-- Pre-provision the same endpoint in `/v1/devices`. **BLOCKED: PSK setup for
-  `lwm2md` through the native API is not implemented at this server revision.**
-  The credentials endpoint in [API.md](API.md) is a proposed contract, not an
-  available provisioning procedure. Do not start a PSK hardware run until a
-  supported server-side provisioning mechanism is available and verified.
-  When available, provision a unique random PSK and matching identity securely
-  on both sides and configure the matching CoAPS URI. Never commit, print, or
-  record PSKs, API tokens or SIM identifiers. Confirm the selected sample
-  exposes the resources used below before running the checker.
+- Pre-provision the same endpoint with `POST /v1/devices`, then set its PSK with
+  `PUT /v1/devices/{endpoint}/credentials` ([API.md](API.md#91-device-credentials)).
+  Use a unique random key of at least 16 bytes, set the same identity and key on
+  the device, and point it at the server's `coaps://` URI (port 5684 by
+  default). This works with the simulated `lwm2m-client`; this procedure has no
+  hardware run record yet. Never commit, print, or record PSKs, API tokens or
+  SIM identifiers. Confirm the selected sample exposes the resources used below
+  before running the checker.
 - Use an API key with `devices:read` and `operations:write` scopes and access
-  to the test device's tenant. Provide it through `LWM2M_API_TOKEN` in the
-  environment without placing it in shell history. Use a protected connection
-  for remote API access. The checker requires Python 3.
+  to the test device's tenant. Provisioning also needs `devices:write` and
+  `credentials:write`, and the firmware check needs `firmware:write`. Provide
+  the key through `LWM2M_API_TOKEN` in the environment without placing it in
+  shell history. Use a protected connection for remote API access. The checker
+  requires Python 3.
 
 ## Scripted checks
 
@@ -47,7 +54,7 @@ for each operation and observation; a sleeping device may need to wake first.
 | Write | Write the value just read back to `/3/0/15`, then read it again and compare. This is still a device write. |
 | Execute | Execute `/3303/0/5605` (reset measured min/max). |
 | Observe | Observe `/3303/0/5700` becomes active; the script cancels it. This does not prove notifications arrived. |
-| FOTA | Explicitly skipped by the script. The manual check below is blocked pending a supported update path. |
+| FOTA | Explicitly skipped by the script. Use the manual check below; it is untested on hardware. |
 
 The sample may not expose those resources. Set `LWM2M_WRITE_PATH`,
 `LWM2M_EXECUTE_PATH`, and `LWM2M_OBSERVE_PATH` to suitable resources in the
@@ -67,14 +74,15 @@ Do not interpret a skipped or unsupported check as a pass.
    mechanism. Confirm recovery access and power stability. Record image version,
    hash, signing procedure (not keys), and the supported transport. The
    simulator does not implement the board's firmware update path.
-3. **BLOCKED: the native firmware creation and firmware-update API endpoints
-   described in [API.md](API.md) are not implemented at this server revision.**
-   The API description is a proposed contract, not a runnable procedure. Do not
-   mark FOTA as passed until a supported update path is available and tested.
-   Once unblocked, deliver the image using the supported path and the sample's
-   FOTA instructions. Check firmware object state and update result, then verify
-   reconnection and the intended version after any reboot. Record transitions,
-   errors and timeouts. An accepted request alone is not a successful update.
+3. Create the artifact with `POST /v1/firmware`, upload the image with
+   `PUT /v1/firmware/{id}/content`, and start the update with
+   `POST /v1/devices/{endpoint}/firmware-updates` ([API.md](API.md#11-firmware)).
+   For pull, start `lwm2md` with `-fw-coap` or `-fw-coaps` and set
+   `-advertise-fw-coap` or `-advertise-fw-coaps` to an address the device can
+   reach. Follow the update with `GET /v1/firmware-updates/{id}` and the
+   sample's FOTA instructions. Check firmware object state and update result,
+   then verify reconnection and the intended version after any reboot. Record
+   transitions, errors and timeouts. An accepted request alone is not a successful update.
    Do not deploy an image to an unattended device.
 
 ## Run record
@@ -85,4 +93,4 @@ command configuration (without credentials). Record PASS/FAIL/SKIP separately
 for registration, read, write and readback, execute, observation establishment,
 notification, cancellation and each FOTA stage. Include redacted logs or event
 IDs, firmware hash and observed version. Explain unsupported checks and attach
-failure details. Do not change the UNTESTED status based on a simulated run.
+failure details. Do not change the hardware status based on a simulated run.

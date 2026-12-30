@@ -1,0 +1,76 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before v1.0 the Go API and the configuration may change between minor versions.
+
+## [0.1.0] - 2026-12-30
+
+First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also serves 1.0 and 1.1 clients.
+
+### Added
+
+**Spec coverage**
+- 273 requirements from LwM2M 1.0.2, 1.1.1 and 1.2.2 (Core and Transport) are tracked in `spec/`: 266 proven by tests, 4 informative (nothing to implement), 3 not supported, 0 pending. `TestSpecCoverage` enforces this.
+
+**Interop with software clients**
+- Zephyr's LwM2M interop suite passes 66/66, unchanged, against `lwm2md`.
+- Anjay 3.15, Anjay Lite 3.0.2 and Wakaama pass in CI. What each client covers is in `interop/peers/README.md`.
+
+**Server and Bootstrap-Server**
+- Registration, Device Management (including Composite operations), Observe/Notify, Send, queue mode and access control.
+- Client-initiated and server-initiated bootstrap, and Bootstrap-Pack.
+- Firmware update by push and pull, and gateway objects (/25, /26).
+- Content formats: text, opaque, TLV, CBOR, SenML JSON/CBOR, SenML-ETCH, OMA JSON and LwM2M CBOR.
+
+**Transports**
+- In `lwm2md`: CoAP over UDP, DTLS 1.2 and 1.3, plain TCP, and MQTT.
+- As Go packages only, without an `lwm2md` setting: TLS over TCP, WebSockets, HTTP, SMS, NIDD and LoRaWAN.
+- TLS over TCP, WebSockets, OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are tested only against this repository's own test client.
+
+**Security**
+- PSK and X.509 over DTLS 1.2 and 1.3, with Connection ID; X.509 over TLS on TCP.
+- OSCORE, EST and COSE.
+
+**APIs**
+- Native `/v1` API with API keys or JWT, operations, events over SSE and webhooks. Implementation status is in `doc/API.md`.
+- Leshan-compatible REST API.
+
+**Storage**
+- Memory (default), SQLite and PostgreSQL.
+
+**Tools**
+- `lwm2m-client`, a simulated sensor: `go run github.com/fiumaralabs/lwm2m/cmd/lwm2m-client@latest`.
+
+### Off by default
+
+- **Durable storage.** Set `-store` for devices and operations. Registrations also need `-registration-store`; they stay in memory otherwise.
+- **Admission hook.** `-admission-url` asks an external HTTPS service before a new authenticated device may register. It needs SQLite or PostgreSQL for both stores.
+- **CoAP over TCP** (`-tcp`), **MQTT** (`-mqtt-broker`), **firmware file server** (`-fw-dir`) and **JWT** (`-jwt-*`).
+- **Native API access.** `/v1` needs an API key or a JWT; only `/v1/openapi.json` is public. With the default memory store and neither `-api-keys` nor JWT configured, nobody has access. With SQLite or PostgreSQL, keys created through `/v1/api-keys` are stored in the database and keep working after a restart, also without `-api-keys`. To close access, revoke them with `DELETE /v1/api-keys/{id}`.
+
+### Known limits
+
+- **Little testing on real devices so far.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem firmware 2.0.4) over LTE-M against the public demo server running v0.1.0 (cf090a2): NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake. Bootstrap and firmware updates are untested on hardware. Details and open checks are in [#951](https://github.com/fiumaralabs/lwm2m/issues/951).
+- **Raw public keys (RPK) are not supported**, because pion/dtls has no RFC 7250. RPK is optional for a 1.2 Server, but 1.1.1 requires it for a Server, and 1.1 and 1.2 require it for a Bootstrap-Server. Those are gaps against the spec (SEC-03, SEC-09, BS-10).
+- **TLS over TCP works with certificates only.** PSK over TCP is not supported and not planned, because Go's `crypto/tls` has no PSK ([#952](https://github.com/fiumaralabs/lwm2m/issues/952)). PSK works over DTLS 1.2 and 1.3.
+- **DTLS 1.3 with both a PSK and a certificate:** if the server does not know the PSK identity, the handshake fails instead of falling back to the certificate ([#968](https://github.com/fiumaralabs/lwm2m/issues/968)).
+- **After a failed firmware content read** (for example during a database outage), creating tenants and downloading firmware can hang until `lwm2md` restarts ([#966](https://github.com/fiumaralabs/lwm2m/issues/966)).
+- **DTLS session resumption is off**, with no setting to enable it on the Server and Bootstrap-Server listeners. Clients do a full handshake when they reconnect ([#474](https://github.com/fiumaralabs/lwm2m/issues/474), [#523](https://github.com/fiumaralabs/lwm2m/issues/523)). Connection ID is not affected.
+- **The Leshan-compatible REST API has no authentication** and listens on `:8080` and `:8081` by default. Keep it on a trusted network or disable it with `-http ""` and `-bs-http ""`. `-http ""` also disables `/v1`.
+- **Bootstrap-Server PSKs are lost on restart**, even with `-store`. Set them again through the bootstrap REST API (`:8081`) after each restart. Credentials set through `/v1/devices/{ep}/bootstrap/credentials` are stored, but the Bootstrap-Server does not use them.
+- **`lwm2md` exits if PostgreSQL is unreachable at startup.** A running daemon survives outages.
+- **One daemon per database.** Running several nodes together is not supported.
+- `lwm2md backup` works with SQLite only; use `pg_dump` for PostgreSQL.
+
+More limits are in [ROADMAP.md](ROADMAP.md#feature-gaps-and-known-limits-p1).
+
+### Fixed
+
+- The PostgreSQL admission connection pool is capped at 10 connections; change it with `-admission-postgres-max-conns` ([#958](https://github.com/fiumaralabs/lwm2m/issues/958)).
+- A running `lwm2md` no longer crashes when PostgreSQL becomes unreachable. Devices get 5.03 and can retry ([#959](https://github.com/fiumaralabs/lwm2m/issues/959)).
+
+### Security
+
+- pion/dtls v4.0.4 and v3.1.14, and Go 1.26.12. The previous pion version did not check the client's Finished message in a DTLS 1.2 handshake ([#960](https://github.com/fiumaralabs/lwm2m/issues/960)).
+- pgx v5.9.2 and golang.org/x/text v0.41.0, which fix GO-2026-5004, GO-2026-5970 and GO-2026-6629 ([#965](https://github.com/fiumaralabs/lwm2m/issues/965)).
+
+[0.1.0]: https://github.com/fiumaralabs/lwm2m/releases/tag/v0.1.0
