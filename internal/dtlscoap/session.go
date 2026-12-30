@@ -1,19 +1,16 @@
 package dtlscoap
 
 import (
-	"bytes"
 	"sync"
 	"time"
 
 	"github.com/pion/dtls/v4"
 )
 
-// SessionStore keeps DTLS 1.2 sessions so a client that wakes up on a new
-// address can resume with an abbreviated handshake (SEC-11, QM-05). It
-// also keeps the PSK identity each session was authenticated with: pion
-// stores only the session ID and master secret, so a resumed connection
-// has no identity (no ClientKeyExchange) and Conn restores it from here.
-// pion does not cache sessions authenticated with a client certificate.
+// SessionStore keeps DTLS sessions (1.2 sessions, 1.3 tickets) so a client that wakes up on a new
+// address can resume with an abbreviated handshake (SEC-11, QM-05). pion
+// keeps the PSK identity in the Session and restores it on resumption, and
+// does not cache sessions authenticated with a client certificate.
 type SessionStore struct {
 	mu  sync.Mutex
 	m   map[string]sessionEntry
@@ -23,9 +20,8 @@ type SessionStore struct {
 }
 
 type sessionEntry struct {
-	s        dtls.Session
-	identity []byte
-	expires  time.Time
+	s       dtls.Session
+	expires time.Time
 }
 
 // NewSessionStore keeps up to max sessions for ttl each.
@@ -67,21 +63,4 @@ func (st *SessionStore) Del(key []byte) error {
 	delete(st.m, string(key))
 	st.mu.Unlock()
 	return nil
-}
-
-// setIdentity records the PSK identity of a full handshake's session.
-func (st *SessionStore) setIdentity(id, identity []byte) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if e, ok := st.m[string(id)]; ok {
-		e.identity = bytes.Clone(identity)
-		st.m[string(id)] = e
-	}
-}
-
-// identity is the PSK identity of a resumed session.
-func (st *SessionStore) identity(id []byte) []byte {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	return st.m[string(id)].identity
 }

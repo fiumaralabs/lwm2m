@@ -423,6 +423,7 @@ func main() {
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
 	admissionRequestKeyRef := flag.String("admission-request-key-ref", "", "environment variable name for the admission request signing key")
 	admissionResponseKeyRef := flag.String("admission-response-key-ref", "", "environment variable name for the admission response signing key")
+	admissionPostgresMaxConns := flag.Int("admission-postgres-max-conns", defaultAdmissionPostgresMaxConns, "maximum PostgreSQL connections for admission, in addition to the other stores (at least 1)")
 	registrationStore := flag.String("registration-store", "memory", "registration store: memory, sqlite (requires -store=sqlite:<path>) or postgres (requires -store=postgres:<dsn>)")
 	prefix := flag.String("prefix", "/api", "REST mount point")
 	keyFile := flag.String("api-keys", "", "native /v1 API key file; empty denies all requests")
@@ -487,7 +488,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	hook, err := buildAdmissionHook(admissionSettings{URL: *admissionURL, Timeout: *admissionTimeout, RequestKeyRef: *admissionRequestKeyRef, ResponseKeyRef: *admissionResponseKeyRef}, *storeFlag)
+	hook, err := buildAdmissionHook(admissionSettings{URL: *admissionURL, Timeout: *admissionTimeout, RequestKeyRef: *admissionRequestKeyRef, ResponseKeyRef: *admissionResponseKeyRef, PostgresMaxConns: *admissionPostgresMaxConns}, *storeFlag)
 	if err != nil {
 		log.Fatal(err)
 	}

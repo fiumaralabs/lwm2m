@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"database/sql"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/store"
@@ -24,6 +25,15 @@ func OpenDB(dsn string) (*DB, error) {
 		return nil, err
 	}
 	return &DB{db: db, devices: &Devices{db: db}}, nil
+}
+
+// SetMaxConns caps the shared pool at n connections; n must be positive. Callers
+// beyond the cap wait for a free connection. The pool keeps connections open
+// between bursts and closes those that stay idle for five minutes.
+func (d *DB) SetMaxConns(n int) {
+	d.db.SetMaxOpenConns(n)
+	d.db.SetMaxIdleConns(n)
+	d.db.SetConnMaxIdleTime(5 * time.Minute)
 }
 
 // Settings returns a settings store using the shared connection pool.

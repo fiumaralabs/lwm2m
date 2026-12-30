@@ -11,7 +11,7 @@ Where the project stands and what is left to make it a feature-complete, product
 - **Transports:** CoAP over UDP, DTLS 1.2/1.3 (PSK, X.509, CID), TCP/TLS (incl. TLS 1.3) and WebSockets; MQTT, HTTP, SMS (incl. Secured mode), NIDD and LoRaWAN.
 - **Security:** OSCORE (with Echo and Appendix B.2), EST, COSE.
 - **Other:** gateway objects, access control, FOTA, a Leshan-compatible REST API.
-- **Dependencies:** upstream `pion/dtls/v4` (release candidate), no forks.
+- **Dependencies:** upstream `pion/dtls/v4` (v4.0.4), no forks.
 
 Priorities: **P0** blocks feature-completeness or correctness; **P1** needed for production use; **P2** depth, polish, wider interop.
 
@@ -25,10 +25,9 @@ None of this blocks v1.0. The first two patches will not be submitted upstream f
 |---|---|---|---|
 | RFC 7250 raw public keys in pion/dtls | RPK mode: SEC-03, SEC-09 and the Bootstrap-Server gap BS-10 | Not submitted. Draft: fiumaralabs/dtls#1 (branch `rfc7250-raw-public-keys`) | If RPK is needed: review, rebase on pion main, discuss API shape with maintainers, submit. Then re-enable RPK (`server.ErrRPKUnsupported` goes away), restore the RPK tests and OpenSSL RPK interop |
 | `unknown_psk_identity` (115) alert | A clearer alert for the client than `internal_error` (80). RFC 4279 makes sending it a MAY; no requirement waits for it | Not submitted. Draft: fiumaralabs/dtls#2 (branch `unknown-psk-identity-alert`) | Same; then `TestDTLSAlerts` asserts 115 |
-| DTLS 1.3 external PSK and PSK with PFS | PSK clients over DTLS 1.3; TLS13-05 features beyond certificates | Merged on pion main after v4.0.0-rc.3 | Move to the next pion v4 release; extend `SupportedTLS13Features` and add tests |
-| pion/dtls v4 final release | Stable dependency (we are on an rc) | Upstream | Move when tagged |
+| DTLS 1.3 external PSK and PSK with PFS | PSK clients over DTLS 1.3; TLS13-05 features beyond certificates | In pion v4.0.4, which we use: the DTLS listeners accept an external PSK over 1.3 (`TestDTLS13ExternalPSKIdentity`), but /0/x/22 does not offer it | Decide how to offer it for DTLS only (the TCP/TLS binding has no external PSK), then extend `SupportedTLS13Features` and add tests |
 | go-coap on pion/dtls v4 | Drop the indirect pion/dtls v3 dependency and parts of `internal/dtlscoap` | go-coap v3 depends on pion v3 | Propose a go-coap PR (or follow theirs) |
-| Our other two pion patches | Upstream value only; we re-implemented both in our code | Branches `resume-keeps-psk-identity`, `new-handshake-same-address` in the fork | Offer upstream; #253 (similar to the port-reuse fix) was declined before |
+| Our port-reuse pion patch | Upstream value only; we re-implemented it in our code | Branch `new-handshake-same-address` in the fork | Offer upstream; #253 (similar) was declined before |
 
 Pion's contribution policy applies: the submitter reviews and explains the code and writes PR descriptions in their own words. Reviewer notes are in `interop/upstream-pion.md`.
 

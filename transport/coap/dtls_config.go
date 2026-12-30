@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/server"
 	piondtls "github.com/pion/dtls/v4"
 )
@@ -79,7 +80,7 @@ func (b *Binding) DTLSConfig(m CertificateModes) (DTLSConfig, error) {
 		auth = piondtls.RequireAnyClientCert
 	}
 	opts := []piondtls.ServerOption{
-		piondtls.WithPSK(b.pskLookup),
+		dtlscoap.WithPSKLookup(b.pskLookup),
 		piondtls.WithClientAuth(auth),
 		piondtls.WithClientCAs(cas),
 		piondtls.WithVerifyPeerCertificate(func(raw [][]byte, chains [][]*x509.Certificate) error {

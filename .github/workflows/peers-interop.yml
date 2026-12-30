@@ -36,7 +36,7 @@ jobs:
           target: test
           build-args: |
             UBUNTU=mirror.gcr.io/library/ubuntu:24.04
-            GO_IMAGE=mirror.gcr.io/library/golang:1.26.5
+            GO_IMAGE=mirror.gcr.io/library/golang:1.26.12
           tags: lwm2m-peers-test
           load: true
           cache-from: type=gha,scope=peers

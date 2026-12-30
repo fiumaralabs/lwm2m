@@ -35,6 +35,7 @@ type fileConfig struct {
 	AdmissionTimeout        *string `json:"admission-timeout"`
 	AdmissionRequestKeyRef  *string `json:"admission-request-key-ref"`
 	AdmissionResponseKeyRef *string `json:"admission-response-key-ref"`
+	AdmissionPGMaxConns     *int    `json:"admission-postgres-max-conns"`
 	Prefix                  *string `json:"prefix"`
 	APIKeys                 *string `json:"api-keys"`
 	JWTIssuer               *string `json:"jwt-issuer"`
