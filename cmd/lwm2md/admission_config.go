@@ -16,7 +16,13 @@ type admissionSettings struct {
 	URL                           string
 	Timeout                       time.Duration
 	RequestKeyRef, ResponseKeyRef string
+	PostgresMaxConns              int // with -store=postgres
 }
+
+// defaultAdmissionPostgresMaxConns leaves most of PostgreSQL's default of 100
+// connections free. Registrations are serialized by a table lock, so a larger
+// pool does not make them faster.
+const defaultAdmissionPostgresMaxConns = 10
 
 func uplinkClockFloor(h *admissionHook) (time.Time, error) {
 	if h == nil {
@@ -61,6 +67,9 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Path != "/v1/admission-decisions" || u.RawQuery != "" || u.Fragment != "" {
 		return nil, fmt.Errorf("invalid admission-url: expected https URL with path /v1/admission-decisions")
 	}
+	if driver == "postgres" && cfg.PostgresMaxConns < 1 {
+		return nil, fmt.Errorf("admission-postgres-max-conns must be at least 1")
+	}
 	hook := &admissionHook{}
 	if driver == "postgres" {
 		db, err := postgres.OpenDB(source)
@@ -68,6 +77,7 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 			// The cause can contain the DSN.
 			return nil, fmt.Errorf("cannot open PostgreSQL admission store")
 		}
+		db.SetMaxConns(cfg.PostgresMaxConns)
 		hook.postgres = &postgresAdmission{postgres.NewAdmissionStore(db), db}
 	} else if hook.bindings, err = admission.OpenSQLiteBindingStore(source); err != nil {
 		return nil, fmt.Errorf("admission binding store: %w", err)

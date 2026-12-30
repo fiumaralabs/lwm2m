@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid` and `block-size`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -74,5 +74,7 @@ Only enable `mqtt-trust-broker-acl` if the broker authenticates each publisher a
 ## Admission configuration
 
 Admission is off by default. `admission-url` enables it and requires `store` to be `sqlite:<path>` with `-registration-store=sqlite`, or `postgres:<dsn>` with `-registration-store=postgres`. The URL must be HTTPS with the path `/v1/admission-decisions`. `admission-timeout` defaults to `5s` and must be positive and no more than `30s`. `admission-request-key-ref` and `admission-response-key-ref` must name distinct environment variables containing the respective signing keys; do not put key values in the JSON configuration. These names also work as flags with a leading `-`.
+
+With PostgreSQL, admission uses its own connection pool. `admission-postgres-max-conns` limits it to `10` connections by default and must be at least `1`; it has no effect with SQLite. When all of them are in use, further work waits for a free connection. The limit covers admission only: the other stores share a separate pool without a limit, so leave room for both under the server's `max_connections`.
 
 When enabled, Register asks the policy service about each new authenticated identity and rejects it unless the service allows it. Admitted devices and authenticated registrations restored at startup are not asked again and are never disconnected by this setting. See [Appendix D of the API document](API.md#appendix-d-admission-hook).
