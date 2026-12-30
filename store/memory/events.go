@@ -1,56 +1,176 @@
 package memory
 
 import (
-	"container/heap"
-	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"math/big"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/internal/id"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
-// Events is a tenant-isolated event log. Configure Clock and Retention before use.
-// Its zero value uses the system clock and seven days of retention.
+// Default caps of the in-memory event log, per tenant.
+const (
+	DefaultMaxEvents     = 100_000
+	DefaultMaxEventBytes = 64 << 20
+)
+
+// Events is a tenant-isolated event log. Configure its fields before use.
+// Its zero value uses the system clock, seven days of retention and the default caps.
+//
+// Events leave the log when they pass the retention or when the tenant's log
+// exceeds a cap, oldest first. Either way, List requests a reset for a cursor
+// older than the last removed event, and a removed event's receipt key can be
+// appended again.
 type Events struct {
 	mu        sync.Mutex
 	Clock     func() time.Time
 	Retention time.Duration
+	// MaxEvents and MaxBytes cap each tenant's log, whichever is reached first.
+	// They default to DefaultMaxEvents and DefaultMaxEventBytes when nonpositive.
+	// MaxBytes counts payloads plus an estimated overhead per event. The newest
+	// event is always kept, even when it exceeds MaxBytes on its own.
+	MaxEvents int
+	MaxBytes  int
 	// Settings is consulted on every append and list when Retention is unset.
 	Settings store.Settings
 	tenants  map[string]*eventLog
 }
+
+// eventLog holds consecutive sequences: items[len(items)-1] is sequence, and
+// events removed out of order leave an empty item until the head passes them.
 type eventLog struct {
-	sequence      uint64
-	low           string
-	items         []store.Event
-	expiry        eventExpiries
-	dead          int
-	keys          map[string]store.Event
-	keyBySequence map[string]string
+	sequence int64
+	low      int64 // Highest removed sequence.
+	items    []eventItem
+	head     int // Items before head are removed.
+	bytes    int
+	keys     map[string]int64 // Receipt key to sequence.
+
+	// A custom Clock may move backwards, so expiry order can differ from
+	// sequence order. Only then does expiry scan the log, once oldest expires.
+	// The system clock can't: its monotonic reading orders events.
+	unordered      bool
+	oldest, newest time.Time
 }
 
-// Expiry order is independent of sequence order: the clock may move backwards.
-type eventExpiry struct {
-	at    time.Time
-	index int
+// eventItem packs an event's strings and payload in one allocation:
+// ID, type, device, receipt key, data. An empty item was removed.
+type eventItem struct {
+	at                time.Time
+	packed            string
+	kind, device, key uint32 // Lengths.
 }
-type eventExpiries []eventExpiry
 
-func (q eventExpiries) Len() int           { return len(q) }
-func (q eventExpiries) Less(i, j int) bool { return q[i].at.Before(q[j].at) }
-func (q eventExpiries) Swap(i, j int)      { q[i], q[j] = q[j], q[i] }
-func (q *eventExpiries) Push(v any)        { *q = append(*q, v.(eventExpiry)) }
-func (q *eventExpiries) Pop() any {
-	old := *q
-	v := old[len(old)-1]
-	old[len(old)-1] = eventExpiry{}
-	*q = old[:len(old)-1]
-	return v
+const (
+	eventIDLen = len("evt_") + 26
+	// eventOverhead estimates an item, slice slack and allocator rounding.
+	eventOverhead = 160
+)
+
+func packEvent(at time.Time, kind, device, key string, data []byte) eventItem {
+	var b strings.Builder
+	b.Grow(eventIDLen + len(kind) + len(device) + len(key) + len(data))
+	b.WriteString(id.New("evt"))
+	b.WriteString(kind)
+	b.WriteString(device)
+	b.WriteString(key)
+	b.Write(data)
+	return eventItem{at: at, packed: b.String(), kind: uint32(len(kind)), device: uint32(len(device)), key: uint32(len(key))}
+}
+
+func (e *eventItem) fields() (kind, device, key, data string) {
+	rest := e.packed[eventIDLen:]
+	kind, rest = rest[:e.kind], rest[e.kind:]
+	device, rest = rest[:e.device], rest[e.device:]
+	return kind, device, rest[:e.key], rest[e.key:]
+}
+
+// first is the sequence of items[head].
+func (l *eventLog) first() int64 { return l.sequence - int64(len(l.items)-l.head) + 1 }
+
+// event returns a copy that doesn't keep the packed item alive.
+func (l *eventLog) event(tenant string, i int) store.Event {
+	e := &l.items[i]
+	kind, device, _, data := e.fields()
+	return store.Event{SpecVersion: "1.0", ID: strings.Clone(e.packed[:eventIDLen]), Source: "/tenants/" + tenant, Type: strings.Clone(kind), Time: e.at, Subject: strings.Clone(device), Sequence: fmt.Sprintf("%018d", l.first()+int64(i-l.head)), DataContentType: "application/json", Data: append(json.RawMessage(nil), data...)}
+}
+
+// remove releases an event's payload and leaves its item empty.
+func (l *eventLog) remove(i int) {
+	e := &l.items[i]
+	if e.packed == "" {
+		return
+	}
+	if _, _, key, _ := e.fields(); key != "" {
+		delete(l.keys, key)
+	}
+	l.bytes -= len(e.packed) + eventOverhead
+	l.low = max(l.low, l.first()+int64(i-l.head))
+	*e = eventItem{}
+}
+
+func (l *eventLog) dropHead() {
+	l.remove(l.head)
+	l.head++
+	// Moving at most as many items as were dropped keeps this amortized O(1).
+	if 2*l.head >= len(l.items) {
+		n := copy(l.items, l.items[l.head:])
+		clear(l.items[n:])
+		l.items, l.head = l.items[:n], 0
+	}
+}
+
+func (l *eventLog) expire(cutoff time.Time) {
+	for l.head < len(l.items) && (l.items[l.head].packed == "" || l.items[l.head].at.Before(cutoff)) {
+		l.dropHead()
+	}
+	if !l.unordered || !l.oldest.Before(cutoff) {
+		return
+	}
+	l.unordered = false
+	l.oldest, l.newest = time.Time{}, time.Time{}
+	for i := l.head; i < len(l.items); i++ {
+		if l.items[i].packed == "" {
+			continue
+		}
+		if l.items[i].at.Before(cutoff) {
+			l.remove(i)
+			continue
+		}
+		l.track(l.items[i].at)
+	}
+}
+
+// track records the time of the next event in sequence order.
+func (l *eventLog) track(at time.Time) {
+	if l.oldest.IsZero() || at.Before(l.oldest) {
+		l.oldest = at
+	}
+	if at.Before(l.newest) {
+		l.unordered = true
+	} else {
+		l.newest = at
+	}
+}
+
+func (l *eventLog) append(e eventItem, maxEvents, maxBytes int) {
+	l.track(e.at)
+	l.sequence++
+	l.items = append(l.items, e)
+	l.bytes += len(e.packed) + eventOverhead
+	if _, _, key, _ := e.fields(); key != "" {
+		if l.keys == nil {
+			l.keys = make(map[string]int64)
+		}
+		l.keys[key] = l.sequence
+	}
+	for n := len(l.items) - l.head; n > 1 && (n > maxEvents || l.bytes > maxBytes); n-- {
+		l.dropHead()
+	}
 }
 
 func (s *Events) now() time.Time {
@@ -58,10 +178,6 @@ func (s *Events) now() time.Time {
 		return s.Clock().UTC()
 	}
 	return time.Now().UTC()
-}
-func cloneEvent(e store.Event) store.Event {
-	e.Data = append(json.RawMessage(nil), e.Data...)
-	return e
 }
 func (s *Events) retention(tenant string) (time.Duration, error) {
 	if s.Retention > 0 {
@@ -81,39 +197,6 @@ func (s *Events) retention(tenant string) (time.Duration, error) {
 	return time.Duration(v.Events.RetentionDays) * day, nil
 }
 
-func (s *Events) trim(log *eventLog, now time.Time, retention time.Duration) {
-	cutoff := now.Add(-retention)
-	for len(log.expiry) > 0 && log.expiry[0].at.Before(cutoff) {
-		expired := heap.Pop(&log.expiry).(eventExpiry)
-		e := log.items[expired.index]
-		if key := log.keyBySequence[e.Sequence]; key != "" {
-			delete(log.keys, key)
-			delete(log.keyBySequence, e.Sequence)
-		}
-		if e.Sequence > log.low {
-			log.low = e.Sequence
-		}
-		// Release payloads immediately, but keep sequence keys for cursor search.
-		log.items[expired.index] = store.Event{Sequence: e.Sequence}
-		log.dead++
-	}
-	// Reclaim holes only when at least half the slice is dead. The scan and
-	// heap rebuild are amortized over expired events, never over every poll.
-	if log.dead > 0 && log.dead >= len(log.items)-log.dead {
-		kept := log.items[:0]
-		log.expiry = log.expiry[:0]
-		for _, e := range log.items {
-			if e.SpecVersion != "" {
-				log.expiry = append(log.expiry, eventExpiry{at: e.Time, index: len(kept)})
-				kept = append(kept, e)
-			}
-		}
-		clear(log.items[len(kept):])
-		log.items = kept
-		log.dead = 0
-		heap.Init(&log.expiry)
-	}
-}
 func matchesEvent(kind, filter string) bool {
 	if filter == "" {
 		return true
@@ -140,29 +223,36 @@ func (s *Events) List(tenant string, f store.EventFilter) ([]store.Event, bool, 
 	if log == nil {
 		return result, false, nil
 	}
-	s.trim(log, s.now(), retention)
-	start, end := 0, len(log.items)
+	log.expire(s.now().Add(-retention))
+	first := log.first()
+	start, end := first, log.sequence+1
+	var after int64
 	if f.After != "" {
-		start = sort.Search(len(log.items), func(i int) bool { return log.items[i].Sequence > f.After })
+		after, _ = strconv.ParseInt(f.After, 10, 64) // Validated above.
+		start = max(start, after+1)
 	}
 	if f.Before != "" {
-		end = sort.Search(len(log.items), func(i int) bool { return log.items[i].Sequence >= f.Before })
+		before, _ := strconv.ParseInt(f.Before, 10, 64)
+		end = min(end, before)
 	}
-	for offset := 0; offset < end-start; offset++ {
-		i := start + offset
+	for offset := int64(0); offset < end-start; offset++ {
+		sequence := start + offset
 		if f.Newest {
-			i = end - 1 - offset
+			sequence = end - 1 - offset
 		}
-		e := log.items[i]
-		if e.SpecVersion == "" || f.Device != "" && e.Subject != f.Device || !matchesEvent(e.Type, f.Type) {
+		i := log.head + int(sequence-first)
+		if log.items[i].packed == "" {
 			continue
 		}
-		result = append(result, cloneEvent(e))
+		if kind, device, _, _ := log.items[i].fields(); f.Device != "" && device != f.Device || !matchesEvent(kind, f.Type) {
+			continue
+		}
+		result = append(result, log.event(tenant, i))
 		if len(result) == f.Limit {
 			break
 		}
 	}
-	return result, f.After != "" && f.After < log.low, nil
+	return result, f.After != "" && after < log.low, nil
 }
 func (s *Events) Append(tenant, kind, device string, data json.RawMessage) (store.Event, error) {
 	e, _, err := s.AppendKeyed(tenant, kind, device, "", data)
@@ -178,48 +268,25 @@ func (s *Events) AppendKeyed(tenant, kind, device, receiptKey string, data json.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if log := s.tenants[tenant]; log != nil {
-		s.trim(log, now, retention)
-		if e, ok := log.keys[receiptKey]; receiptKey != "" && ok {
-			return cloneEvent(e), false, nil
-		}
-	}
-	var raw [16]byte
-	if _, err := rand.Read(raw[6:]); err != nil {
-		return store.Event{}, false, err
-	}
-	stamp := uint64(now.UnixMilli())
-	for i := 5; i >= 0; i-- {
-		raw[i] = byte(stamp)
-		stamp >>= 8
-	}
-	n, base := new(big.Int).SetBytes(raw[:]), big.NewInt(32)
-	var encoded [26]byte
-	for i := 25; i >= 0; i-- {
-		remainder := new(big.Int)
-		n.QuoRem(n, base, remainder)
-		encoded[i] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"[remainder.Int64()]
-	}
-	if s.tenants == nil {
-		s.tenants = make(map[string]*eventLog)
-	}
 	log := s.tenants[tenant]
 	if log == nil {
+		if s.tenants == nil {
+			s.tenants = make(map[string]*eventLog)
+		}
 		log = &eventLog{}
 		s.tenants[tenant] = log
 	}
-	log.sequence++
-	e := store.Event{SpecVersion: "1.0", ID: "evt_" + string(encoded[:]), Source: "/tenants/" + tenant, Type: kind, Time: now, Subject: device, Sequence: fmt.Sprintf("%018d", log.sequence), DataContentType: "application/json", Data: data}
-	s.trim(log, now, retention)
-	log.items = append(log.items, cloneEvent(e))
-	heap.Push(&log.expiry, eventExpiry{at: now, index: len(log.items) - 1})
-	if receiptKey != "" {
-		if log.keys == nil {
-			log.keys = make(map[string]store.Event)
-			log.keyBySequence = make(map[string]string)
-		}
-		log.keys[receiptKey] = cloneEvent(e)
-		log.keyBySequence[e.Sequence] = receiptKey
+	log.expire(now.Add(-retention))
+	if sequence, ok := log.keys[receiptKey]; ok {
+		return log.event(tenant, log.head+int(sequence-log.first())), false, nil
 	}
-	return cloneEvent(e), true, nil
+	maxEvents, maxBytes := s.MaxEvents, s.MaxBytes
+	if maxEvents <= 0 {
+		maxEvents = DefaultMaxEvents
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxEventBytes
+	}
+	log.append(packEvent(now, kind, device, receiptKey, data), maxEvents, maxBytes)
+	return log.event(tenant, len(log.items)-1), true, nil
 }

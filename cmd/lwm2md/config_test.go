@@ -23,6 +23,15 @@ func TestInvalidBlockSizeAtStartup(t *testing.T) {
 	}
 }
 
+func TestInvalidEventLogCapsAtStartup(t *testing.T) {
+	for _, arg := range []string{"-event-log-max-events=0", "-event-log-max-bytes=-1"} {
+		out, err := exec.Command("go", "run", ".", arg).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "event-log-max-events and event-log-max-bytes must be positive") {
+			t.Fatalf("%s: expected validation error, got %v: %s", arg, err, out)
+		}
+	}
+}
+
 func TestConfigUnknownKeyAtStartup(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"not-a-flag": 1}`), 0600); err != nil {
@@ -45,6 +54,7 @@ func TestConfigPrecedence(t *testing.T) {
 		{name: "defaults", want: map[string]string{"coap": ":5683", "metrics": "true", "cid": "6"}},
 		{name: "block size file", contents: `{"block-size":256}`, want: map[string]string{"block-size": "256"}},
 		{name: "block size flag overrides file", contents: `{"block-size":256}`, args: []string{"-block-size=512"}, want: map[string]string{"block-size": "512"}},
+		{name: "event log caps", contents: `{"event-log-max-events":5,"event-log-max-bytes":1000}`, args: []string{"-event-log-max-bytes=2000"}, want: map[string]string{"event-log-max-events": "5", "event-log-max-bytes": "2000"}},
 		{name: "job interval file", contents: `{"job-tick-interval":"25ms"}`, want: map[string]string{"job-tick-interval": "25ms"}},
 		{name: "job interval flag overrides file", contents: `{"job-tick-interval":"25ms"}`, args: []string{"-job-tick-interval=50ms"}, want: map[string]string{"job-tick-interval": "50ms"}},
 		{name: "server key path", contents: `{"server-certificate":"cert.pem","server-key":"key.pem"}`, want: map[string]string{"server-certificate": "cert.pem", "server-key": "key.pem"}},
@@ -70,6 +80,8 @@ func TestConfigPrecedence(t *testing.T) {
 			fs.Duration("job-tick-interval", time.Second, "")
 			fs.Int("cid", 6, "")
 			fs.Int("block-size", 512, "")
+			fs.Int("event-log-max-events", 100000, "")
+			fs.Int("event-log-max-bytes", 64<<20, "")
 			if err := fs.Parse(tt.args); err != nil {
 				t.Fatal(err)
 			}

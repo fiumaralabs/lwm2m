@@ -23,6 +23,8 @@ type daemonInfo struct {
 	est              bool
 	oscore           bool
 	invalidateOSCORE func(string)
+	// Caps of the in-memory event log; zero selects the defaults.
+	eventLogMaxEvents, eventLogMaxBytes int
 }
 
 func firmwareOrigins(udpEnabled, dtlsEnabled bool, udpBind, dtlsBind, udpURI, dtlsURI string) (map[string]string, error) {

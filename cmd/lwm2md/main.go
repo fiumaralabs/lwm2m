@@ -143,7 +143,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	var auditStore apiv1.AuditStore = &apiv1.MemoryAuditStore{}
 	var operationStore operations.Operations = memory.NewOperations()
-	var events store.Events = &memory.Events{}
+	var events store.Events = &memory.Events{MaxEvents: info.eventLogMaxEvents, MaxBytes: info.eventLogMaxBytes}
 	var observationStore apiv1.ObservationDeliveryStore = &memory.Observations{}
 	var jobStore apiv1.JobStore
 	firmwareStore := info.firmware
@@ -419,6 +419,8 @@ func main() {
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
 	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory, sqlite:<path> or postgres:<dsn>")
+	eventLogMaxEvents := flag.Int("event-log-max-events", memory.DefaultMaxEvents, "maximum events per tenant in the in-memory event log; the oldest are dropped first")
+	eventLogMaxBytes := flag.Int("event-log-max-bytes", memory.DefaultMaxEventBytes, "approximate maximum bytes per tenant in the in-memory event log; the oldest events are dropped first")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
 	admissionRequestKeyRef := flag.String("admission-request-key-ref", "", "environment variable name for the admission request signing key")
@@ -460,6 +462,9 @@ func main() {
 	if *blockSize < 16 || *blockSize > 1024 || *blockSize&(*blockSize-1) != 0 {
 		log.Fatal("block-size must be a power of two between 16 and 1024")
 	}
+	if *eventLogMaxEvents <= 0 || *eventLogMaxBytes <= 0 {
+		log.Fatal("event-log-max-events and event-log-max-bytes must be positive")
+	}
 	if *jobRecoveryInterval <= 0 {
 		log.Fatal("job-claim-recovery-interval must be positive")
 	}
@@ -475,6 +480,7 @@ func main() {
 		log.Fatal(err)
 	}
 	info.est = *coaps != ""
+	info.eventLogMaxEvents, info.eventLogMaxBytes = *eventLogMaxEvents, *eventLogMaxBytes
 	fwUDPEnabled, fwDTLSEnabled := *fwDir != "", *fwDir != ""
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "fw-coap" {
