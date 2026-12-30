@@ -33,9 +33,9 @@ func (s *Server) registrationLock(endpoint string) func() {
 // replayLookup verifies the cached location still names a live registration.
 func (s *Server) replayLookup(key [32]byte, id Identity) (*Registration, error) {
 	s.replayMu.Lock()
-	entry, ok := s.replays[key]
+	entry, ok := s.replays.get(key)
 	if ok && !time.Now().Before(entry.at.Add(replayLifetime)) {
-		delete(s.replays, key)
+		s.replays.remove(key)
 		ok = false
 	}
 	s.replayMu.Unlock()
@@ -53,7 +53,7 @@ func (s *Server) replayLookup(key [32]byte, id Identity) (*Registration, error) 
 	}
 	if !live || current.Expired(s.cfg.Now()) || !current.Identity.Equal(id) {
 		s.replayMu.Lock()
-		delete(s.replays, key)
+		s.replays.remove(key)
 		s.replayMu.Unlock()
 		if store, direct := s.store.(*MemoryStore); direct {
 			store.forgetReplay(key)
@@ -67,24 +67,8 @@ func (s *Server) replayRemember(key [32]byte, reg *Registration) {
 	s.replayMu.Lock()
 	defer s.replayMu.Unlock()
 	now := time.Now()
-	var oldestKey [32]byte
-	var oldest time.Time
-	for k, entry := range s.replays {
-		if !now.Before(entry.at.Add(replayLifetime)) {
-			delete(s.replays, k)
-			continue
-		}
-		if oldest.IsZero() || entry.at.Before(oldest) {
-			oldest, oldestKey = entry.at, k
-		}
-	}
-	if s.replays == nil {
-		s.replays = make(map[[32]byte]replayEntry)
-	}
-	if len(s.replays) >= replayLimit {
-		delete(s.replays, oldestKey)
-	}
-	s.replays[key] = replayEntry{registration: reg, at: now}
+	s.replays.prune(now, replayLifetime)
+	s.replays.put(key, reg, now)
 	if s.replayTimer == nil {
 		s.replayTimer = time.AfterFunc(replayLifetime, s.expireReplayCache)
 	}
@@ -93,21 +77,10 @@ func (s *Server) replayRemember(key [32]byte, reg *Registration) {
 func (s *Server) expireReplayCache() {
 	s.replayMu.Lock()
 	defer s.replayMu.Unlock()
-	now := time.Now()
-	var next time.Time
-	for key, entry := range s.replays {
-		expires := entry.at.Add(replayLifetime)
-		if !now.Before(expires) {
-			delete(s.replays, key)
-			continue
-		}
-		if next.IsZero() || expires.Before(next) {
-			next = expires
-		}
-	}
+	s.replays.prune(time.Now(), replayLifetime)
 	s.replayTimer = nil
-	if !next.IsZero() {
-		s.replayTimer = time.AfterFunc(time.Until(next), s.expireReplayCache)
+	if next, ok := s.replays.oldest(); ok {
+		s.replayTimer = time.AfterFunc(time.Until(next.at.Add(replayLifetime)), s.expireReplayCache)
 	}
 }
 

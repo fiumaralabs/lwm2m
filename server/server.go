@@ -91,7 +91,7 @@ type Server struct {
 	mu                sync.Mutex
 	registrationLocks [64]sync.Mutex
 	replayMu          sync.Mutex
-	replays           map[[32]byte]replayEntry
+	replays           replayCache
 	replayTimer       *time.Timer
 	stop              chan struct{}
 	wg                sync.WaitGroup
@@ -188,7 +188,7 @@ func (s *Server) Close() error {
 		s.replayTimer.Stop()
 		s.replayTimer = nil
 	}
-	s.replays = nil
+	s.replays = replayCache{}
 	s.replayMu.Unlock()
 	return nil
 }

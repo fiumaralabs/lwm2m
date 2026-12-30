@@ -143,14 +143,6 @@ type CommittedRegistrationPublisher interface {
 	PublishCommitted(*Registration)
 }
 
-const replayLifetime = 247 * time.Second
-const replayLimit = 1024
-
-type replayEntry struct {
-	registration *Registration
-	at           time.Time
-}
-
 // SMSLookup optionally resolves a normalized SMS number without scanning all registrations.
 // Expired registrations are excluded.
 type SMSLookup interface {
@@ -172,7 +164,7 @@ type MemoryStore struct {
 	byID        map[string]*Registration
 	byEP        map[string]string
 	bySMS       map[string]map[string]struct{}
-	replays     map[[32]byte]replayEntry
+	replays     replayCache
 	replayTTL   time.Duration
 	replayTimer *time.Timer
 }
@@ -243,14 +235,14 @@ func (s *MemoryStore) addLocked(r *Registration) *Registration {
 func (s *MemoryStore) forgetReplay(key [32]byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.replays, key)
+	s.replays.remove(key)
 }
 
 // lookupReplay discards expired or no-longer-live history before admission.
 func (s *MemoryStore) lookupReplay(key [32]byte) (replayEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	entry, ok := s.replays[key]
+	entry, ok := s.replays.get(key)
 	ttl := s.replayTTL
 	if ttl == 0 {
 		ttl = replayLifetime
@@ -258,7 +250,7 @@ func (s *MemoryStore) lookupReplay(key [32]byte) (replayEntry, bool) {
 	if ok {
 		_, live := s.byID[entry.registration.ID]
 		if !time.Now().Before(entry.at.Add(ttl)) || !live {
-			delete(s.replays, key)
+			s.replays.remove(key)
 			return replayEntry{}, false
 		}
 	}
@@ -278,27 +270,12 @@ func (s *MemoryStore) AddCheckedReplay(ctx RegisterContext, r *Registration) (*R
 		ttl = replayLifetime
 	}
 	now := time.Now()
-	var oldestKey [32]byte
-	var oldest time.Time
-	for key, entry := range s.replays {
-		if !now.Before(entry.at.Add(ttl)) {
-			delete(s.replays, key)
-			continue
-		}
-		if oldest.IsZero() || entry.at.Before(oldest) {
-			oldest, oldestKey = entry.at, key
-		}
-	}
-	if entry, ok := s.replays[*ctx.Exchange]; ok {
+	s.replays.prune(now, ttl)
+	if entry, ok := s.replays.get(*ctx.Exchange); ok {
 		return entry.registration, nil, true, nil
 	}
-	if s.replays == nil {
-		s.replays = make(map[[32]byte]replayEntry)
-	} else if len(s.replays) >= replayLimit {
-		delete(s.replays, oldestKey)
-	}
 	old := s.addLocked(r)
-	s.replays[*ctx.Exchange] = replayEntry{registration: r, at: now}
+	s.replays.put(*ctx.Exchange, r, now)
 	if s.replayTimer == nil {
 		s.replayTimer = time.AfterFunc(ttl, func() { s.expireReplays(ttl) })
 	}
@@ -309,19 +286,10 @@ func (s *MemoryStore) AddCheckedReplay(ctx RegisterContext, r *Registration) (*R
 func (s *MemoryStore) expireReplays(ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now()
-	var next time.Time
-	for key, entry := range s.replays {
-		expires := entry.at.Add(ttl)
-		if !now.Before(expires) {
-			delete(s.replays, key)
-		} else if next.IsZero() || expires.Before(next) {
-			next = expires
-		}
-	}
+	s.replays.prune(time.Now(), ttl)
 	s.replayTimer = nil
-	if !next.IsZero() {
-		s.replayTimer = time.AfterFunc(time.Until(next), func() { s.expireReplays(ttl) })
+	if next, ok := s.replays.oldest(); ok {
+		s.replayTimer = time.AfterFunc(time.Until(next.at.Add(ttl)), func() { s.expireReplays(ttl) })
 	}
 }
 
