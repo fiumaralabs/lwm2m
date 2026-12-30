@@ -170,6 +170,28 @@ func TestEventsResetRetained(t *testing.T) {
 		t.Fatal(f)
 	}
 }
+func TestEventsResetEvicted(t *testing.T) {
+	log := &memory.Events{MaxEvents: 2}
+	for range 4 {
+		eventAppend(t, log, "default", "kind", "a")
+	}
+	s := httptest.NewServer(New(Options{Keys: deviceKeys(), EventOptions: EventOptions{Events: log}}))
+	t.Cleanup(s.Close)
+	r := eventStream(t, s, "?since=000000000000000001", "")
+	if f := eventFrame(t, r); f != "event: reset\ndata: {}\n\n" {
+		t.Fatal(f)
+	}
+	for _, sequence := range []string{"000000000000000003", "000000000000000004"} {
+		if f := eventFrame(t, r); !strings.Contains(f, "id: "+sequence) {
+			t.Fatal(f)
+		}
+	}
+	// The last evicted event was read, so nothing is missing.
+	r = eventStream(t, s, "", "000000000000000002")
+	if f := eventFrame(t, r); !strings.Contains(f, "id: 000000000000000003") {
+		t.Fatal(f)
+	}
+}
 func TestEventsCancel(t *testing.T) {
 	done := make(chan struct{})
 	h := New(Options{Keys: deviceKeys()})

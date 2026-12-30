@@ -26,8 +26,8 @@ func TestEventExpiryWithClockRollback(t *testing.T) {
 		remaining []int
 		low       int
 	}{
-		{75, []int{1, 3, 4, 5}, 2}, // Expired holes, below the compaction threshold.
-		{85, []int{1, 3, 5}, 4},    // Compacts; sequence and expiry orders differ.
+		{75, []int{1, 3, 4, 5}, 2}, // Expired holes, behind a live head.
+		{85, []int{1, 3, 5}, 4},    // Sequence and expiry orders differ.
 		{101, []int{5}, 4},
 		{111, nil, 5},
 	} {
@@ -47,13 +47,17 @@ func TestEventExpiryWithClockRollback(t *testing.T) {
 				}
 			}
 		}
-		if s.tenants["a"].low != events[tc.low].Sequence {
+		if s.tenants["a"].low != int64(tc.low+1) {
 			t.Fatal("watermark decreased during out-of-order expiry")
 		}
+		kept := 0
 		for _, e := range s.tenants["a"].items {
-			if e.SpecVersion == "" && (e.Data != nil || e.ID != "") {
-				t.Fatal("expired event retained payload")
+			if e.packed != "" {
+				kept++
 			}
+		}
+		if kept != len(tc.remaining) {
+			t.Fatalf("minute %d: %d payloads retained, want %d", tc.minute, kept, len(tc.remaining))
 		}
 	}
 	last, err := s.Append("a", "notification", "d", nil)

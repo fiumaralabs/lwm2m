@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `event-log-max-events`, `event-log-max-bytes` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -44,6 +44,17 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 `store` selects `memory` (the default), `sqlite:<path>`, or `postgres:<dsn>` for device metadata and operations. PostgreSQL connection strings can contain credentials; protect the configuration file and avoid exposing the DSN in logs or shell history.
 
 Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission requires the matching durable registration store.
+
+### In-memory event log
+
+With the `memory` store, the [event history](API.md#16-events) is held in memory and capped per tenant, in addition to the tenant's `events.retentionDays`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `event-log-max-events` | `100000` | Maximum number of events |
+| `event-log-max-bytes` | `67108864` (64 MiB) | Approximate maximum memory: payloads plus an estimated overhead per event |
+
+Whichever limit is reached first drops the oldest events. Both must be positive, and both are also available as flags. A large fleet can reach them long before the retention ends: at about 1 KB per event, 64 MiB holds roughly 60,000 events. A reader that resumes from a dropped event gets `event: reset`, then the events that are left ([API](API.md#163-server-sent-events)). Raise the limits to keep more history, or use SQLite or PostgreSQL, whose event history is limited by the retention only and ignores these settings.
 
 ## Logging
 
