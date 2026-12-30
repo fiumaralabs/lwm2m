@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
@@ -68,7 +69,45 @@ func RegistrationView(r *server.Registration, awake bool) map[string]any {
 	return registrationView(r, awake)
 }
 
+// contentFormatName returns the native API name of f, or "" when it has none.
+func contentFormatName(f lwm2m.ContentFormat) string {
+	switch f.Canonical() {
+	case lwm2m.FormatText:
+		return "text"
+	case lwm2m.FormatLinkFormat:
+		return "link-format"
+	case lwm2m.FormatOpaque:
+		return "opaque"
+	case lwm2m.FormatCBOR:
+		return "cbor"
+	case lwm2m.FormatSenMLJSON:
+		return "senml-json"
+	case lwm2m.FormatSenMLCBOR:
+		return "senml-cbor"
+	case lwm2m.FormatSenMLETCHJSON:
+		return "senml-etch-json"
+	case lwm2m.FormatSenMLETCHCBOR:
+		return "senml-etch-cbor"
+	case lwm2m.FormatTLV:
+		return "tlv"
+	case lwm2m.FormatOMAJSON:
+		return "oma-json"
+	case lwm2m.FormatLwM2MCBOR:
+		return "lwm2m-cbor"
+	}
+	return ""
+}
+
+// registrationTransport prefers the live session over the registered binding.
+func registrationTransport(r *server.Registration) string {
+	if p := r.Peer(); p != nil {
+		return p.Binding()
+	}
+	return strings.TrimSuffix(r.Binding, "Q")
+}
+
 // registrationView is shared by device summaries and the current-session resource.
+// AppendRegistrationView encodes the same fields for events; keep them in step.
 func registrationView(r *server.Registration, awake bool) map[string]any {
 	objects := make([]map[string]any, 0, len(r.Objects))
 	for _, obj := range r.Objects {
@@ -84,17 +123,12 @@ func registrationView(r *server.Registration, awake bool) map[string]any {
 	}
 	formats := make([]string, 0, len(r.ContentFormats))
 	for _, f := range r.ContentFormats {
-		name := map[string]string{"text/plain": "text", "application/link-format": "link-format", "application/octet-stream": "opaque", "application/cbor": "cbor", "application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/senml-etch+json": "senml-etch-json", "application/senml-etch+cbor": "senml-etch-cbor", "application/vnd.oma.lwm2m+tlv": "tlv", "application/vnd.oma.lwm2m+json": "oma-json", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[f.Canonical().String()]
-		if name != "" {
+		if name := contentFormatName(f); name != "" {
 			formats = append(formats, name)
 		}
 	}
 	reg := map[string]any{"lifetimeSeconds": int64(r.Lifetime / time.Second), "queueMode": r.QueueMode, "rootPath": r.RootPath, "objects": objects, "contentFormats": formats, "awake": awake}
-	transport := strings.TrimSuffix(r.Binding, "Q")
-	if p := r.Peer(); p != nil {
-		transport = p.Binding()
-	}
-	for key, value := range map[string]string{"id": r.ID, "lwm2mVersion": r.Version, "binding": r.Binding, "sms": r.SMS, "transport": transport} {
+	for key, value := range map[string]string{"id": r.ID, "lwm2mVersion": r.Version, "binding": r.Binding, "sms": r.SMS, "transport": registrationTransport(r)} {
 		if value != "" {
 			reg[key] = value
 		}

@@ -25,7 +25,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -359,40 +358,35 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 
 // Expiration is a Deregistered event with ReasonExpired, not a distinct type.
 func registrationEvent(events store.Events, e server.Event) {
-	view := func(r *server.Registration, awake bool) map[string]any {
-		if r == nil {
-			return nil
-		}
-		return apiv1.RegistrationView(r, awake)
-	}
 	var r *server.Registration
 	var kind string
-	var data map[string]any
+	var body []byte
+	var err error
 	switch e := e.(type) {
 	case server.Registered:
-		r, kind = e.Registration, "created"
+		r, kind = e.Registration, "lwm2m.registration.created"
 		// Register and Update mark the session awake before emitting the event.
-		data = map[string]any{"registration": view(r, true), "replaced": view(e.Replaced, false)}
-	case server.Updated:
-		r, kind = e.Registration, "updated"
-		current, previous := view(r, true), view(&e.Previous, true)
-		changed := []string{}
-		for _, key := range []string{"lwm2mVersion", "lifetimeSeconds", "binding", "queueMode", "sms", "profileIds", "rootPath", "objects", "contentFormats", "identity", "transport", "address"} {
-			if !reflect.DeepEqual(current[key], previous[key]) {
-				changed = append(changed, key)
-			}
+		body, err = apiv1.AppendRegistrationView(append(make([]byte, 0, 1024), `{"registration":`...), r, true)
+		if err == nil {
+			body, err = apiv1.AppendRegistrationView(append(body, `,"replaced":`...), e.Replaced, false)
 		}
-		data = map[string]any{"registration": current, "changed": changed}
+		body = append(body, '}')
+	case server.Updated:
+		r, kind = e.Registration, "lwm2m.registration.updated"
+		body, err = apiv1.AppendRegistrationUpdate(make([]byte, 0, 1024), r, &e.Previous)
 	case server.Deregistered:
-		r, kind = e.Registration, "deleted"
-		data = map[string]any{"registration": view(r, false), "reason": e.Reason.String()}
+		r, kind = e.Registration, "lwm2m.registration.deleted"
+		body = append(append(make([]byte, 0, 1024), `{"reason":"`...), e.Reason.String()...)
+		body, err = apiv1.AppendRegistrationView(append(body, `","registration":`...), r, false)
+		body = append(body, '}')
 	default:
 		return
 	}
-	if body, err := json.Marshal(data); err == nil {
-		if _, err := events.Append("default", "lwm2m.registration."+kind, r.Endpoint, body); err != nil {
-			log.Printf("append registration event: %v", err)
-		}
+	if err != nil {
+		return // a time outside years 0 to 9999 has no JSON form
+	}
+	if _, err := events.Append("default", kind, r.Endpoint, body); err != nil {
+		log.Printf("append registration event: %v", err)
 	}
 }
 
