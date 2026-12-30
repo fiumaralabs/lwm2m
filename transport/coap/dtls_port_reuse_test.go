@@ -44,7 +44,7 @@ func TestDTLSNewHandshakeFromSamePort(t *testing.T) {
 				t.Fatal(err)
 			}
 			opts := pskConfig("reuse-id", []byte("0123456789abcdef"))
-			if tc.v13 { // pion has no DTLS 1.3 PSK yet: certificates
+			if tc.v13 { // certificates, the DTLS 1.3 mode /0/x/22 offers
 				opts = with(testclient.X509Config(s.x509Client("reuse"), s.pki.pool, "lwm2m.test", ciphersuite.TLS_AES_128_GCM_SHA256), dtls13...)
 			}
 			if tc.cid {

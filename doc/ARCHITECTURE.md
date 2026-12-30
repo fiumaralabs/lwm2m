@@ -38,7 +38,7 @@ testclient            scriptable reference client, like net/http/httptest
 internal/regparam     Register/Update query parsing (was regparam)
 internal/coapwire     CoAP datagrams over opaque payload transports (SMS, NIDD, LoRaWAN)
 internal/coapws       CoAP over WebSockets framing
-internal/dtlscoap     pion/dtls v4 listener for go-coap: own UDP demux, resumed PSK identity
+internal/dtlscoap     pion/dtls v4 listener for go-coap: own UDP demux, PSK lookup
 internal/vectors      golden test vectors
 
 cmd/lwm2md            server binary
@@ -110,9 +110,8 @@ Revisit if a third CoAP-speaking core appears.
 v3 fork with five LwM2M patches; the owner chose not to carry a forked
 security stack. `internal/dtlscoap` runs its own UDP demux in front of
 `dtls.Server` (a new handshake from an address with a live association,
-RFC 6347 §4.2.8, and CID routing) and restores the PSK identity of resumed
-sessions. RFC 7250 raw public keys and alert 115 need pion changes, so RPK
-is not supported (`server.ErrRPKUnsupported`; SEC-03, SEC-09 and BS-10 in
+RFC 6347 §4.2.8, and CID routing). RFC 7250 raw public keys and alert 115
+need pion changes, so RPK is not supported (`server.ErrRPKUnsupported`; SEC-03, SEC-09 and BS-10 in
 spec/coverage-unsupported.txt) and an unknown PSK identity gets alert 80.
 Both patches are optional and not planned for v1.0. DTLS 1.3 is negotiated
 next to 1.2. Details and the upstream PR branches:

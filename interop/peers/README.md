@@ -39,7 +39,7 @@ Each test starts its own server with UDP, DTLS (CID length 6) and TCP listeners 
 
 ## Results
 
-Last run (2026-10-07, upstream pion/dtls v4.0.0-rc.3): all 29 tests pass at the pins above, with `-race` and no data races.
+Last full run at `cf090a2` (2026-12-30, upstream pion/dtls v4.0.4, [CI run 52739406600](https://github.com/fiumaralabs/lwm2m/actions/runs/52739406600)): all 33 tests pass at the pins above, with `-race` and no data races.
 
 `pass` = exercised and asserted. `unsupported` = the client (or its example build) lacks it, and the cell says how we know. `n/r` = not run here.
 

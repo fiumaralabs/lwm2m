@@ -27,7 +27,7 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 - OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are tested only against this repository's own test client.
 
 **Security**
-- PSK and X.509 over DTLS 1.2, with Connection ID; X.509 over DTLS 1.3 and over TLS on TCP.
+- PSK and X.509 over DTLS 1.2 and 1.3, with Connection ID; X.509 over TLS on TCP.
 - OSCORE, EST and COSE.
 
 **APIs**
@@ -49,10 +49,11 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 
 ### Known limits
 
-- **Little testing on real devices so far.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem firmware 2.0.4) over LTE-M against the public demo server: NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake passed. Bootstrap and firmware pull over Block2 have not been run on hardware yet. Details and open checks are in [#951](https://github.com/fiumaralabs/lwm2m/issues/951).
+- **Little testing on real devices so far.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem firmware 2.0.4) over LTE-M: NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake. Bootstrap and firmware updates are untested on hardware. Details and open checks are in [#951](https://github.com/fiumaralabs/lwm2m/issues/951).
 - **Raw public keys (RPK) are not supported**, because pion/dtls has no RFC 7250. RPK is optional for a 1.2 Server, but 1.1.1 requires it for a Server, and 1.1 and 1.2 require it for a Bootstrap-Server. Those are gaps against the spec (SEC-03, SEC-09, BS-10).
-- **TLS-PSK over TCP is not supported**; TLS over TCP needs certificates ([#952](https://github.com/fiumaralabs/lwm2m/issues/952)).
-- **PSK works over DTLS 1.2 only**, not DTLS 1.3.
+- **TLS over TCP works with certificates only.** PSK over TCP is not supported and not planned, because Go's `crypto/tls` has no PSK ([#952](https://github.com/fiumaralabs/lwm2m/issues/952)). PSK works over DTLS 1.2 and 1.3.
+- **DTLS 1.3 with both a PSK and a certificate:** if the server does not know the PSK identity, the handshake fails instead of falling back to the certificate ([#968](https://github.com/fiumaralabs/lwm2m/issues/968)).
+- **After a failed firmware content read** (for example during a database outage), creating tenants and downloading firmware can hang until `lwm2md` restarts ([#966](https://github.com/fiumaralabs/lwm2m/issues/966)).
 - **DTLS session resumption is off**, with no setting to enable it on the Server and Bootstrap-Server listeners. Clients do a full handshake when they reconnect ([#474](https://github.com/fiumaralabs/lwm2m/issues/474), [#523](https://github.com/fiumaralabs/lwm2m/issues/523)). Connection ID is not affected.
 - **The Leshan-compatible REST API has no authentication** and listens on `:8080` and `:8081` by default. Keep it on a trusted network or disable it with `-http ""` and `-bs-http ""`. `-http ""` also disables `/v1`.
 - **One daemon per database.** Running several nodes together is not supported.
@@ -62,11 +63,12 @@ More limits are in [ROADMAP.md](ROADMAP.md#feature-gaps-and-known-limits-p1).
 
 ### Fixed
 
-- Fix: PostgreSQL admission pool cap (#958)
-- Fix: no panic when PostgreSQL is unreachable (#959)
+- The PostgreSQL admission connection pool is capped at 10 connections; change it with `-admission-postgres-max-conns` ([#958](https://github.com/fiumaralabs/lwm2m/issues/958)).
+- `lwm2md` no longer crashes when PostgreSQL is unreachable. Devices get 5.03 and can retry ([#959](https://github.com/fiumaralabs/lwm2m/issues/959)).
 
 ### Security
 
-- Security: pion/dtls v4.0.4 + v3.1.14, Go 1.26.12 (#960)
+- pion/dtls v4.0.4 and v3.1.14, and Go 1.26.12. The previous pion version did not check the client's Finished message in a DTLS 1.2 handshake ([#960](https://github.com/fiumaralabs/lwm2m/issues/960)).
+- pgx v5.9.2 and golang.org/x/text v0.41.0, which fix GO-2026-5004, GO-2026-5970 and GO-2026-6629 ([#965](https://github.com/fiumaralabs/lwm2m/issues/965)).
 
 [0.1.0]: https://github.com/fiumaralabs/lwm2m/releases/tag/v0.1.0

@@ -77,4 +77,6 @@ Admission is off by default. `admission-url` enables it and requires `store` to 
 
 With PostgreSQL, admission uses its own connection pool. `admission-postgres-max-conns` limits it to `10` connections by default and must be at least `1`; it has no effect with SQLite. When all of them are in use, further work waits for a free connection. The limit covers admission only: the other stores share a separate pool without a limit, so leave room for both under the server's `max_connections`.
 
+Admission has two fixed time limits, with SQLite and PostgreSQL. Both include the wait for a connection. A Register gives up after 30 s and is answered with 5.03, so the device can retry. Recording an uplink receipt gives up after 5 s; the server logs the failure, and a Send can then be answered with 5.03. Missing receipts are reported as [gaps](API.md#uplink-receipt-gaps).
+
 When enabled, Register asks the policy service about each new authenticated identity and rejects it unless the service allows it. Admitted devices and authenticated registrations restored at startup are not asked again and are never disconnected by this setting. See [Appendix D of the API document](API.md#appendix-d-admission-hook).

@@ -8,7 +8,7 @@ Where the project stands and what is left to make it a feature-complete, product
 - **Interop:**
   - The Zephyr LwM2M interop suite passes 66/66, unchanged, against `lwm2md`.
   - Anjay 3.15, Anjay Lite and Wakaama pass in CI (`interop/peers`).
-- **Transports:** CoAP over UDP, DTLS 1.2 (PSK, X.509, CID) and 1.3 (X.509), TCP, TLS over TCP (X.509, incl. TLS 1.3) and WebSockets; MQTT, HTTP, SMS (incl. Secured mode), NIDD and LoRaWAN.
+- **Transports:** CoAP over UDP, DTLS 1.2 and 1.3 (PSK, X.509, CID), TCP, TLS over TCP (X.509 only, incl. TLS 1.3) and WebSockets; MQTT, HTTP, SMS (incl. Secured mode), NIDD and LoRaWAN.
 - **Security:** OSCORE (with Echo and Appendix B.2), EST, COSE.
 - **Other:** gateway objects, access control, FOTA, a Leshan-compatible REST API.
 - **Dependencies:** upstream `pion/dtls/v4` (v4.0.4), no forks.
@@ -23,11 +23,11 @@ The scope is the [v1.0 milestone](https://github.com/fiumaralabs/lwm2m/milestone
 
 | Item | Issue |
 |---|---|
-| **Real devices.** On an nRF9151 DK over LTE-M, NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake passed. Still to do from `interop/REAL-DEVICE.md`: bootstrap, firmware pull over Block2, and packet captures for CID, NAT rebind and session resumption. Turn the passing checks into a repeatable script. | [#951](https://github.com/fiumaralabs/lwm2m/issues/951) |
-| **TLS-PSK over TCP.** Go's crypto/tls has no PSK cipher suites. Compare the options and decide whether to support it. | [#952](https://github.com/fiumaralabs/lwm2m/issues/952) |
-| **ETS 1.1-int-406** (bootstrap and register over TCP with TLS-PSK). Depends on the #952 decision. | [#689](https://github.com/fiumaralabs/lwm2m/issues/689) |
+| **Real devices.** On an nRF9151 DK over LTE-M, NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake passed. Still to do from `interop/REAL-DEVICE.md`: bootstrap and firmware updates (both untested on hardware), CID, NAT rebind and session resumption. Turn the passing checks into a repeatable script. | [#951](https://github.com/fiumaralabs/lwm2m/issues/951) |
 | **DTLS session resumption**, opt-in, with a durable store so clients can resume after a restart. | [#474](https://github.com/fiumaralabs/lwm2m/issues/474), [#523](https://github.com/fiumaralabs/lwm2m/issues/523) |
-| **pion/dtls: store a session only after a completed handshake**, so resumption can rely on the store. | [#503](https://github.com/fiumaralabs/lwm2m/issues/503) |
+| **DTLS 1.3:** fall back to certificate authentication when an offered PSK identity is unknown. | [#968](https://github.com/fiumaralabs/lwm2m/issues/968) |
+| **Admission pool:** reserve capacity for uplink receipts, and test a retry after a timeout during the commit. | [#967](https://github.com/fiumaralabs/lwm2m/issues/967) |
+| **Firmware content:** release the usage lock after a failed read. | [#966](https://github.com/fiumaralabs/lwm2m/issues/966) |
 
 ---
 
@@ -64,7 +64,7 @@ These limits apply to the current code.
 
 **Security and transports**
 - The Leshan API supports OSCORE-only security information when an OSCORE credential store is configured. Mixed TLS and OSCORE writes are rejected because there is no cross-store atomic write contract.
-- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`). TLS-PSK is decided in v1.0 (#952).
+- TLS over TCP supports certificates only, because Go's crypto/tls has no TLS-PSK or raw public keys (`transport/coap/tcp.go:58`). PSK over TCP is not planned ([#952](https://github.com/fiumaralabs/lwm2m/issues/952)), so ETS 1.1-int-406 ([#689](https://github.com/fiumaralabs/lwm2m/issues/689)) stays open. PSK works over DTLS 1.2 and 1.3.
 - PSK pattern checks reject obvious weak credentials but cannot establish entropy (`security/psk.go:5`).
 - SMS Secured-mode counters default to memory; applications must explicitly configure a durable counter store to retain replay protection across restarts (`transport/sms/securedpacket.go:90`).
 

@@ -1,9 +1,14 @@
 # nRF91 real-device test plan
 
-**UNTESTED on hardware.** This is a proposed procedure, not an interoperability
-claim. Keep this status until a run record with the results below exists. A
-simulated-client run only tests the checker, not the modem, board, firmware,
-DTLS, carrier, power behavior, or FOTA.
+**Hardware status.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem
+firmware 2.0.4) over LTE-M: NoSec and DTLS-PSK registration, Observe/Notify and
+queue-mode wake. Bootstrap and firmware updates are untested on hardware. See
+[#951](https://github.com/fiumaralabs/lwm2m/issues/951) for the results.
+
+Those checks ran against the public demo server, not with the procedure and
+script below, which have no hardware run record yet. A simulated-client run only
+tests the checker, not the modem, board, firmware, DTLS, carrier, power
+behavior, or FOTA.
 
 ## Test setup
 
@@ -85,4 +90,4 @@ command configuration (without credentials). Record PASS/FAIL/SKIP separately
 for registration, read, write and readback, execute, observation establishment,
 notification, cancellation and each FOTA stage. Include redacted logs or event
 IDs, firmware hash and observed version. Explain unsupported checks and attach
-failure details. Do not change the UNTESTED status based on a simulated run.
+failure details. Do not change the hardware status based on a simulated run.

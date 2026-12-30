@@ -105,8 +105,12 @@ Harness issues, not server issues:
   `test_blockwise_3` restores `format` from the loop variable.
 - README typo upstream: the DTLS bootstrap port is 5784, not 5684.
 
-After the move to upstream pion/dtls v4.0.0-rc.3 (2026-10-07, same
-platform): two full runs had 63/66 and 62/66 passing, with different
+Last full run at `cf090a2` (2026-12-30, upstream pion/dtls v4.0.4, amd64,
+[CI run 52739449339](https://github.com/fiumaralabs/lwm2m/actions/runs/52739449339)):
+66/66 pass in 436 s.
+
+Earlier, after the move to upstream pion/dtls v4.0.0-rc.3 (2026-10-07,
+aarch64 on colima): two full runs had 63/66 and 62/66 passing, with different
 tests failing each time (int_309, int_310, attribute_less_than; then
 int_301, int_308, int_309, int_105), all waiting on a notification or a
 DUT log line. In both runs lwm2md received nothing from the DUT for
