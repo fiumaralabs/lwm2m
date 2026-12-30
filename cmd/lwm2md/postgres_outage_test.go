@@ -75,7 +75,19 @@ func (p *databaseProxy) setDown(down bool) {
 	}
 }
 
-func TestPostgresOutageKeepsDaemonRunning(t *testing.T) {
+// outageDaemon is a running lwm2md whose PostgreSQL connection can be cut.
+type outageDaemon struct {
+	proxy              *databaseProxy
+	httpAddr, coapAddr string
+	client             *http.Client
+	exited             chan struct{}
+	stop               func()
+	logs               *bytes.Buffer // Read only after stop.
+	password           string
+}
+
+func startOutageDaemon(t *testing.T, args ...string) *outageDaemon {
+	t.Helper()
 	dsn := os.Getenv("LWM2M_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("LWM2M_POSTGRES_TEST_DSN not set")
@@ -88,44 +100,56 @@ func TestPostgresOutageKeepsDaemonRunning(t *testing.T) {
 	if u.Port() == "" {
 		target = net.JoinHostPort(u.Hostname(), "5432")
 	}
-	proxy := newDatabaseProxy(t, target)
-	u.Host = proxy.Addr().String()
-	const secret = "outage-test-password"
+	d := &outageDaemon{proxy: newDatabaseProxy(t, target), httpAddr: freeTCPAddr(t), coapAddr: freeUDPAddr(t),
+		client: &http.Client{Timeout: 5 * time.Second}, exited: make(chan struct{}), logs: &bytes.Buffer{}}
+	u.Host = d.proxy.Addr().String()
 	if _, set := u.User.Password(); !set { // Trust authentication ignores it.
-		u.User = url.UserPassword(u.User.Username(), secret)
+		u.User = url.UserPassword(u.User.Username(), "outage-test-password")
 	}
-	password, _ := u.User.Password()
+	d.password, _ = u.User.Password()
 
 	binary := filepath.Join(t.TempDir(), "lwm2md")
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
-	httpAddr, coapAddr := freeTCPAddr(t), freeUDPAddr(t)
-	var logs bytes.Buffer
-	cmd := exec.Command(binary, "-store=postgres:"+u.String(), "-registration-store=postgres", "-http="+httpAddr, "-coap="+coapAddr, "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
-	cmd.Stdout, cmd.Stderr = &logs, &logs
+	cmd := exec.Command(binary, append([]string{"-store=postgres:" + u.String(), "-registration-store=postgres", "-http=" + d.httpAddr, "-coap=" + d.coapAddr, "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http="}, args...)...)
+	cmd.Stdout, cmd.Stderr = d.logs, d.logs
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan struct{})
-	go func() { _ = cmd.Wait(); close(exited) }()
-	stop := func() { _ = cmd.Process.Kill(); <-exited }
-	t.Cleanup(stop)
-	client := &http.Client{Timeout: 5 * time.Second}
-	defer client.CloseIdleConnections()
-	status := func(path string) int {
-		res, err := client.Get("http://" + httpAddr + path)
-		if err != nil {
-			return 0
-		}
-		res.Body.Close()
-		return res.StatusCode
-	}
-	for deadline := time.Now().Add(10 * time.Second); status("/readyz") != http.StatusOK; time.Sleep(20 * time.Millisecond) {
+	go func() { _ = cmd.Wait(); close(d.exited) }()
+	d.stop = func() { _ = cmd.Process.Kill(); <-d.exited }
+	t.Cleanup(d.stop)
+	t.Cleanup(d.client.CloseIdleConnections)
+	for deadline := time.Now().Add(10 * time.Second); d.status("/readyz") != http.StatusOK; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("daemon did not become ready; output withheld to protect DSN")
 		}
 	}
+	return d
+}
+
+func (d *outageDaemon) status(path string) int {
+	res, err := d.client.Get("http://" + d.httpAddr + path)
+	if err != nil {
+		return 0
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+func (d *outageDaemon) running() bool {
+	select {
+	case <-d.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+func TestPostgresOutageKeepsDaemonRunning(t *testing.T) {
+	d := startOutageDaemon(t)
+	proxy, coapAddr, status := d.proxy, d.coapAddr, d.status
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -159,10 +183,8 @@ func TestPostgresOutageKeepsDaemonRunning(t *testing.T) {
 	if got := status("/api/clients"); got != http.StatusServiceUnavailable {
 		t.Fatalf("client list during outage = %d, want 503", got)
 	}
-	select {
-	case <-exited:
+	if !d.running() {
 		t.Fatal("daemon exited during the outage")
-	default:
 	}
 
 	proxy.setDown(false)
@@ -170,8 +192,8 @@ func TestPostgresOutageKeepsDaemonRunning(t *testing.T) {
 	want("register after recovery", codes.Created, res, err)
 	res, err = known.Update(ctx, nil, nil)
 	want("update after recovery", codes.Changed, res, err)
-	stop()
-	if strings.Contains(logs.String(), password) {
+	d.stop()
+	if strings.Contains(d.logs.String(), d.password) {
 		t.Fatal("daemon logged the DSN password")
 	}
 }

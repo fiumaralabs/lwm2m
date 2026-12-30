@@ -69,6 +69,8 @@ func NewFileServer() *FileServer {
 // once per idle window. A fresh download within that window can be undercounted
 // because it cannot be distinguished from a retransmission. Expiry or server
 // restart loses the window, so later retransmissions can be counted again.
+// Owners may implement FirmwareOwnerChecked(id string) (tenant string, ok bool,
+// err error) to report a failed read; that block is then answered with 5.03.
 func (f *FileServer) SetDeliveryMeter(owners any, add func(tenant, day string, bytes int64), idle ...time.Duration) {
 	timeout := 10 * time.Minute
 	if len(idle) > 0 && idle[0] > 0 {
@@ -208,7 +210,11 @@ func (f *FileServer) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	if f.meter != nil && w.Conn().RemoteAddr() != nil {
-		f.meter.record("/"+strings.Trim(path, "/"), w.Conn().RemoteAddr().String(), off, end)
+		if err := f.meter.record("/"+strings.Trim(path, "/"), w.Conn().RemoteAddr().String(), off, end); err != nil {
+			// The empty reader replaces the image block set above; nil would keep it.
+			_ = w.SetResponse(codes.ServiceUnavailable, message.TextPlain, bytes.NewReader(nil))
+			return
+		}
 	}
 	resp := w.Message()
 	resp.SetOptionBytes(message.ETag, etag)

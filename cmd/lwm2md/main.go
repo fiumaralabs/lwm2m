@@ -798,7 +798,7 @@ func main() {
 			return data, total, etag, ok
 		}
 		if delivery, ok := info.firmware.(apiv1.FirmwareDeliveryStore); ok {
-			fs.SetDeliveryMeter(info.firmware, func(tenant, day string, bytes int64) {
+			fs.SetDeliveryMeter(guardedFirmwareOwners{info.firmware}, func(tenant, day string, bytes int64) {
 				if err := catchStorePanic(func() { delivery.AddFirmwareDelivery(tenant, day, bytes) }); err != nil {
 					log.Printf("firmware delivery usage: %v", err)
 				}
