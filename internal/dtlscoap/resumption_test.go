@@ -1,11 +1,10 @@
 package dtlscoap
 
 import (
+	"bytes"
 	"context"
-	"crypto/x509"
 	"net"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,8 +68,8 @@ func TestCertificateOnlyListenerResumes(t *testing.T) {
 	}()
 	addr := l.Addr().(*net.UDPAddr)
 	sessions := &testSessions{m: make(map[string]dtls.Session)}
-	var verified atomic.Int32
-	opts := []dtls.ClientOption{dtls.WithInsecureSkipVerify(true), dtls.WithMaxVersion(protocol.Version1_2), dtls.WithSessionStore(sessions), dtls.WithVerifyPeerCertificate(func(_ [][]byte, _ [][]*x509.Certificate) error { verified.Add(1); return nil })}
+	var sessionIDs [2][]byte
+	opts := []dtls.ClientOption{dtls.WithInsecureSkipVerify(true), dtls.WithMaxVersion(protocol.Version1_2), dtls.WithSessionStore(sessions)}
 	for i := 0; i < 2; i++ {
 		c, err := dtls.Dial("udp", addr, opts...)
 		if err != nil {
@@ -82,6 +81,8 @@ func TestCertificateOnlyListenerResumes(t *testing.T) {
 		if err = <-errs; err != nil {
 			t.Fatal(err)
 		}
+		st, _ := c.ConnectionState()
+		sessionIDs[i] = st.SessionID
 		_ = c.Close()
 	}
 	serverSessions.mu.Lock()
@@ -90,7 +91,7 @@ func TestCertificateOnlyListenerResumes(t *testing.T) {
 	if stored == 0 {
 		t.Fatal("caller-supplied server session store was not used")
 	}
-	if got := verified.Load(); got != 1 {
-		t.Fatalf("certificate verified %d times; want one full handshake then resumption", got)
+	if len(sessionIDs[0]) == 0 || !bytes.Equal(sessionIDs[0], sessionIDs[1]) {
+		t.Fatalf("session IDs %x, %x; want one full handshake then resumption", sessionIDs[0], sessionIDs[1])
 	}
 }

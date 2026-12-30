@@ -1,6 +1,7 @@
 package coap
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -59,6 +60,7 @@ func TestMixedListenerCertificateFullHandshake(t *testing.T) {
 	opts := append(testclient.X509Config(clientCert, p.pool, "lwm2m.test"), dtls.WithMaxVersion(protocol.Version1_2), dtls.WithSessionStore(sessions), dtls.WithVerifyPeerCertificate(func(_ [][]byte, _ [][]*x509.Certificate) error { verified.Add(1); return nil }))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	var sessionIDs [2][]byte
 	for i := 0; i < 2; i++ {
 		c, err := dtls.Dial("udp", remote, opts...)
 		if err != nil {
@@ -68,6 +70,8 @@ func TestMixedListenerCertificateFullHandshake(t *testing.T) {
 			_ = c.Close()
 			t.Fatal(err)
 		}
+		st, _ := c.ConnectionState()
+		sessionIDs[i] = st.SessionID
 		// A response confirms the server has completed its handshake before
 		// the next connection attempts to resume the client session.
 		if _, err := c.Write([]byte{0x40, 0x01, 0x00, 0x01}); err != nil {
@@ -88,6 +92,11 @@ func TestMixedListenerCertificateFullHandshake(t *testing.T) {
 	}
 	if got := serverStore.writes.Load(); got != 0 {
 		t.Fatalf("ignored server store received %d writes", got)
+	}
+	// pion also verifies the cached certificate before it offers a session, so
+	// the count below alone does not tell a resumption from a full handshake.
+	if len(sessionIDs[1]) > 0 && bytes.Equal(sessionIDs[0], sessionIDs[1]) {
+		t.Fatalf("the second connection resumed session %x", sessionIDs[1])
 	}
 	if got := verified.Load(); got != 2 {
 		t.Fatalf("certificate verified %d times; want a full handshake on each connection", got)

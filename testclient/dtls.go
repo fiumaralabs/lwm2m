@@ -60,8 +60,7 @@ func PSKConfig(identity string, key []byte, suites ...ciphersuite.ID) []piondtls
 		suites = []ciphersuite.ID{ciphersuite.TLS_PSK_WITH_AES_128_CCM_8}
 	}
 	return []piondtls.ClientOption{
-		piondtls.WithPSK(func([]byte) ([]byte, error) { return key, nil }),
-		piondtls.WithPSKIdentityHint([]byte(identity)),
+		dtlscoap.WithClientPSK([]byte(identity), key),
 		piondtls.WithCipherSuites(suites...),
 	}
 }

@@ -1,4 +1,4 @@
-ARG GO_IMAGE=golang:1.26.5-alpine
+ARG GO_IMAGE=golang:1.26.12-alpine
 ARG ALPINE_IMAGE=alpine:3.22
 
 FROM ${GO_IMAGE} AS build
