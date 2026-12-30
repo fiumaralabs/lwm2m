@@ -103,7 +103,10 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	defer finishUplink()
 	done, completion := s.completion(m)
 	defer done()
-	reg, ok := s.registrationForPeer(peer)
+	reg, ok, err := s.registrationForPeer(peer)
+	if err != nil {
+		return replyCode(codes.ServiceUnavailable)
+	}
 	if !ok {
 		return replyCode(codes.BadRequest) // Send from an unregistered client
 	}
@@ -219,14 +222,15 @@ func sendTargetRegistered(reg *Registration, p lwm2m.Path) bool {
 // registrationForPeer finds the registration speaking on peer: the one
 // bound to this session, else the one with the same authenticated
 // identity (or, for NoSec, the same address).
-func (s *Server) registrationForPeer(peer Peer) (*Registration, bool) {
+func (s *Server) registrationForPeer(peer Peer) (*Registration, bool, error) {
 	id := peer.Identity()
-	for _, r := range s.store.All() {
+	regs, err := s.registrations().AllChecked()
+	for _, r := range regs {
 		if r.peer == peer || r.Identity.Equal(id) {
-			return r, true
+			return r, true, nil
 		}
 	}
-	return nil, false
+	return nil, false, err
 }
 
 func (s *Server) rememberFormat(reg *Registration, cf lwm2m.ContentFormat, single bool) {

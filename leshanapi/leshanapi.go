@@ -174,7 +174,11 @@ func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
 			textError(w, http.StatusMethodNotAllowed, "")
 			return
 		}
-		regs := srv.Store().All()
+		regs, err := server.Checked(srv.Store()).AllChecked()
+		if err != nil {
+			textError(w, http.StatusServiceUnavailable, "registration store unavailable")
+			return
+		}
 		slices.SortFunc(regs, func(x, y *server.Registration) int { return strings.Compare(x.Endpoint, y.Endpoint) })
 		out := make([]registrationJSON, 0, len(regs))
 		for _, reg := range regs {
@@ -184,7 +188,11 @@ func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ep := segs[0]
-	reg, ok := srv.Store().ByEndpoint(ep)
+	reg, ok, err := server.Checked(srv.Store()).ByEndpointChecked(ep)
+	if err != nil {
+		textError(w, http.StatusServiceUnavailable, "registration store unavailable")
+		return
+	}
 	if !ok {
 		status := http.StatusBadRequest
 		if r.Method == http.MethodGet && len(segs) == 1 {
@@ -196,7 +204,6 @@ func (a *API) serveClients(w http.ResponseWriter, r *http.Request) {
 	last := segs[len(segs)-1]
 	composite := len(segs) >= 2 && segs[1] == "composite"
 	var c *call
-	var err error
 	switch r.Method {
 	case http.MethodGet:
 		switch {

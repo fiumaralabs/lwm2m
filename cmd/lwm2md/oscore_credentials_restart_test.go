@@ -138,7 +138,7 @@ func TestOSCORECredentialsSIGKILLRestart(t *testing.T) {
 	plainCtx, plainCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	plainResult, plainErr := plain.Register(plainCtx)
 	plainCancel()
-	if plainErr != nil || plainResult.Code != codes.Unauthorized {
+	if plainErr != nil || plainResult.Code != codes.ServiceUnavailable {
 		t.Fatalf("unprotected register during credential store failure: %v %v", plainResult, plainErr)
 	}
 	if _, err := db.Exec("ALTER TABLE oscore_credentials_hidden RENAME TO oscore_credentials"); err != nil {

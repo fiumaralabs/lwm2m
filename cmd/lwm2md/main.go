@@ -722,6 +722,15 @@ func main() {
 		close(recoveryDone)
 	}
 	runnerDone := make(chan struct{})
+	tick := func() {
+		var tickErr error
+		if err := catchStorePanic(func() { tickErr = runner.Tick(ctx) }); err != nil {
+			tickErr = err
+		}
+		if tickErr != nil && ctx.Err() == nil {
+			log.Printf("job runner: %v", tickErr)
+		}
+	}
 	go func() {
 		defer close(runnerDone)
 		ticker := time.NewTicker(*jobInterval)
@@ -731,13 +740,9 @@ func main() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("job runner: %v", err)
-				}
+				tick()
 			case <-wakeRunner:
-				if err := runner.Tick(ctx); err != nil && ctx.Err() == nil {
-					log.Printf("job runner: %v", err)
-				}
+				tick()
 			}
 		}
 	}()
@@ -770,7 +775,7 @@ func main() {
 	if fwUDPEnabled || fwDTLSEnabled {
 		fs := fota.NewFileServer()
 		defer fs.Close()
-		fs.ReservedContent = func(path string, offset, length int64) ([]byte, int64, []byte, bool) {
+		reserved := func(path string, offset, length int64) ([]byte, int64, []byte, bool) {
 			tenant, ok := firmwareowner.Lookup(info.firmware, path)
 			if !ok {
 				return nil, 0, nil, false
@@ -786,8 +791,18 @@ func main() {
 			}
 			return data, total, etag[:8], true
 		}
+		fs.ReservedContent = func(path string, offset, length int64) (data []byte, total int64, etag []byte, ok bool) {
+			if err := catchStorePanic(func() { data, total, etag, ok = reserved(path, offset, length) }); err != nil {
+				log.Printf("firmware pull: %v", err)
+			}
+			return data, total, etag, ok
+		}
 		if delivery, ok := info.firmware.(apiv1.FirmwareDeliveryStore); ok {
-			fs.SetDeliveryMeter(info.firmware, delivery.AddFirmwareDelivery)
+			fs.SetDeliveryMeter(guardedFirmwareOwners{info.firmware}, func(tenant, day string, bytes int64) {
+				if err := catchStorePanic(func() { delivery.AddFirmwareDelivery(tenant, day, bytes) }); err != nil {
+					log.Printf("firmware delivery usage: %v", err)
+				}
+			})
 		}
 		if *fwDir != "" {
 			entries, err := os.ReadDir(*fwDir)
@@ -849,7 +864,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("%s %s: %v", name, addr, err)
 		}
-		hs := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		hs := &http.Server{Addr: addr, Handler: storeFailureHandler(h), ReadHeaderTimeout: 10 * time.Second,
 			BaseContext: func(net.Listener) context.Context { return ctx }}
 		servers = append(servers, hs)
 		go func() {
