@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -90,6 +91,41 @@ func TestEventsLiveTenant(t *testing.T) {
 	e := eventAppend(t, log, "default", "device.created", "a")
 	if f := eventFrame(t, r); !strings.Contains(f, "id: "+e.Sequence+"\nevent: device.created\n") || strings.Contains(f, "secret") {
 		t.Fatal(f)
+	}
+}
+
+// A client that disconnects while events are appended resumes without gaps.
+func TestEventsResumeMidStream(t *testing.T) {
+	const total, before = 150, 20
+	log := &memory.Events{}
+	s := httptest.NewServer(New(Options{Keys: deviceKeys(), EventOptions: EventOptions{Events: log}}))
+	t.Cleanup(s.Close)
+	appended := make(chan error, 1)
+	go func() {
+		for range total {
+			if _, err := log.Append("default", "device.updated", "a", json.RawMessage(`{}`)); err != nil {
+				appended <- err
+				return
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+		appended <- nil
+	}()
+	last := ""
+	read := func(r *bufio.Reader, from, to int) {
+		t.Helper()
+		for i := from; i <= to; i++ {
+			last = fmt.Sprintf("%018d", i)
+			if f := eventFrame(t, r); !strings.HasPrefix(f, "id: "+last+"\n") {
+				t.Fatalf("got %q, want event %s", f, last)
+			}
+		}
+	}
+	read(eventStream(t, s, "", ""), 1, before)
+	s.CloseClientConnections()
+	read(eventStream(t, s, "", last), before+1, total)
+	if err := <-appended; err != nil {
+		t.Fatal(err)
 	}
 }
 
