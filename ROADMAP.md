@@ -53,7 +53,7 @@ Pion's contribution policy applies: the submitter reviews and explains the code 
 
 - **P1: more real devices.** Beyond the nRF91 DK in v1.0: a Zephyr+mbedTLS board and other modems, as a recurring test.
 - **P1: full OMA ETS automation.** `spec/ets-1.2.md` lists 155 ETS INT 1.2 cases; the Zephyr suite automates 60. Script the rest with `testclient` as the peer, starting with the 1.2-only cases (Profile ID int-110/111, Bootstrap-Pack int-11/12, attributes in Observe int-312/313, Discover depth int-264/266) and the multi-server cases. Needs ETS fixtures: a test CA, DNS names and a second server instance.
-- **P1: interop for transports with no open-source peer.** OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are proven only against our own `testclient`. Track commercial or new clients (Anjay commercial OSCORE/EST, modem LwM2M clients, LoRaWAN network servers) and run them when available, for example at an OMA TestFest.
+- **P1: interop for transports with no open-source peer.** OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are proven only against our own `testclient`. So are TLS over TCP and WebSockets, which `interop/peers` does not cover. Track commercial or new clients (Anjay commercial OSCORE/EST, modem LwM2M clients, LoRaWAN network servers) and run them when available, for example at an OMA TestFest.
 - **P2: peer gaps.**
   - Wakaama's LwM2M 1.0 example fails to compile at the pinned commit; 1.0 is covered by Anjay `-V 1.0` instead.
 - **P2: Zephyr interop on the local colima VM is flaky under load** (CI is 66/66). Make local runs robust by giving the VM more CPU or pinning the DUT.
@@ -76,6 +76,7 @@ These limits apply to the current code.
 - OBS-04: the client restarting its notification timer cannot be seen from the server; it stays partly proven by design (`spec/standards-1.2.md:199`, `server/observe_test.go:26`).
 
 **Bootstrap**
+- In `lwm2md`, Bootstrap-Server PSKs are kept in memory and lost on restart, even with `-store`. Credentials set through `/v1/devices/{ep}/bootstrap/credentials` are stored but not used by the Bootstrap-Server (`cmd/lwm2md/main.go` passes no security store to `bootstrap.New`).
 - Bootstrap-Finish 4.06 is reported by default. An optional corrective callback can use Bootstrap-Discover to supply deletes and writes, followed by a bounded Finish retry (`bootstrap.Config.CorrectFinish`).
 - LwM2M 1.0-style server-initiated bootstrap is available through `bootstrap.Server.StartServerInitiated` with an application-supplied live peer. Client support and reachability are required.
 - If Bootstrap-Discover is unsupported, ACL account checks against existing client accounts are skipped with a warning (`bootstrap/session.go:98`).

@@ -24,7 +24,7 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 **Transports**
 - In `lwm2md`: CoAP over UDP, DTLS 1.2 and 1.3, plain TCP, and MQTT.
 - As Go packages only, without an `lwm2md` setting: TLS over TCP, WebSockets, HTTP, SMS, NIDD and LoRaWAN.
-- OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are tested only against this repository's own test client.
+- TLS over TCP, WebSockets, OSCORE, EST, DTLS 1.3, MQTT, HTTP, SMS, NIDD, LoRaWAN and the gateway objects are tested only against this repository's own test client.
 
 **Security**
 - PSK and X.509 over DTLS 1.2 and 1.3, with Connection ID; X.509 over TLS on TCP.
@@ -45,7 +45,7 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 - **Durable storage.** Set `-store` for devices and operations. Registrations also need `-registration-store`; they stay in memory otherwise.
 - **Admission hook.** `-admission-url` asks an external HTTPS service before a new authenticated device may register. It needs SQLite or PostgreSQL for both stores.
 - **CoAP over TCP** (`-tcp`), **MQTT** (`-mqtt-broker`), **firmware file server** (`-fw-dir`) and **JWT** (`-jwt-*`).
-- **Native API access.** Without `-api-keys` or JWT, `/v1` denies all requests.
+- **Native API access.** `/v1` needs an API key or a JWT; only `/v1/openapi.json` is public. With the default memory store and neither `-api-keys` nor JWT configured, nobody has access. With SQLite or PostgreSQL, keys created through `/v1/api-keys` are stored in the database and keep working after a restart, also without `-api-keys`. To close access, revoke them with `DELETE /v1/api-keys/{id}`.
 
 ### Known limits
 
@@ -56,6 +56,8 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 - **After a failed firmware content read** (for example during a database outage), creating tenants and downloading firmware can hang until `lwm2md` restarts ([#966](https://github.com/fiumaralabs/lwm2m/issues/966)).
 - **DTLS session resumption is off**, with no setting to enable it on the Server and Bootstrap-Server listeners. Clients do a full handshake when they reconnect ([#474](https://github.com/fiumaralabs/lwm2m/issues/474), [#523](https://github.com/fiumaralabs/lwm2m/issues/523)). Connection ID is not affected.
 - **The Leshan-compatible REST API has no authentication** and listens on `:8080` and `:8081` by default. Keep it on a trusted network or disable it with `-http ""` and `-bs-http ""`. `-http ""` also disables `/v1`.
+- **Bootstrap-Server PSKs are lost on restart**, even with `-store`. Set them again through the bootstrap REST API (`:8081`) after each restart. Credentials set through `/v1/devices/{ep}/bootstrap/credentials` are stored, but the Bootstrap-Server does not use them.
+- **`lwm2md` exits if PostgreSQL is unreachable at startup.** A running daemon survives outages.
 - **One daemon per database.** Running several nodes together is not supported.
 - `lwm2md backup` works with SQLite only; use `pg_dump` for PostgreSQL.
 
@@ -64,7 +66,7 @@ More limits are in [ROADMAP.md](ROADMAP.md#feature-gaps-and-known-limits-p1).
 ### Fixed
 
 - The PostgreSQL admission connection pool is capped at 10 connections; change it with `-admission-postgres-max-conns` ([#958](https://github.com/fiumaralabs/lwm2m/issues/958)).
-- `lwm2md` no longer crashes when PostgreSQL is unreachable. Devices get 5.03 and can retry ([#959](https://github.com/fiumaralabs/lwm2m/issues/959)).
+- A running `lwm2md` no longer crashes when PostgreSQL becomes unreachable. Devices get 5.03 and can retry ([#959](https://github.com/fiumaralabs/lwm2m/issues/959)).
 
 ### Security
 

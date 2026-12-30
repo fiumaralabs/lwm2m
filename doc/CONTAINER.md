@@ -18,8 +18,10 @@ UID 10001, including space for SQLite journal files. Keep the volume when
 removing or replacing a container. Without `-store sqlite:/data/devices.db`,
 the default store is in memory and is lost on restart.
 
-The native `/v1` API denies requests unless `-api-keys` points to a readable
-key file. Mount that file read-only, for example with
+The native `/v1` API needs an API key or a JWT. To set the first API key, point
+`-api-keys` to a readable key file. With `-store sqlite:...` as above, keys
+created later through `/v1/api-keys` are stored in the database and keep working
+without that flag until you revoke them. Mount the key file read-only, for example with
 `--mount type=bind,src=/absolute/path/to/keys,dst=/run/keys,readonly`, and add
 `-api-keys /run/keys` after the image name. See [API.md](API.md) for the
 key format and scopes. Do not bake credentials into an image. Limit access to

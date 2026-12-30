@@ -686,7 +686,7 @@ The config is validated on `PUT` (422 with field errors): short server IDs and i
 
 ### 10.2 Bootstrap credentials
 
-`PUT/GET/DELETE /v1/devices/{ep}/bootstrap/credentials`, same body as §9.1: the credential the device uses towards the Bootstrap-Server. This is usually the factory credential.
+`PUT/GET/DELETE /v1/devices/{ep}/bootstrap/credentials`, same body as §9.1: the credential the device uses towards the Bootstrap-Server. This is usually the factory credential. In `lwm2md` these credentials are stored, but the Bootstrap-Server does not use them yet: set its PSKs through the bootstrap REST API (`:8081`), again after each restart.
 
 ### 10.3 Bootstrap sessions
 
