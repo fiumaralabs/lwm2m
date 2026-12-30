@@ -131,14 +131,23 @@ func (q *queues) run(ctx context.Context, reg *Registration, fn func(context.Con
 	}
 }
 
+// registered returns ErrQueueDropped once registration id has ended.
+func (q *queues) registered(id string) error {
+	_, ok, err := q.s.registrations().ByIDChecked(id)
+	if err == nil && !ok {
+		return ErrQueueDropped
+	}
+	return err
+}
+
 // runOnce is run for one registration. A non-nil registration means reg was
 // replaced before fn ran: retry on it.
 func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context.Context, *Registration) error) (*Registration, error) {
 	if !reg.QueueMode {
 		if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
 			cq := q.get(reg.ID)
-			if _, ok := q.s.store.ByID(id); !ok {
-				return nil, ErrQueueDropped
+			if err := q.registered(id); err != nil {
+				return nil, err
 			}
 			return nil, cq.runBound(ctx, reg, fn)
 		}
@@ -147,8 +156,8 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context
 	cq := q.get(reg.ID)
 	var ended <-chan struct{}
 	if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
-		if _, ok := q.s.store.ByID(id); !ok {
-			return nil, ErrQueueDropped
+		if err := q.registered(id); err != nil {
+			return nil, err
 		}
 		ended = cq.ended
 	}
@@ -169,7 +178,12 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context
 			if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
 				return nil, ErrQueueDropped
 			}
-			if next, ok := q.s.store.ByID(moved); ok && moved != "" {
+			if moved == "" {
+				return nil, ErrQueueDropped
+			}
+			if next, ok, err := q.s.registrations().ByIDChecked(moved); err != nil {
+				return nil, err
+			} else if ok {
 				return next, nil
 			}
 			return nil, ErrQueueDropped
@@ -187,11 +201,13 @@ func (q *queues) runOnce(ctx context.Context, reg *Registration, fn func(context
 			return nil, ctx.Err()
 		}
 	}
-	cur, ok := q.s.store.ByID(reg.ID)
+	cur, ok, err := q.s.registrations().ByIDChecked(reg.ID)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, ErrQueueDropped
 	}
-	var err error
 	if id, _ := ctx.Value(registrationContextKey{}).(string); id != "" {
 		err = cq.runBound(ctx, cur, fn)
 	} else {

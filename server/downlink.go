@@ -60,7 +60,10 @@ type request struct {
 
 // lookup returns the registration of ep.
 func (s *Server) lookup(ep string) (*Registration, error) {
-	r, ok := s.store.ByEndpoint(ep)
+	r, ok, err := s.registrations().ByEndpointChecked(ep)
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, ErrNotRegistered
 	}

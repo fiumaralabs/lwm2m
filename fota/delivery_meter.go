@@ -29,10 +29,15 @@ func newDeliveryMeter(owners any, add func(string, string, int64), now func() ti
 	return &deliveryMeter{owners: owners, add: add, now: now, idle: idle, progress: make(map[deliveryKey]deliveryProgress)}
 }
 
-func (m *deliveryMeter) record(path, peer string, start, end int64) {
-	tenant, ok := firmwareowner.Lookup(m.owners, path)
+// record counts a delivered range.
+// An error means the owner could not be read and nothing was counted.
+func (m *deliveryMeter) record(path, peer string, start, end int64) error {
+	tenant, ok, err := firmwareowner.LookupChecked(m.owners, path)
+	if err != nil {
+		return err
+	}
 	if !ok || end <= start {
-		return
+		return nil
 	}
 	now := m.now()
 	key := deliveryKey{tenant, path, peer}
@@ -76,4 +81,5 @@ func (m *deliveryMeter) record(path, peer string, start, end int64) {
 	if n > 0 {
 		m.add(tenant, now.UTC().Format(time.DateOnly), n)
 	}
+	return nil
 }

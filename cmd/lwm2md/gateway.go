@@ -20,7 +20,10 @@ func (g daemonGateway) ReadGateway(ctx context.Context, tenant, endpoint string)
 	if tenant != g.tenant {
 		return nil, nil, fmt.Errorf("registration belongs to another tenant")
 	}
-	reg, ok := g.server.Store().ByEndpoint(endpoint)
+	reg, ok, err := server.Checked(g.server.Store()).ByEndpointChecked(endpoint)
+	if err != nil {
+		return nil, nil, err
+	}
 	if !ok {
 		return nil, nil, server.ErrNotRegistered
 	}

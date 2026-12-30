@@ -115,18 +115,17 @@ func (si SecurityInfo) Matches(id Identity) bool {
 
 // endpointFromIdentity derives the endpoint name when the client omits ep
 // (REG-02): the PSK identity's endpoint, or the certificate CN.
-func endpointFromIdentity(store SecurityStore, id Identity) (string, bool) {
+func endpointFromIdentity(store CheckedSecurityStore, id Identity) (string, bool, error) {
 	switch id.Mode {
 	case ModePSK:
-		if si, ok := store.ByPSKIdentity(id.PSKIdentity); ok {
-			return si.Endpoint, true
-		}
+		si, ok, err := store.ByPSKIdentityChecked(id.PSKIdentity)
+		return si.Endpoint, ok, err
 	case ModeX509:
 		if id.CertCN != "" {
-			return id.CertCN, true
+			return id.CertCN, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // All returns every stored credential, ordered by endpoint.

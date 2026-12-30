@@ -35,7 +35,7 @@ jobs:
           printf 'key_smoke sha256:%s devices:read,devices:write\n' "$digest" > "$keys"
           chmod 644 "$keys"
           docker build -t "$image" \
-            --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26.5-alpine \
+            --build-arg GO_IMAGE=mirror.gcr.io/library/golang:1.26.12-alpine \
             --build-arg ALPINE_IMAGE=mirror.gcr.io/library/alpine:3.22 .
           test "$(docker image inspect --format '{{.Config.User}}' "$image")" != 0
           test -n "$(docker image inspect --format '{{.Config.User}}' "$image")"

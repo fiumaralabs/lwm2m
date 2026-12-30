@@ -207,10 +207,13 @@ func (s *Server) startObservation(ctx context.Context, reg *Registration, ob *Ob
 // client (GET/FETCH with Observe=1, OBS-02/OBS-05); passive only forgets
 // it, and the next notification is answered with Reset (OBS-02, int-302).
 func (s *Server) CancelObservation(ctx context.Context, ob *Observation, active bool) (*Response, error) {
+	reg, ok, err := s.registrations().ByIDChecked(ob.RegistrationID)
+	if err != nil {
+		return nil, err
+	}
 	if !s.obs.remove(ob.token) {
 		return nil, fmt.Errorf("%w: unknown observation", ErrBadRequest)
 	}
-	reg, ok := s.store.ByID(ob.RegistrationID)
 	if !active && ok && reg.peer != nil && reg.peer.Binding() == "T" {
 		active = true // reliable transports have no Reset: cancel explicitly (RFC 8323 §7.4)
 	}
@@ -255,7 +258,10 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	if !ok {
 		return nil
 	}
-	reg, ok := s.store.ByID(ob.RegistrationID)
+	reg, ok, err := s.registrations().ByIDChecked(ob.RegistrationID)
+	if err != nil {
+		return err
+	}
 	if !ok {
 		return nil
 	}

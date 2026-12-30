@@ -42,8 +42,9 @@ func estCertificateModes(certPath, keyPath string, devices store.Devices, config
 		return coap.CertificateModes{}, err
 	}
 	return coap.CertificateModes{Certificates: []tls.Certificate{pair}, DynamicClientCAs: func(endpoint string) *x509.CertPool {
-		cfg, ok := configs.Get("default")
-		if !ok || !cfg.Enabled {
+		var cfg apiv1.ESTConfig
+		var ok bool
+		if err := catchStorePanic(func() { cfg, ok = configs.Get("default") }); err != nil || !ok || !cfg.Enabled {
 			return nil
 		}
 		device, err := devices.Get("default", endpoint)
@@ -97,7 +98,11 @@ func mountEST(binding *coap.Binding, srv *server.Server, devices store.Devices, 
 			reject(codes.Forbidden)
 			return
 		}
-		cfg, ok := configs.Get("default")
+		var cfg apiv1.ESTConfig
+		if err := catchStorePanic(func() { cfg, ok = configs.Get("default") }); err != nil {
+			reject(codes.ServiceUnavailable)
+			return
+		}
 		if !ok || !cfg.Enabled {
 			reject(codes.Forbidden)
 			return

@@ -82,7 +82,9 @@ func TestDeliveryMeterContract(t *testing.T) {
 			}, func() time.Time { return now }, 10*time.Minute)
 			for _, r := range tc.requests {
 				now = now.Add(r.advance)
-				meter.record(r.path, r.peer, r.start, r.end)
+				if err := meter.record(r.path, r.peer, r.start, r.end); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if totals["a"] != tc.wantA || totals["b"] != tc.wantB {
 				t.Fatalf("got a=%d b=%d, want a=%d b=%d", totals["a"], totals["b"], tc.wantA, tc.wantB)

@@ -23,7 +23,10 @@ func insertRegistration(ctx context.Context, tx *sql.Tx, r *server.Registration,
 
 // AddTx inserts the registration in the caller's transaction without finishing it.
 func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registration) (*server.Registration, error) {
-	payload, _ := encodeRegistration(r)
+	payload, _, err := encodeRegistration(r)
+	if err != nil {
+		return nil, err
+	}
 	old, err := insertRegistration(ctx, tx, r, payload)
 	if err != nil {
 		return nil, err
@@ -34,21 +37,30 @@ func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registr
 	}
 	// Decode without touching the live cache before the caller commits.
 	detached := &Registrations{live: make(map[string]liveRegistration)}
-	return detached.decode(old), nil
+	return detached.decode(old)
 }
 
 // PublishCommitted attaches a live peer only if the registration still exists.
+// If that cannot be read, the peer stays detached until the next Update.
 func (s *Registrations) PublishCommitted(r *server.Registration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.live[r.ID].registration == r {
+		return // AddChecked attached it already.
+	}
 	var payload []byte
 	err := s.db.QueryRow("SELECT payload FROM registrations WHERE id=$1", r.ID).Scan(&payload)
 	if err == sql.ErrNoRows {
 		return
 	}
-	registrationMust(err)
 	var record registrationRecord
-	registrationMust(json.Unmarshal(payload, &record))
+	if err == nil {
+		err = json.Unmarshal(payload, &record)
+	}
+	if err != nil {
+		logUnavailable(unavailable("registration publish", err))
+		return
+	}
 	if record.Registration.Endpoint != r.Endpoint {
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/testclient"
 	piondtls "github.com/pion/dtls/v4"
@@ -72,7 +73,7 @@ func TestCustomPSKCallbackIsPreserved(t *testing.T) {
 	if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: "custom", PSKIdentity: "custom-id", PSKKey: storeKey}); err != nil {
 		t.Fatal(err)
 	}
-	addr, err := h.b.ListenDTLS("127.0.0.1:0", DTLSConfig{Options: []piondtls.ServerOption{piondtls.WithPSK(func(id []byte) ([]byte, error) { return customKey, nil })}})
+	addr, err := h.b.ListenDTLS("127.0.0.1:0", DTLSConfig{Options: []piondtls.ServerOption{dtlscoap.WithPSKLookup(func(id []byte) ([]byte, error) { return customKey, nil })}})
 	if err != nil {
 		t.Fatal(err)
 	}

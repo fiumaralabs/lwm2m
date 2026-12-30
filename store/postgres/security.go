@@ -43,15 +43,33 @@ func scanSecurity(row securityScanner) (server.SecurityInfo, error) {
 	return v, nil
 }
 func (s *SecurityStore) ByEndpoint(ep string) (server.SecurityInfo, bool) {
-	v, err := scanSecurity(s.db.QueryRow(`SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE endpoint=$1`, ep))
-	return v, err == nil
+	v, ok, _ := s.ByEndpointChecked(ep)
+	return v, ok
+}
+
+// ByEndpointChecked tells a failed lookup from an endpoint without credentials.
+func (s *SecurityStore) ByEndpointChecked(ep string) (server.SecurityInfo, bool, error) {
+	return checkedSecurity(s.db.QueryRow(`SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE endpoint=$1`, ep))
+}
+
+func checkedSecurity(row securityScanner) (server.SecurityInfo, bool, error) {
+	v, err := scanSecurity(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return v, false, nil
+	}
+	return v, err == nil, unavailable("security lookup", err)
 }
 func (s *SecurityStore) ByPSKIdentity(id string) (server.SecurityInfo, bool) {
+	v, ok, _ := s.ByPSKIdentityChecked(id)
+	return v, ok
+}
+
+// ByPSKIdentityChecked tells a failed lookup from an unknown identity.
+func (s *SecurityStore) ByPSKIdentityChecked(id string) (server.SecurityInfo, bool, error) {
 	if id == "" {
-		return server.SecurityInfo{}, false
+		return server.SecurityInfo{}, false, nil
 	}
-	v, err := scanSecurity(s.db.QueryRow(`SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE psk_identity=$1`, id))
-	return v, err == nil
+	return checkedSecurity(s.db.QueryRow(`SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE psk_identity=$1`, id))
 }
 func (s *SecurityStore) Remove(ep string) (server.SecurityInfo, bool, error) {
 	v, err := scanSecurity(s.db.QueryRow(`DELETE FROM security WHERE endpoint=$1 RETURNING endpoint,psk_identity,psk_key,x509,updated_at`, ep))

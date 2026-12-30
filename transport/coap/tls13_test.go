@@ -8,6 +8,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 
 	"github.com/fiumaralabs/lwm2m/testclient"
+	piondtls "github.com/pion/dtls/v4"
 	"github.com/pion/dtls/v4/pkg/crypto/ciphersuite"
 )
 
@@ -54,11 +55,35 @@ func TestTLS13Features(t *testing.T) {
 	}
 }
 
+// pion/dtls v4.0.4 accepts external PSKs over DTLS 1.3 wherever it accepts
+// them over 1.2. /0/x/22 does not advertise them (SupportedTLS13Features),
+// but a client that offers one must be held to the same credentials: the
+// session has the identity whose key was proven, not the first one offered.
+func TestDTLS13ExternalPSKIdentity(t *testing.T) {
+	s := newSecure(t)
+	key := []byte("0123456789abcdef")
+	if err := s.srv.Security().Put(server.SecurityInfo{Endpoint: "psk13", PSKIdentity: "psk13-id", PSKKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	offer := func(psks ...piondtls.PSK) []piondtls.ClientOption {
+		return with(dtls13, piondtls.WithPSK(func() ([]piondtls.PSK, error) { return psks, nil }, nil),
+			piondtls.WithCipherSuites(ciphersuite.TLS_AES_128_GCM_SHA256))
+	}
+	stranger := piondtls.PSK{Identity: []byte("stranger"), Key: key}
+	s.mustRegisterSecure(testclient.Config{Endpoint: "psk13"}, s.addr, offer(stranger, piondtls.PSK{Identity: []byte("psk13-id"), Key: key}))
+	reg, ok := s.srv.Store().ByEndpoint("psk13")
+	if !ok || reg.Identity.Mode != server.ModePSK || reg.Identity.PSKIdentity != "psk13-id" {
+		t.Fatalf("registration %v, identity %+v", ok, reg)
+	}
+	s.handshakeFails(testclient.Config{Endpoint: "psk13"}, s.addr, offer(stranger))
+	s.handshakeFails(testclient.Config{Endpoint: "psk13"}, s.addr, offer(piondtls.PSK{Identity: []byte("psk13-id"), Key: []byte("fedcba9876543210")}))
+}
+
 // Proves: TLS13-01, CID-01, CID-03
 // DTLS 1.3 (RFC 9147) runs next to DTLS 1.2 on the same listener (pion
 // negotiates; every other DTLS test is 1.2): a client limited to 1.3
-// registers with an X.509 certificate (pion/dtls has no DTLS 1.3 external
-// PSK yet, so /0/x/22 offers certificate authentication only, TLS13-05).
+// registers with an X.509 certificate, the one 1.3 mode /0/x/22 offers
+// (TLS13-05).
 // It asks for a DTLS 1.3 Connection ID: its records carry the server's
 // CID in the unified header, and after a NAT rebinding its Update is
 // accepted without a new handshake and the next downlink goes to the new

@@ -31,7 +31,7 @@ func (s *Server) registrationLock(endpoint string) func() {
 }
 
 // replayLookup verifies the cached location still names a live registration.
-func (s *Server) replayLookup(key [32]byte, id Identity) *Registration {
+func (s *Server) replayLookup(key [32]byte, id Identity) (*Registration, error) {
 	s.replayMu.Lock()
 	entry, ok := s.replays[key]
 	if ok && !time.Now().Before(entry.at.Add(replayLifetime)) {
@@ -45,9 +45,12 @@ func (s *Server) replayLookup(key [32]byte, id Identity) *Registration {
 		}
 	}
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	current, live := s.store.ByID(entry.registration.ID)
+	current, live, err := s.registrations().ByIDChecked(entry.registration.ID)
+	if err != nil {
+		return nil, err
+	}
 	if !live || current.Expired(s.cfg.Now()) || !current.Identity.Equal(id) {
 		s.replayMu.Lock()
 		delete(s.replays, key)
@@ -55,9 +58,9 @@ func (s *Server) replayLookup(key [32]byte, id Identity) *Registration {
 		if store, direct := s.store.(*MemoryStore); direct {
 			store.forgetReplay(key)
 		}
-		return nil
+		return nil, nil
 	}
-	return current
+	return current, nil
 }
 
 func (s *Server) replayRemember(key [32]byte, reg *Registration) {
@@ -157,6 +160,15 @@ type reply struct {
 
 func replyCode(c codes.Code) reply { return reply{msg: status(c)} }
 
+// failureCode tells a temporary store failure, which the client may retry,
+// from a refusal.
+func failureCode(err error) codes.Code {
+	if errors.Is(err, ErrRegistrationUnavailable) {
+		return codes.ServiceUnavailable
+	}
+	return codes.Forbidden
+}
+
 // registerFingerprint uses request bytes rather than resolved profile state, so
 // a retry after a restart does not depend on the server's profile cache.
 func registerFingerprint(ep string, id Identity, m *Message) [32]byte {
@@ -248,8 +260,8 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	exchange := registerExchange(peer, m, registerFingerprint(ep, id, m))
 	if exchange != nil {
 		var cached *Registration
-		if err := guardPeer(peer, func() error { cached = s.replayLookup(*exchange, id); return nil }); err != nil {
-			return replyCode(codes.Forbidden)
+		if err := guardPeer(peer, func() (err error) { cached, err = s.replayLookup(*exchange, id); return err }); err != nil {
+			return replyCode(failureCode(err))
 		}
 		if cached != nil {
 			return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", cached.ID}}}
@@ -314,10 +326,13 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	var old *Registration
 	var replayed bool
 	var previous *Registration
-	if _, ok := s.store.(CommittedRegistrationPublisher); ok {
-		previous, _ = s.store.ByEndpoint(ep)
-	}
 	if err := guardPeer(peer, func() error {
+		if _, ok := s.store.(CommittedRegistrationPublisher); ok {
+			var err error
+			if previous, _, err = s.registrations().ByEndpointChecked(ep); err != nil {
+				return err
+			}
+		}
 		if checked, ok := s.store.(ContextCheckedAdder); ok {
 			var err error
 			ctx := RegisterContext{Endpoint: ep, Identity: id, Fingerprint: registerFingerprint(ep, id, m)}
@@ -357,10 +372,7 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	}); err != nil {
 		s.modelStates.Delete(candidate.ID)
 		candidate.models.end(candidate.ID)
-		if errors.Is(err, ErrRegistrationUnavailable) {
-			return replyCode(codes.ServiceUnavailable)
-		}
-		return replyCode(codes.Forbidden)
+		return replyCode(failureCode(err))
 	}
 	if replayed {
 		s.modelStates.Delete(candidate.ID)
@@ -395,13 +407,19 @@ func (s *Server) register(peer Peer, m *Message) reply {
 // CoAP code to reject.
 func (s *Server) authenticateEndpoint(ep string, id Identity) (string, codes.Code) {
 	if ep == "" {
-		derived, ok := endpointFromIdentity(s.security, id)
+		derived, ok, err := endpointFromIdentity(CheckedSecurity(s.security), id)
+		if err != nil {
+			return "", codes.ServiceUnavailable
+		}
 		if !ok {
 			return "", codes.BadRequest // REG-02: ep needed without an authenticated identifier
 		}
 		ep = derived
 	}
-	si, has := s.security.ByEndpoint(ep)
+	si, has, err := CheckedSecurity(s.security).ByEndpointChecked(ep)
+	if err != nil {
+		return "", codes.ServiceUnavailable
+	}
 	if id.Mode == ModeBroker {
 		if id.BrokerPrincipal == "" || id.BrokerPrincipal != ep {
 			return "", codes.BadRequest
@@ -422,7 +440,10 @@ func (s *Server) authenticateEndpoint(ep string, id Identity) (string, codes.Cod
 }
 
 func (s *Server) location(peer Peer, m *Message, id string) reply {
-	reg, found := s.store.ByID(id)
+	reg, found, err := s.registrations().ByIDChecked(id)
+	if err != nil {
+		return replyCode(codes.ServiceUnavailable)
+	}
 	if !found {
 		return replyCode(codes.NotFound) // REG-13/14/16: unknown or removed location
 	}
@@ -513,8 +534,8 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 	r.peer = peerConn
 	reg = &r
 	var updated bool
-	if err := guardPeer(peerConn, func() error { updated = s.store.Update(reg); return nil }); err != nil {
-		return replyCode(codes.Forbidden)
+	if err := guardPeer(peerConn, func() (err error) { updated, err = s.registrations().UpdateChecked(reg); return err }); err != nil {
+		return replyCode(failureCode(err))
 	}
 	if !updated {
 		return replyCode(codes.NotFound) // removed concurrently
@@ -532,12 +553,17 @@ func (s *Server) deregister(reg *Registration, peer Identity) reply {
 	if !sameClient(reg, peer) {
 		// int-105: a NoSec registration with no credentials on file can be
 		// removed from any address; secured ones only by their identity.
-		_, hasCreds := s.security.ByEndpoint(reg.Endpoint)
+		_, hasCreds, err := CheckedSecurity(s.security).ByEndpointChecked(reg.Endpoint)
+		if err != nil {
+			return replyCode(codes.ServiceUnavailable)
+		}
 		if reg.Identity.Secure() || hasCreds {
 			return replyCode(codes.BadRequest)
 		}
 	}
-	if _, ok := s.store.Remove(reg.ID); !ok {
+	if _, ok, err := s.registrations().RemoveChecked(reg.ID); err != nil {
+		return replyCode(codes.ServiceUnavailable)
+	} else if !ok {
 		return replyCode(codes.NotFound)
 	}
 	s.dropClientState(reg)

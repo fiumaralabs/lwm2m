@@ -2,7 +2,7 @@
 
 This patch adds `TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256` (0xC023) using pion's existing DTLS 1.2 CBC protection. It is prepared for owner review and has not been submitted upstream. It does not change the LwM2M runtime.
 
-Base: pion/dtls `v4.0.0-rc.3`, commit `141c5f334f3120fdf6e57ef60f33da0f08b25660`, the v4 dependency pinned in `go.mod`. Pion's code and this patch are MIT licensed; see pion/dtls `LICENSE`.
+Base: pion/dtls `v4.0.0-rc.3`, commit `141c5f334f3120fdf6e57ef60f33da0f08b25660`. `go.mod` has since moved to v4.0.4, where neither patch in this directory applies as is: rebase before submitting. Pion's code and this patch are MIT licensed; see pion/dtls `LICENSE`.
 
 ## Check and apply
 

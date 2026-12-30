@@ -7,20 +7,36 @@ type ownerLookup interface {
 	FirmwareOwner(id string) (string, bool)
 }
 
+type checkedOwnerLookup interface {
+	FirmwareOwnerChecked(id string) (tenant string, ok bool, err error)
+}
+
 // Lookup resolves only the reserved /fw/<id> namespace. Operator files must
 // never be passed as reserved paths, even if their names match a record ID.
 func Lookup(store any, path string) (string, bool) {
+	tenant, ok, err := LookupChecked(store, path)
+	return tenant, ok && err == nil
+}
+
+// LookupChecked is Lookup, but reports a failed read when the store has a
+// FirmwareOwnerChecked method.
+func LookupChecked(store any, path string) (string, bool, error) {
 	id, ok := strings.CutPrefix(path, "/fw/")
 	if !ok || id == "" || id == "." || id == ".." || strings.Contains(id, "/") {
-		return "", false
+		return "", false, nil
 	}
-	owners, ok := store.(ownerLookup)
-	if !ok {
-		return "", false
+	var tenant string
+	var err error
+	switch owners := store.(type) {
+	case checkedOwnerLookup:
+		tenant, ok, err = owners.FirmwareOwnerChecked(id)
+	case ownerLookup:
+		tenant, ok = owners.FirmwareOwner(id)
+	default:
+		return "", false, nil
 	}
-	tenant, ok := owners.FirmwareOwner(id)
-	if !ok || tenant == "" {
-		return "", false
+	if err != nil || !ok || tenant == "" {
+		return "", false, err
 	}
-	return tenant, true
+	return tenant, true, nil
 }

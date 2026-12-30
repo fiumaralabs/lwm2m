@@ -193,15 +193,15 @@ func (o *OSCORE) Context(ep string) (*oscore.Context, bool) {
 	return e.Context(), true
 }
 
-func (o *OSCORE) bound(ep string) bool {
+func (o *OSCORE) bound(ep string) (bool, error) {
 	_, ok := o.Get(ep)
 	if !ok {
 		if err := o.load(nil, ep); err != nil {
-			return true
+			return false, err
 		}
 		_, ok = o.Get(ep)
 	}
-	return ok
+	return ok, nil
 }
 
 func (o *OSCORE) load(kid []byte, endpoint string) error {
@@ -211,8 +211,11 @@ func (o *OSCORE) load(kid []byte, endpoint string) error {
 	o.peerMu.Lock()
 	defer o.peerMu.Unlock()
 	name, p, ok, err := o.Lookup(kid, endpoint)
-	if err != nil || !ok {
-		return err
+	if err != nil {
+		return fmt.Errorf("oscore lookup: %w: %w", server.ErrRegistrationUnavailable, err)
+	}
+	if !ok {
+		return nil
 	}
 	if _, exists := o.Get(name); !exists {
 		return o.putLocked(name, p)
@@ -270,12 +273,15 @@ func (o *OSCORE) HandleCoAP(w CoAPWire, in message.Message) (reply *message.Mess
 	resp := isResponseCode(in.Code)
 	switch {
 	case in.Options.HasOption(oscore.OptionOSCORE):
-	case !o.guard(resp, in.Token, in.Options):
-		return nil, func() {}, false
-	case resp:
-		return nil, func() {}, true
 	default:
-		m := oscore.PlainError(codes.Unauthorized, "")
+		refusal := o.guard(resp, in.Token, in.Options)
+		if refusal == 0 {
+			return nil, func() {}, false
+		}
+		if resp {
+			return nil, func() {}, true
+		}
+		m := oscore.PlainError(refusal, "")
 		return &m, func() {}, true
 	}
 	if resp {
@@ -291,11 +297,12 @@ func (o *OSCORE) HandleCoAP(w CoAPWire, in message.Message) (reply *message.Mess
 // unprotected notifications for OSCORE observations (see guard).
 func (o *OSCORE) guardPlain(w mux.ResponseWriter, m *mux.Message) bool {
 	resp := isResponseCode(m.Code())
-	if !o.guard(resp, m.Token(), m.Options()) {
+	refusal := o.guard(resp, m.Token(), m.Options())
+	if refusal == 0 {
 		return false
 	}
 	if !resp {
-		plainError(w, codes.Unauthorized, "")
+		plainError(w, refusal, "")
 	}
 	return true
 }
@@ -303,13 +310,18 @@ func (o *OSCORE) guardPlain(w mux.ResponseWriter, m *mux.Message) bool {
 // guard reports an unprotected message to refuse: a Register, Update or
 // De-register for an endpoint that has an OSCORE context, or a
 // notification for an OSCORE observation. Such a client must use OSCORE
-// (OSC-08), so the plain message is not from it (T Tbl 6.7-2).
-func (o *OSCORE) guard(resp bool, token []byte, opts message.Options) bool {
+// (OSC-08), so the plain message is not from it (T Tbl 6.7-2). It returns 0 to
+// let the message through, 4.01 to refuse it, or 5.03 when the stores cannot
+// tell, so a client without OSCORE retries.
+func (o *OSCORE) guard(resp bool, token []byte, opts message.Options) codes.Code {
 	if resp {
 		o.mu.Lock()
 		_, protected := o.obs[string(token)]
 		o.mu.Unlock()
-		return protected
+		if protected {
+			return codes.Unauthorized
+		}
+		return 0
 	}
 	p, _ := opts.Path()
 	seg := strings.Split(strings.Trim(p, "/"), "/")
@@ -323,11 +335,25 @@ func (o *OSCORE) guard(resp bool, token []byte, opts message.Options) bool {
 			}
 		}
 	case len(seg) == 2 && seg[0] == "rd":
-		if reg, ok := o.b.srv.Store().ByID(seg[1]); ok {
+		reg, ok, err := server.Checked(o.b.srv.Store()).ByIDChecked(seg[1])
+		if err != nil {
+			return codes.ServiceUnavailable
+		}
+		if ok {
 			ep = reg.Endpoint
 		}
 	}
-	return ep != "" && o.bound(ep)
+	if ep == "" {
+		return 0
+	}
+	bound, err := o.bound(ep)
+	switch {
+	case errors.Is(err, server.ErrRegistrationUnavailable):
+		return codes.ServiceUnavailable
+	case bound || err != nil:
+		return codes.Unauthorized
+	}
+	return 0
 }
 
 // plainError sends an unprotected OSCORE error (RFC 8613 §8.2).
@@ -353,7 +379,9 @@ func (o *OSCORE) serve(in message.Message, peerOf func(*oscore.Entry) *oscorePee
 	nop := func() {}
 	if v, err := in.Options.GetBytes(oscore.OptionOSCORE); err == nil {
 		if h, err := oscore.ParseHeader(v); err == nil && h.KID != nil && !o.HasRecipient(h.KID) {
-			if err := o.load(h.KID, ""); err != nil {
+			if err := o.load(h.KID, ""); errors.Is(err, server.ErrRegistrationUnavailable) {
+				return oscore.PlainError(codes.ServiceUnavailable, ""), nop
+			} else if err != nil {
 				return oscore.PlainError(codes.Unauthorized, ""), nop
 			}
 		}

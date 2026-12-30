@@ -4,13 +4,13 @@
 // yields net.Conns, and its client is built from exported parts, so these
 // few functions are all v4 needs.
 //
-// The listener has its own UDP demux (demux.go) and restores the PSK
-// identity of resumed sessions (SessionStore): two things upstream pion
-// does not do (interop/upstream-pion.md).
+// The listener has its own UDP demux (demux.go), which upstream pion does
+// not do (interop/upstream-pion.md).
 package dtlscoap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -42,8 +42,6 @@ type Config struct {
 	// (RFC 9146, RFC 9147 §9); 0 disables CID. The listener owns CID
 	// generation, so a dtls.WithConnectionID in Options is overridden.
 	CIDLength int
-	// Sessions enables session resumption; nil disables it.
-	Sessions *SessionStore
 	// OnAccept tracks a connection before its handshake can begin.
 	OnAccept func(io.Closer)
 	// OnHandshake reports the established identity (empty for non-PSK).
@@ -101,7 +99,7 @@ func (l *Listener) AcceptWithContext(ctx context.Context) (net.Conn, error) {
 				}
 				continue
 			}
-			return &Conn{Conn: dc, pc: pc, sessions: l.cfg.Sessions, onClose: l.cfg.OnConnClose, onHandshake: l.cfg.OnHandshake}, nil
+			return &Conn{Conn: dc, pc: pc, onClose: l.cfg.OnConnClose, onHandshake: l.cfg.OnHandshake}, nil
 		}
 	}
 }
@@ -121,22 +119,17 @@ func (l *Listener) Addr() net.Addr { return l.d.pc.LocalAddr() }
 type Conn struct {
 	*dtls.Conn
 	pc            *packetConn
-	sessions      *SessionStore
 	onClose       func(io.Closer)
 	onHandshake   func(io.Closer, string)
 	handshakeOnce sync.Once
 	closeOnce     sync.Once
-
-	mu       sync.Mutex
-	identity []byte // PSK identity restored on resumption
 }
 
 // ConnectionKey identifies the underlying connection used by handshake callbacks.
 func (c *Conn) ConnectionKey() io.Closer { return c.pc }
 
 // HandshakeContext runs the handshake, then lets the connection take over
-// its address if it replaces an association (demux) and records or
-// restores the session's PSK identity.
+// its address if it replaces an association (demux).
 func (c *Conn) HandshakeContext(ctx context.Context) error {
 	if err := c.Conn.HandshakeContext(ctx); err != nil {
 		return err
@@ -145,15 +138,6 @@ func (c *Conn) HandshakeContext(ctx context.Context) error {
 	case <-c.pc.closed:
 		return net.ErrClosed
 	default:
-	}
-	if st, ok := c.Conn.ConnectionState(); ok && c.sessions != nil && len(st.SessionID) > 0 {
-		if len(st.IdentityHint) > 0 {
-			c.sessions.setIdentity(st.SessionID, st.IdentityHint)
-		} else {
-			c.mu.Lock()
-			c.identity = c.sessions.identity(st.SessionID)
-			c.mu.Unlock()
-		}
 	}
 	if st, ok := c.ConnectionState(); ok && c.onHandshake != nil {
 		c.handshakeOnce.Do(func() { c.onHandshake(c.pc, string(st.IdentityHint)) })
@@ -171,17 +155,6 @@ func (c *Conn) Close() error {
 		}
 	})
 	return err
-}
-
-// ConnectionState is pion's, with the PSK identity of a resumed session.
-func (c *Conn) ConnectionState() (dtls.State, bool) {
-	st, ok := c.Conn.ConnectionState()
-	if ok && len(st.IdentityHint) == 0 {
-		c.mu.Lock()
-		st.IdentityHint = c.identity
-		c.mu.Unlock()
-	}
-	return st, ok
 }
 
 // Dial is go-coap's dtls.Dial for pion/dtls v4. The handshake runs on
@@ -263,25 +236,52 @@ func CipherSuites() []ciphersuite.ID {
 	}
 }
 
+// PSKLookup returns the key of a PSK identity, or an error if there is none.
+type PSKLookup func(identity []byte) ([]byte, error)
+
+// WithPSKLookup is dtls.WithPSK for a server that looks keys up by identity.
+// A DTLS 1.2 client sends one identity; a DTLS 1.3 client may offer several,
+// and the first known one is used. With none known the handshake is aborted.
+func WithPSKLookup(lookup PSKLookup) dtls.Option {
+	return dtls.WithPSK(nil, func(identities [][]byte) (*dtls.PSK, error) {
+		err := errNoPSKIdentity
+		for _, id := range identities {
+			var key []byte
+			if key, err = lookup(id); err == nil {
+				return &dtls.PSK{Identity: id, Key: key}, nil
+			}
+		}
+		return nil, err
+	})
+}
+
+var errNoPSKIdentity = errors.New("dtlscoap: no PSK identity offered")
+
+// WithClientPSK is dtls.WithPSK for a client with one identity and key.
+func WithClientPSK(identity, key []byte) dtls.Option {
+	return dtls.WithPSK(func() ([]dtls.PSK, error) {
+		return []dtls.PSK{{Identity: identity, Key: key}}, nil
+	}, nil)
+}
+
 // ServerConfig is a listener Config with the defaults: psk (if not nil)
 // as the PSK lookup, CipherSuites, DTLS 1.2 and 1.3 (pion negotiates),
 // then opts, which win over the defaults except for the session store.
 // PSK-capable listeners never cache sessions, including for certificate clients:
 // reconnects perform a full handshake against current credentials. Certificate-only
 // listeners cache sessions when sessionTTL > 0. CID is unaffected.
-func ServerConfig(opts []dtls.ServerOption, cidLength int, sessionTTL time.Duration, psk dtls.PSKCallback) Config {
+func ServerConfig(opts []dtls.ServerOption, cidLength int, sessionTTL time.Duration, psk PSKLookup) Config {
 	defaults := []dtls.ServerOption{
 		dtls.WithCipherSuites(CipherSuites()...),
 		dtls.WithCustomCipherSuites(lwm2mdtls.Custom),
 		dtls.WithMaxVersion(protocol.Version1_3),
 	}
 	if psk != nil {
-		defaults = append(defaults, dtls.WithPSK(psk))
+		defaults = append(defaults, WithPSKLookup(psk))
 	}
 	cfg := Config{CIDLength: cidLength}
 	if psk == nil && sessionTTL > 0 {
-		cfg.Sessions = NewSessionStore(sessionTTL, 100_000, time.Now)
-		defaults = append(defaults, dtls.WithSessionStore(cfg.Sessions))
+		defaults = append(defaults, dtls.WithSessionStore(NewSessionStore(sessionTTL, 100_000, time.Now)))
 	}
 	cfg.Options = append(defaults, opts...)
 	if psk != nil {
