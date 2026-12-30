@@ -1,0 +1,31 @@
+# Weekly dependency updates, grouped into one PR per ecosystem so they get one
+# review. Major versions are left out: they need a deliberate migration.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      go-modules:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+  - package-ecosystem: docker
+    directories: ["/", "/interop/peers", "/interop/zephyr"]
+    schedule:
+      interval: monthly
+    groups:
+      docker-images:
+        patterns: ["*"]
