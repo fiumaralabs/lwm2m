@@ -8,7 +8,7 @@
 
 ARG ZEPHYR_VERSION=v4.4.2
 
-FROM golang:1.26 AS lwm2md
+FROM golang:1.26.12 AS lwm2md
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
