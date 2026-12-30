@@ -49,7 +49,7 @@ First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also
 
 ### Known limits
 
-- **Little testing on real devices so far.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem firmware 2.0.4) over LTE-M: NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake. Bootstrap and firmware updates are untested on hardware. Details and open checks are in [#951](https://github.com/fiumaralabs/lwm2m/issues/951).
+- **Little testing on real devices so far.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem firmware 2.0.4) over LTE-M against the public demo server running v0.1.0 (cf090a2): NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake. Bootstrap and firmware updates are untested on hardware. Details and open checks are in [#951](https://github.com/fiumaralabs/lwm2m/issues/951).
 - **Raw public keys (RPK) are not supported**, because pion/dtls has no RFC 7250. RPK is optional for a 1.2 Server, but 1.1.1 requires it for a Server, and 1.1 and 1.2 require it for a Bootstrap-Server. Those are gaps against the spec (SEC-03, SEC-09, BS-10).
 - **TLS over TCP works with certificates only.** PSK over TCP is not supported and not planned, because Go's `crypto/tls` has no PSK ([#952](https://github.com/fiumaralabs/lwm2m/issues/952)). PSK works over DTLS 1.2 and 1.3.
 - **DTLS 1.3 with both a PSK and a certificate:** if the server does not know the PSK identity, the handshake fails instead of falling back to the certificate ([#968](https://github.com/fiumaralabs/lwm2m/issues/968)).

@@ -1,8 +1,9 @@
 # nRF91 real-device test plan
 
 **Hardware status.** Tested on one nRF9151 DK (nRF Connect SDK v3.4.3, modem
-firmware 2.0.4) over LTE-M: NoSec and DTLS-PSK registration, Observe/Notify and
-queue-mode wake. Bootstrap and firmware updates are untested on hardware. See
+firmware 2.0.4) over LTE-M against the public demo server running v0.1.0
+(cf090a2): NoSec and DTLS-PSK registration, Observe/Notify and queue-mode wake.
+Bootstrap and firmware updates are untested on hardware. See
 [#951](https://github.com/fiumaralabs/lwm2m/issues/951) for the results.
 
 Those checks ran against the public demo server, not with the procedure and
