@@ -1,5 +1,8 @@
-# Weekly dependency updates, grouped into one PR per ecosystem so they get one
-# review. Major versions are left out: they need a deliberate migration.
+# Grouped dependency updates, one PR per ecosystem so they get one review.
+# Go modules: minor and patch only; major versions need a deliberate migration.
+# Docker base images are not listed: the Go image version moves together with
+# `go` in go.mod in its own PR, and PR CI overrides those images, so Dependabot
+# bumps would go untested.
 version: 2
 updates:
   - package-ecosystem: gomod
@@ -21,11 +24,4 @@ updates:
       interval: monthly
     groups:
       actions:
-        patterns: ["*"]
-  - package-ecosystem: docker
-    directories: ["/", "/interop/peers", "/interop/zephyr"]
-    schedule:
-      interval: monthly
-    groups:
-      docker-images:
         patterns: ["*"]
