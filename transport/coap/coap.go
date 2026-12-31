@@ -598,11 +598,10 @@ func (b *Binding) peer(cc mux.Conn, binding string) *coapPeer {
 		}
 		b.pskMu.Unlock()
 	}
-	p, _ := b.peers.LoadOrStore(cc, candidate)
-	go func() {
-		<-cc.Context().Done()
-		b.peers.Delete(cc)
-	}()
+	p, loaded := b.peers.LoadOrStore(cc, candidate)
+	if !loaded {
+		cc.AddOnClose(func() { b.peers.Delete(cc) })
+	}
 	return p.(*coapPeer)
 }
 

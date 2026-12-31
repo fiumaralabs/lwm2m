@@ -556,10 +556,7 @@ func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
 	}
 	p, loaded := o.peers.LoadOrStore(k, peer)
 	if !loaded {
-		go func() {
-			<-cc.Context().Done()
-			o.peers.Delete(k)
-		}()
+		cc.AddOnClose(func() { o.peers.Delete(k) })
 	}
 	return p.(*oscorePeer)
 }
