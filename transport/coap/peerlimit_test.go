@@ -200,6 +200,42 @@ func TestPeerLimitSparesBusyPeers(t *testing.T) {
 	}
 }
 
+// slowStore holds up new registrations.
+type slowStore struct {
+	server.Store
+	entered, release chan struct{}
+}
+
+func (s slowStore) Add(r *server.Registration) *server.Registration {
+	s.entered <- struct{}{}
+	<-s.release
+	return s.Store.Add(r)
+}
+
+// A Register that waits for the store is not a registration yet: it counts
+// towards the limit, or a spray of Registers would pass it while the store is
+// slow.
+func TestPeerLimitCountsUnfinishedRegisters(t *testing.T) {
+	st := slowStore{server.NewMemoryStore(), make(chan struct{}, 10), make(chan struct{})}
+	h := limited(t, 1, func(c *server.Config) { c.Store = st })
+	d := h.rawPeer(t, "slow", false)
+	d.send(d.request(codes.POST, "rd", []byte("</3/0>"), registerQuery("slow")...))
+	<-st.entered
+	s := h.newPeer(t, "stranger")
+	s.send(get(s))
+	if r, ok := s.recv(300 * time.Millisecond); ok {
+		t.Errorf("got %v over the limit, want no reply", r)
+	}
+	close(st.release)
+	if r := d.mustRecv("Register response"); r.Code != codes.Created {
+		t.Fatalf("register: %v", r)
+	}
+	h.stranger(t, get)
+	if transportConn(t, h, "slow").Context().Err() != nil {
+		t.Error("the connection of a registered device was closed")
+	}
+}
+
 // DTLS sessions without a registration are limited too.
 func TestPeerLimitDTLS(t *testing.T) {
 	h := limited(t, 2)

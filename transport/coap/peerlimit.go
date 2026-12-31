@@ -16,8 +16,7 @@ import (
 // At the limit the longest idle peer is closed to admit a new one, so that a
 // device can still register during a flood. A peer is not closed while it has a
 // message queued or running, so not during its Register, or a request of ours in
-// flight. If no peer can be closed, the
-// new one is refused. Closing a peer forgets its message IDs, also those of a
+// flight. If no peer can be closed, the new one is refused. Closing a peer forgets its message IDs, also those of a
 // request that had an effect; otherwise registering one endpoint from many
 // addresses would fill the limit for 247 s (#1007).
 //

@@ -81,9 +81,8 @@ type Config struct {
 	MaxPendingHandshakes int
 	// MaxPeers is how many addresses a plain UDP listener keeps a connection
 	// for. At the limit an idle one is closed to admit a new one, never one with
-	// a request in flight. Non-positive values select the
-	// default of 10,000. DTLS listeners are not limited: a completed handshake
-	// takes credentials.
+	// a request in flight. Non-positive values select the default of 10,000.
+	// DTLS listeners are not limited: a completed handshake takes credentials.
 	MaxPeers int
 }
 
