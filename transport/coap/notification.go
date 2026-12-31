@@ -99,16 +99,24 @@ func endsObserveRequest(m *pool.Message) bool {
 // completeNotification handles a notification that is the first block of a
 // larger representation (RFC 7959 §2.6) and reports whether m was one. It is
 // acknowledged now, because the client may not answer requests before that;
-// so unlike a small notification it is lost if it cannot be stored.
-// The outer block-wise transfer of an OSCORE notification is not supported.
+// so unlike a small notification it is lost if it cannot be fetched or stored.
+// The block-wise transfer of an OSCORE notification is not supported.
 func (b *Binding) completeNotification(w mux.ResponseWriter, m *mux.Message) bool {
 	cc, udp := w.Conn().(*client.Conn)
-	opt, ok := takenBlock(m.Message)
-	if !udp || !ok || !isResponseCode(m.Code()) {
+	if !udp || !isResponseCode(m.Code()) || m.HasOption(message.OSCORE) {
 		return false
 	}
+	if o := b.oscore.Load(); o != nil && o.guard(true, m.Token(), m.Options()) != 0 {
+		return false // unprotected, for an OSCORE observation: serveCoAP drops it
+	}
+	var seq *uint32
+	if v, err := m.Observe(); err == nil {
+		seq = &v
+	}
+	opt, ok := takenBlock(m.Message)
 	szx, num, more, err := blockwise.DecodeBlockOption(opt)
-	if err == nil && num == 0 && !more {
+	if !ok || err == nil && num == 0 && !more {
+		b.arrived(m.Token(), seq, nil) // the core checks its order
 		return false
 	}
 	msg, msgErr := FromPool(m.Message)
@@ -116,62 +124,59 @@ func (b *Binding) completeNotification(w mux.ResponseWriter, m *mux.Message) boo
 		return true // malformed: ignored
 	}
 	etag, _ := m.ETag()
-	etag = bytes.Clone(etag)
-	b.defer_(cc, func() { // after the ACK
-		b.handlers.Add(1) // processUDP, which runs this, holds one
-		if !cc.GoReceivedMessageHandler(func() {
-			defer b.handlers.Done()
-			if err := b.fetchRest(cc, msg, etag, szx); err != nil {
-				log.Printf("coap: %v: notification dropped: %v", cc.RemoteAddr(), err)
-				return
-			}
-			if err := b.srv.AcceptNotification(b.peerOf(cc), msg); err != nil {
-				log.Printf("coap: %v: notification not stored: %v", cc.RemoteAddr(), err)
-			}
-		}) {
-			b.handlers.Done()
-		}
-	})
+	t := &transfer{cc: cc, msg: msg, etag: bytes.Clone(etag), szx: szx}
+	if b.arrived(msg.Token, seq, t) {
+		b.defer_(cc, func() { b.start(t) }) // after the ACK
+	}
 	return true
 }
 
-var errSuperseded = errors.New("the representation changed during its transfer")
-
-// fetchRest appends blocks 1 and up to the payload of msg. Each request is
-// the observation's without Observe and with a token of its own.
-func (b *Binding) fetchRest(cc *client.Conn, msg *server.Message, etag []byte, szx blockwise.SZX) error {
-	k, self := observeKey{cc, string(msg.Token)}, new(int)
-	b.fetching.Store(k, self) // ends the transfer of an older notification
-	defer b.fetching.CompareAndDelete(k, self)
-	for num, more := int64(1), true; more; num++ {
-		if cur, _ := b.fetching.Load(k); cur != self {
-			return errSuperseded
+// runTransfer completes and delivers the notification of t, unless a newer
+// one arrives first.
+func (b *Binding) runTransfer(t *transfer) {
+	err := b.fetchRest(t)
+	switch {
+	case !b.transfers.finish(t): // ended by a newer notification
+	case err != nil:
+		log.Printf("coap: %v: notification dropped: %v", t.cc.RemoteAddr(), err)
+	default:
+		if err := b.srv.AcceptNotification(b.peerOf(t.cc), t.msg); err != nil {
+			log.Printf("coap: %v: notification not stored: %v", t.cc.RemoteAddr(), err)
 		}
-		req, err := b.srv.ObservationRequest(msg.Token)
+	}
+}
+
+// fetchRest appends blocks 1 and up to the payload of t.msg. Each request is
+// the observation's without Observe and with a token of its own.
+func (b *Binding) fetchRest(t *transfer) error {
+	for more := true; more; {
+		req, err := b.srv.ObservationRequest(t.msg.Token)
 		if err != nil {
 			return err
 		}
 		var part []byte
-		if part, more, err = b.fetchBlock(cc, req, etag, szx, num); err != nil {
-			return fmt.Errorf("block %d: %w", num, err)
+		if part, more, err = b.fetchBlock(t, req); err != nil {
+			return fmt.Errorf("after %d bytes: %w", len(t.msg.Payload), err)
 		}
-		if uint64(len(msg.Payload)+len(part)) > b.block1.limit() {
+		if uint64(len(t.msg.Payload)+len(part)) > b.block1.limit() {
 			return errors.New("too large")
 		}
-		msg.Payload = append(msg.Payload, part...)
+		t.msg.Payload = append(t.msg.Payload, part...)
 	}
 	return nil
 }
 
-func (b *Binding) fetchBlock(cc *client.Conn, req *server.Message, etag []byte, szx blockwise.SZX, num int64) (part []byte, more bool, err error) {
+// fetchBlock requests the block that follows the payload of t.msg.
+func (b *Binding) fetchBlock(t *transfer, req *server.Message) (part []byte, more bool, err error) {
+	cc, offset := t.cc, int64(len(t.msg.Payload)) // a multiple of the block size
 	if req.Token, err = message.GetToken(); err != nil {
 		return nil, false, err
 	}
-	opt, err := blockwise.EncodeBlockOption(szx, num, false)
+	opt, err := blockwise.EncodeBlockOption(t.szx, offset/t.szx.Size(), false)
 	if err != nil {
 		return nil, false, err
 	}
-	ctx, cancel := context.WithTimeout(cc.Context(), b.requestTimeout())
+	ctx, cancel := context.WithTimeout(t.ctx, b.requestTimeout())
 	defer cancel()
 	m := cc.AcquireMessage(ctx) // not released, as in Exchange
 	if err := toPool(m, req); err != nil {
@@ -196,18 +201,21 @@ func (b *Binding) fetchBlock(cc *client.Conn, req *server.Message, etag []byte, 
 	if !ok {
 		return nil, false, errors.New("response without Block2")
 	}
-	gotSZX, gotNum, more, err := blockwise.DecodeBlockOption(got)
+	szx, num, more, err := blockwise.DecodeBlockOption(got)
 	if err != nil {
 		return nil, false, err
 	}
 	if part, err = res.ReadBody(); err != nil {
 		return nil, false, err
 	}
-	if gotSZX != szx || gotNum != num || more && int64(len(part)) != szx.Size() {
+	// The client may choose a smaller size, which the next requests then use
+	// (RFC 7959 §2.4). Its block numbers count in that size.
+	if szx > t.szx || num*szx.Size() != offset || more && int64(len(part)) != szx.Size() {
 		return nil, false, errors.New("response has another block")
 	}
-	if tag, _ := res.ETag(); !bytes.Equal(tag, etag) {
-		return nil, false, errSuperseded
+	if tag, _ := res.ETag(); !bytes.Equal(tag, t.etag) {
+		return nil, false, errors.New("the representation changed during its transfer")
 	}
+	t.szx = szx
 	return part, more, nil
 }

@@ -129,7 +129,7 @@ Requirement IDs are defined in standards.md §3.
 | COAP-02 Reset ends a request | M0 | – | – | Read fails at once |
 | COAP-03 ping | M0 | – | – | Empty CON gets RST |
 | COAP-04 dedup of blocks | M0 | bw-1..4 | – | repeated final Block1 block gets the same 2.01 |
-| COAP-05 large notification | M4 | – | observe/cancel | three-block notification, single and composite |
+| COAP-05 large notification | M4 | – | observe/cancel | three-block notification, single and composite; reordered, replaced, smaller blocks, ETag change, flood (`large_notification_test.go`) |
 | COAP-06 malformed message | M0 | – | – | peer stays usable |
 
 ### 5.2 Registration

@@ -31,6 +31,10 @@ type Observation struct {
 	lastAt  time.Time
 	haveSeq bool
 	seqMu   sync.Mutex
+
+	arrivedMu  sync.Mutex // not seqMu, which is held while storing
+	arrivedSeq uint32
+	arrivedAt  time.Time // zero: none
 }
 
 // observations indexes active observations by token.
@@ -348,6 +352,26 @@ func (s *Server) KnownObservation(tok []byte) bool {
 // notifications are handled by the binding's unknown-token cancel mechanism.
 func (s *Server) ForgetObservation(tok []byte) {
 	s.obs.remove(tok)
+}
+
+// NoteNotification notes that a notification with Observe value seq arrived
+// for the observation with token tok. It reports whether it is newer than all
+// that arrived before (RFC 7641 §3.4), delivered or not. A binding asks before
+// it fetches the rest of a notification: with the blocks that a client serves
+// now, only the newest one can be completed.
+func (s *Server) NoteNotification(tok []byte, seq uint32) bool {
+	ob, ok := s.obs.get(tok)
+	if !ok {
+		return false
+	}
+	now := s.cfg.Now()
+	ob.arrivedMu.Lock()
+	defer ob.arrivedMu.Unlock()
+	if !ob.arrivedAt.IsZero() && !newerNotification(ob.arrivedSeq, seq, ob.arrivedAt, now) {
+		return false
+	}
+	ob.arrivedSeq, ob.arrivedAt = seq, now
+	return true
 }
 
 // ObservationRequest returns the request of the observation with token tok,

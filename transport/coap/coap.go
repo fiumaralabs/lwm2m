@@ -233,8 +233,8 @@ type Binding struct {
 	held            heldConns              // keeps sessions of registered clients open (keepconn.go)
 	block1          block1Assembler        // client Block1 reassembly (block1.go)
 	observing       sync.Map               // observeKey of Observe requests without a response yet (notification.go)
-	fetching        sync.Map               // observeKey -> transfer of a large notification
-	blockReqs       sync.Map               // observeKey of its requests
+	transfers       transfers              // of large notifications (transfers.go)
+	blockReqs       sync.Map               // observeKey of their requests
 	maxWSMessage    int64
 	maxHandshakes   int // pending DTLS or TLS handshakes per listener
 	onDTLSHandshake func()
@@ -286,7 +286,8 @@ func WithMaxPendingHandshakes(n int) Option {
 
 // New returns a Binding for srv. Call Listen* to start serving.
 func New(srv *server.Server, opts ...Option) *Binding {
-	b := &Binding{srv: srv, maxWSMessage: 1 << 20}
+	b := &Binding{srv: srv, maxWSMessage: 1 << 20,
+		transfers: transfers{current: map[string]*transfer{}, waiting: map[*client.Conn][]*transfer{}}}
 	for _, opt := range opts {
 		opt(b)
 	}
