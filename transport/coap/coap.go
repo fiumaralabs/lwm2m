@@ -82,6 +82,7 @@ type coapPeer struct {
 	binding   string
 	guard     *pskSession
 	blockSize int
+	protected protectedPeers // OSCORE peers on this session (keepconn.go)
 }
 
 type pskEpoch struct {

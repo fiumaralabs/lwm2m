@@ -556,6 +556,9 @@ func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
 	}
 	p, loaded := o.peers.LoadOrStore(k, peer)
 	if !loaded {
+		if base, ok := peer.base.(*coapPeer); ok {
+			base.protected.add(peer)
+		}
 		cc.AddOnClose(func() { o.peers.Delete(k) })
 	}
 	return p.(*oscorePeer)
