@@ -1,5 +1,5 @@
 // Package conntest checks that CoAP listeners do not inherit go-coap's
-// default connection limit.
+// default limits of connections and pending handshakes.
 package conntest
 
 import (

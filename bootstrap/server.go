@@ -75,6 +75,10 @@ type Config struct {
 	CorrectFinish func(ctx context.Context, endpoint string, result codes.Code, links []link.Entry) *BootstrapConfig
 	// FinishRetries bounds corrective cycles. Zero defaults to one; negative disables.
 	FinishRetries int
+	// MaxPendingHandshakes is how many unfinished handshakes each DTLS and TLS
+	// listener allows. At the limit the oldest is cancelled to admit a new one.
+	// Non-positive values select the default of 8192.
+	MaxPendingHandshakes int
 }
 
 // Server is an LwM2M Bootstrap-Server.
@@ -172,7 +176,8 @@ func (s *Server) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(options.WithMux(s.router), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout),
-		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy(), options.WithMaxConnections(0))
+		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy(), options.WithMaxConnections(0),
+		dtlscoap.MaxPendingHandshakes(s.cfg.MaxPendingHandshakes))
 	s.mu.Lock()
 	s.dtls = append(s.dtls, srv)
 	s.closers = append(s.closers, l.Close)

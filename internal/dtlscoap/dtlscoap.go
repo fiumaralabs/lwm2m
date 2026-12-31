@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -114,6 +115,24 @@ func (l *Listener) Close() error {
 
 // Addr is the local address.
 func (l *Listener) Addr() net.Addr { return l.d.pc.LocalAddr() }
+
+// DefaultMaxPendingHandshakes is how many DTLS or TLS handshakes a listener
+// runs at once by default. At the limit go-coap cancels the oldest to admit a
+// new one, so the limit has to hold a fleet that reconnects after a server
+// restart: with handshakes of 10 s on a slow link, 8192 admits about 800
+// devices per second (go-coap's own default of 1024: 100). It also bounds a
+// flood of ClientHellos from spoofed addresses: each was measured to hold about
+// 55 KB, for up to 30 s, so about 450 MB per listener at the limit.
+const DefaultMaxPendingHandshakes = 8192
+
+// MaxPendingHandshakes is the go-coap server option for a limit of n; the
+// default applies if n is not positive.
+func MaxPendingHandshakes(n int) options.MaxPendingHandshakesOpt {
+	if n <= 0 {
+		n = DefaultMaxPendingHandshakes
+	}
+	return options.WithMaxPendingHandshakes(uint32(min(uint64(n), math.MaxUint32)))
+}
 
 // Conn is a server-side DTLS connection of a Listener.
 type Conn struct {

@@ -239,6 +239,7 @@ type Binding struct {
 	fetching        sync.Map               // observeKey -> transfer of a large notification
 	blockReqs       sync.Map               // observeKey of its requests
 	maxWSMessage    int64
+	maxHandshakes   int // pending DTLS or TLS handshakes per listener
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
 }
@@ -277,6 +278,13 @@ func WithMaxWebSocketMessage(n int64) Option {
 			b.maxWSMessage = min(n, int64(^uint32(0))-4)
 		}
 	}
+}
+
+// WithMaxPendingHandshakes sets how many unfinished handshakes each DTLS and
+// TLS listener allows. At the limit the oldest is cancelled to admit a new
+// one. Non-positive values retain the default of 8192.
+func WithMaxPendingHandshakes(n int) Option {
+	return func(b *Binding) { b.maxHandshakes = n }
 }
 
 // New returns a Binding for srv. Call Listen* to start serving.
@@ -429,6 +437,7 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
 		options.WithMaxConnections(0), // every registered device holds one
+		dtlscoap.MaxPendingHandshakes(b.maxHandshakes),
 		b.monitor(),
 	)
 	b.mu.Lock()

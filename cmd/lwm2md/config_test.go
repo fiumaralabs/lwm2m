@@ -55,6 +55,7 @@ func TestConfigPrecedence(t *testing.T) {
 		{name: "block size file", contents: `{"block-size":256}`, want: map[string]string{"block-size": "256"}},
 		{name: "block size flag overrides file", contents: `{"block-size":256}`, args: []string{"-block-size=512"}, want: map[string]string{"block-size": "512"}},
 		{name: "event log caps", contents: `{"event-log-max-events":5,"event-log-max-bytes":1000}`, args: []string{"-event-log-max-bytes=2000"}, want: map[string]string{"event-log-max-events": "5", "event-log-max-bytes": "2000"}},
+		{name: "pending handshakes", contents: `{"max-pending-handshakes":100}`, want: map[string]string{"max-pending-handshakes": "100"}},
 		{name: "job interval file", contents: `{"job-tick-interval":"25ms"}`, want: map[string]string{"job-tick-interval": "25ms"}},
 		{name: "job interval flag overrides file", contents: `{"job-tick-interval":"25ms"}`, args: []string{"-job-tick-interval=50ms"}, want: map[string]string{"job-tick-interval": "50ms"}},
 		{name: "server key path", contents: `{"server-certificate":"cert.pem","server-key":"key.pem"}`, want: map[string]string{"server-certificate": "cert.pem", "server-key": "key.pem"}},
@@ -80,6 +81,7 @@ func TestConfigPrecedence(t *testing.T) {
 			fs.Duration("job-tick-interval", time.Second, "")
 			fs.Int("cid", 6, "")
 			fs.Int("block-size", 512, "")
+			fs.Int("max-pending-handshakes", 8192, "")
 			fs.Int("event-log-max-events", 100000, "")
 			fs.Int("event-log-max-bytes", 64<<20, "")
 			if err := fs.Parse(tt.args); err != nil {
