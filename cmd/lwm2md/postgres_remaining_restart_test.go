@@ -52,7 +52,7 @@ func TestPostgresRemainingStoresRestart(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
+		u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // pgx reads + literally, as libpq does
 		dsn = u.String()
 	} else {
 		dsn += " search_path=" + schema
