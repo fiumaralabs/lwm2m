@@ -6,7 +6,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 )
 
-func newMetricsBinding(srv *server.Server) *coap.Binding {
+func newMetricsBinding(srv *server.Server, opts ...coap.Option) *coap.Binding {
 	tracker := newCONTracker(65536)
-	return coap.New(srv, coap.WithDTLSHandshakeCallback(obs.Process.DTLSHandshake), coap.WithInboundCONCallback(tracker.observe))
+	return coap.New(srv, append(opts, coap.WithDTLSHandshakeCallback(obs.Process.DTLSHandshake), coap.WithInboundCONCallback(tracker.observe))...)
 }

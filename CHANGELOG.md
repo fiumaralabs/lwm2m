@@ -6,11 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 - All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
+- At most 8192 DTLS or TLS handshakes can be unfinished per listener; at the limit the oldest is cancelled. v0.1.0 had no limit. In `lwm2md`, set it with `-max-pending-handshakes`.
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
-- CoAP over UDP and DTLS (#982): a repeated final Block1 block gets the original response.
+- CoAP over UDP and DTLS (#982): requests are retransmitted after 2-3 s with exponential back-off, a repeated final Block1 block gets the original response, and the remaining blocks of a notification larger than one block are fetched (see *Known limits*).
 - Plain UDP, with and without OSCORE: a notification that is the first message from a new source address (the device's NAT mapping changed) is still delivered after the go-coap upgrade (#995).
+
+### Known limits
+- A notification larger than one block (CoAP over UDP and DTLS) is acknowledged before the other blocks are fetched, because a device may not answer requests until its notification is acknowledged. If fetching or storing it then fails, that value is lost and the failure is logged. A newer notification, or the end of the observation, ends the fetch, so a value that changes faster than it can be fetched arrives only once it settles. Notifications that fit in one block are still acknowledged only after they are stored.
+- Block-wise OSCORE notifications are not supported: the other blocks are not fetched, and a notification with an inner Block2 option is delivered with its first block only.
 
 ## [0.1.0] - 2026-12-30
 

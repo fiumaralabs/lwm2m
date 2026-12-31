@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 
+	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/internal/oscoreopt"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/plgd-dev/go-coap/v3/message"
@@ -75,6 +76,7 @@ func (b *Binding) serveTCP(l tcpServer.Listener, wsMax ...uint32) {
 		oscoreopt.TCP(),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithMaxConnections(0), // every registered device holds one
+		dtlscoap.MaxPendingHandshakes(b.maxHandshakes),
 		options.WithOnNewConn(func(cc *tcpClient.Conn) {
 			cc.SetContextValue(tcpPeerKey{}, &coapPeer{b: b, cc: cc, binding: "T", blockSize: b.srv.Config().BlockSize})
 		}),

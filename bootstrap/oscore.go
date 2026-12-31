@@ -9,6 +9,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 
+	"github.com/fiumaralabs/lwm2m/internal/coapdo"
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/plgd-dev/go-coap/v3/message"
@@ -200,7 +201,7 @@ func (p oscorePeer) Exchange(ctx context.Context, req *server.Message) (*server.
 		// Not released to the pool: go-coap's block-wise cache can still read a sent message after Do/WriteMessage returns (data race on Reset).
 		prot.MessageID, prot.Type = -1, message.Confirmable
 		pm.SetMessage(prot)
-		res, err := p.cc.Do(pm)
+		res, err := coapdo.Do(p.cc, pm)
 		if err != nil {
 			return message.Message{}, err
 		}

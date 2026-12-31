@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 
+	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/internal/oscoreopt"
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 
@@ -51,7 +52,8 @@ func (s *Server) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout), oscoreopt.TCP(), options.WithMaxConnections(0))
+	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout), oscoreopt.TCP(), options.WithMaxConnections(0),
+		dtlscoap.MaxPendingHandshakes(s.cfg.MaxPendingHandshakes))
 	s.mu.Lock()
 	s.closers = append(s.closers, func() error { srv.Stop(); return nil })
 	s.mu.Unlock()

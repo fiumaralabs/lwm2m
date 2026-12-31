@@ -233,7 +233,10 @@ type Binding struct {
 	held            heldConns              // keeps sessions of registered clients open (keepconn.go)
 	block1          block1Assembler        // client Block1 reassembly (block1.go)
 	observing       sync.Map               // observeKey of Observe requests without a response yet (notification.go)
+	transfers       transfers              // of large notifications (transfers.go)
+	blockReqs       sync.Map               // observeKey of their requests
 	maxWSMessage    int64
+	maxHandshakes   int // pending DTLS or TLS handshakes per listener
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
 }
@@ -274,9 +277,17 @@ func WithMaxWebSocketMessage(n int64) Option {
 	}
 }
 
+// WithMaxPendingHandshakes sets how many unfinished handshakes each DTLS and
+// TLS listener allows. At the limit the oldest is cancelled to admit a new
+// one. Non-positive values retain the default of 8192.
+func WithMaxPendingHandshakes(n int) Option {
+	return func(b *Binding) { b.maxHandshakes = n }
+}
+
 // New returns a Binding for srv. Call Listen* to start serving.
 func New(srv *server.Server, opts ...Option) *Binding {
-	b := &Binding{srv: srv, maxWSMessage: 1 << 20}
+	b := &Binding{srv: srv, maxWSMessage: 1 << 20,
+		transfers: transfers{current: map[string]*transfer{}, waiting: map[*client.Conn][]*transfer{}}}
 	for _, opt := range opts {
 		opt(b)
 	}
@@ -427,6 +438,7 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
 		options.WithMaxConnections(0), // every registered device holds one
+		dtlscoap.MaxPendingHandshakes(b.maxHandshakes),
 		b.monitor(),
 	)
 	b.mu.Lock()
@@ -495,8 +507,8 @@ func (b *Binding) gate(next mux.Handler) mux.Handler {
 func (b *Binding) whole(next mux.Handler) mux.Handler {
 	return mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
 		unwrapNotification(m.Message)
-		if b.block1.handle(w, m) || dropPartial(m) {
-			return // 2.31 Continue or an error
+		if b.block1.handle(w, m) || b.completeNotification(w, m) {
+			return // 2.31 Continue, an error, or more blocks to fetch
 		}
 		next.ServeCOAP(w, m)
 	})
@@ -625,6 +637,7 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	if _, udp := cc.(*client.Conn); udp && isResponseCode(msg.Code) && msg.Observe != nil {
+		msg.Received = arrivedAt(m.Message)
 		if err := b.srv.AcceptNotification(b.peerOf(cc), msg); err != nil {
 			panic(abortNotification{})
 		}
@@ -693,7 +706,9 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	}
 	takeBlock1(req)
 	if b.isNotification(req, cc) {
-		wrapNotification(req)
+		wrapNotification(req, b.srv.Config().Now())
+	} else if _, ok := b.blockReqs.Load(observeKey{cc, string(req.Token())}); ok && isResponseCode(req.Code()) {
+		takeBlock(req, message.Block2)
 	}
 	func() {
 		defer func() {
