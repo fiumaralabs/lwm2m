@@ -44,6 +44,11 @@ type FileServer struct {
 	// The zero value disables session resumption for all authentication modes.
 	CertificateOnlySessionResumption bool
 
+	// MaxPendingHandshakes is how many unfinished handshakes a DTLS listener
+	// allows. At the limit the oldest is cancelled to admit a new one.
+	// Non-positive values select the default of 8192. Set it before ListenDTLS.
+	MaxPendingHandshakes int
+
 	mu      sync.Mutex
 	meter   *deliveryMeter
 	files   map[string]file
@@ -108,7 +113,7 @@ func (f *FileServer) ListenUDP(addr string) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
+	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), options.WithMaxConnections(0))
 	f.track(srv.Stop, l.Close)
 	go func() { _ = srv.Serve(l) }()
 	return l.LocalAddr(), nil
@@ -125,7 +130,8 @@ func (f *FileServer) ListenDTLS(addr string, opts ...piondtls.ServerOption) (net
 	if err != nil {
 		return nil, err
 	}
-	srv := coapdtls.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
+	srv := coapdtls.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), options.WithMaxConnections(0),
+		dtlscoap.MaxPendingHandshakes(f.MaxPendingHandshakes))
 	f.track(srv.Stop, l.Close)
 	go func() { _ = srv.Serve(l) }()
 	return l.Addr(), nil

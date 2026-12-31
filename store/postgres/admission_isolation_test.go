@@ -27,7 +27,7 @@ func repeatableReadDefault(t *testing.T) {
 		}
 		q := u.Query()
 		q.Set("default_transaction_isolation", "repeatable read")
-		u.RawQuery = q.Encode()
+		u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // pgx reads + literally, as libpq does
 		dsn = u.String()
 	} else {
 		dsn += " default_transaction_isolation='repeatable read'"

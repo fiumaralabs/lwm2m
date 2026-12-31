@@ -48,7 +48,7 @@ func testDSN(t *testing.T) string {
 		}
 		q := u.Query()
 		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
+		u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // pgx reads + literally, as libpq does
 		return u.String()
 	}
 	return dsn + " search_path=" + schema

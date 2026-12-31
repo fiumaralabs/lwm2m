@@ -945,11 +945,11 @@ Events are CloudEvents 1.0 in JSON structured mode:
 | `device`, `selector` | Restrict to devices |
 | `since` | A `sequence` to resume after; the `Last-Event-ID` header does the same |
 
-A resume from a sequence older than the retention gets an `event: reset` first. The stream sends a comment every 15 s to keep proxies open.
+A resume from a sequence older than the retained history gets an `event: reset` first, then the retained events from the oldest on. A stream that falls behind the retained history gets the same. The stream sends a comment every 15 s to keep proxies open.
 
 `GET /v1/devices/{ep}/events` is the same history as a paged list (newest first, filter `type`), for activity views.
 
-Events are kept for the tenant's retention (§17.3, default 7 days).
+Events are kept for the tenant's retention (§17.3, default 7 days). The in-memory store also caps their number and size and drops the oldest first ([configuration](config.md#in-memory-event-log)); a paged list then ends at the oldest event left.
 
 ### 16.4 Webhooks
 

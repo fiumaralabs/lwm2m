@@ -69,9 +69,7 @@ func TestMemoryReplayRetention(t *testing.T) {
 	ctx := RegisterContext{Exchange: &key}
 	original := &Registration{ID: "original", Endpoint: "node"}
 	store.AddCheckedReplay(ctx, original)
-	entry := store.replays[key]
-	entry.at = time.Now().Add(-replayLifetime)
-	store.replays[key] = entry
+	store.replays.put(key, original, time.Now().Add(-replayLifetime))
 	replacement := &Registration{ID: "expired", Endpoint: "node"}
 	committed, _, replayed, err := store.AddCheckedReplay(ctx, replacement)
 	if err != nil || replayed || committed != replacement {
@@ -81,8 +79,8 @@ func TestMemoryReplayRetention(t *testing.T) {
 		binary.BigEndian.PutUint64(key[:8], uint64(i))
 		store.AddCheckedReplay(ctx, &Registration{ID: "item", Endpoint: "node"})
 	}
-	if len(store.replays) != replayLimit {
-		t.Fatalf("replay history size = %d", len(store.replays))
+	if len(store.replays.entries) != replayLimit {
+		t.Fatalf("replay history size = %d", len(store.replays.entries))
 	}
 	key = [32]byte{}
 	_, _, replayed, err = store.AddCheckedReplay(ctx, original)
@@ -99,7 +97,7 @@ func TestMemoryReplayExpiresWhileIdle(t *testing.T) {
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		store.mu.RLock()
-		remaining := len(store.replays)
+		remaining := len(store.replays.entries)
 		store.mu.RUnlock()
 		if remaining == 0 {
 			return

@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `event-log-max-events`, `event-log-max-bytes` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -39,11 +39,26 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 
 `block-size` sets the device-management CoAP block-wise transfer size in bytes for UDP, DTLS and TCP. It defaults to 512 and must be a power of two from 16 to 1024. It is also available as `-block-size`. The separate bootstrap and firmware file servers retain their own block-wise settings.
 
+`max-pending-handshakes` limits the DTLS handshakes that can be unfinished at the same time. It applies to each DTLS listener separately (device management, bootstrap and firmware), defaults to 8192 and must be positive. It is also available as `-max-pending-handshakes`. Connections that have finished their handshake do not count and are not limited.
+
+At the limit, the oldest unfinished handshake is cancelled to admit a new one, and that device has to try again. This matters when a large fleet reconnects at once, for example after a server restart. If a handshake takes 10 s on a slow link, 8192 admits about 800 devices per second. Raise the limit if devices keep failing to reconnect and the output shows `too many pending handshakes`. The limit also bounds the memory that a flood of handshakes from forged addresses can take: about 55 KB each, so about 450 MB per listener at the default limit. `lwm2md` has three DTLS listeners (device management, bootstrap and, when enabled, firmware), so the worst case is about 1.4 GB in total. Lower the limit on a small server. A handshake that does not finish within 30 s is always dropped.
+
 ## Stores
 
 `store` selects `memory` (the default), `sqlite:<path>`, or `postgres:<dsn>` for device metadata and operations. PostgreSQL connection strings can contain credentials; protect the configuration file and avoid exposing the DSN in logs or shell history.
 
 Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission requires the matching durable registration store.
+
+### In-memory event log
+
+With the `memory` store, the [event history](API.md#16-events) is held in memory and capped per tenant, in addition to the tenant's `events.retentionDays`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `event-log-max-events` | `100000` | Maximum number of events |
+| `event-log-max-bytes` | `67108864` (64 MiB) | Approximate maximum memory: payloads plus an estimated overhead per event |
+
+Whichever limit is reached first drops the oldest events. Both must be positive, and both are also available as flags. A large fleet can reach them long before the retention ends: at about 1 KB per event, 64 MiB holds roughly 60,000 events. A reader that resumes from a dropped event gets `event: reset`, then the events that are left ([API](API.md#163-server-sent-events)). Raise the limits to keep more history, or use SQLite or PostgreSQL, whose event history is limited by the retention only and ignores these settings.
 
 ## Logging
 

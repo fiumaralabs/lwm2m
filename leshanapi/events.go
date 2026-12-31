@@ -21,7 +21,19 @@ type sub struct {
 	ch chan []byte
 }
 
+// idle reports whether nobody is subscribed. serveEvents subscribes before it
+// sends the response headers, so an event emitted after a client saw them
+// never finds the hub idle.
+func (h *hub) idle() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs) == 0
+}
+
 func (h *hub) publish(name, ep string, data any) {
+	if h.idle() {
+		return
+	}
 	b, err := json.Marshal(data)
 	if err != nil {
 		return
@@ -44,6 +56,9 @@ func (h *hub) publish(name, ep string, data any) {
 // OnEvent turns native events into Leshan SSE events. Install it as
 // server.Config.OnEvent; it never blocks.
 func (a *API) OnEvent(e server.Event) {
+	if a.hub.idle() {
+		return // skip building the event, not only encoding it
+	}
 	switch e := e.(type) {
 	case server.Registered:
 		a.hub.publish("REGISTRATION", e.Registration.Endpoint, newRegistrationJSON(e.Registration, nil))

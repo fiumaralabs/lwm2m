@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -93,6 +94,41 @@ func TestEventsLiveTenant(t *testing.T) {
 	}
 }
 
+// A client that disconnects while events are appended resumes without gaps.
+func TestEventsResumeMidStream(t *testing.T) {
+	const total, before = 150, 20
+	log := &memory.Events{}
+	s := httptest.NewServer(New(Options{Keys: deviceKeys(), EventOptions: EventOptions{Events: log}}))
+	t.Cleanup(s.Close)
+	appended := make(chan error, 1)
+	go func() {
+		for range total {
+			if _, err := log.Append("default", "device.updated", "a", json.RawMessage(`{}`)); err != nil {
+				appended <- err
+				return
+			}
+			time.Sleep(50 * time.Microsecond)
+		}
+		appended <- nil
+	}()
+	last := ""
+	read := func(r *bufio.Reader, from, to int) {
+		t.Helper()
+		for i := from; i <= to; i++ {
+			last = fmt.Sprintf("%018d", i)
+			if f := eventFrame(t, r); !strings.HasPrefix(f, "id: "+last+"\n") {
+				t.Fatalf("got %q, want event %s", f, last)
+			}
+		}
+	}
+	read(eventStream(t, s, "", ""), 1, before)
+	s.CloseClientConnections()
+	read(eventStream(t, s, "", last), before+1, total)
+	if err := <-appended; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEventsValidation(t *testing.T) {
 	h := New(Options{Keys: deviceKeys()})
 	for _, q := range []string{"since=1", "since=-00000000000000001", "type=foo**", "type=a,,b", "type=", "type=*", "type=a*b", "type=a%0Ab", "since=00000000000000000x"} {
@@ -167,6 +203,28 @@ func TestEventsResetRetained(t *testing.T) {
 		t.Fatal(f)
 	}
 	if f := eventFrame(t, r); !strings.Contains(f, "id: "+kept.Sequence) {
+		t.Fatal(f)
+	}
+}
+func TestEventsResetEvicted(t *testing.T) {
+	log := &memory.Events{MaxEvents: 2}
+	for range 4 {
+		eventAppend(t, log, "default", "kind", "a")
+	}
+	s := httptest.NewServer(New(Options{Keys: deviceKeys(), EventOptions: EventOptions{Events: log}}))
+	t.Cleanup(s.Close)
+	r := eventStream(t, s, "?since=000000000000000001", "")
+	if f := eventFrame(t, r); f != "event: reset\ndata: {}\n\n" {
+		t.Fatal(f)
+	}
+	for _, sequence := range []string{"000000000000000003", "000000000000000004"} {
+		if f := eventFrame(t, r); !strings.Contains(f, "id: "+sequence) {
+			t.Fatal(f)
+		}
+	}
+	// The last evicted event was read, so nothing is missing.
+	r = eventStream(t, s, "", "000000000000000002")
+	if f := eventFrame(t, r); !strings.Contains(f, "id: 000000000000000003") {
 		t.Fatal(f)
 	}
 }

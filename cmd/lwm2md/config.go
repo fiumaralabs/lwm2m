@@ -31,6 +31,8 @@ type fileConfig struct {
 	TimeSeries              *bool   `json:"timeseries"`
 	JobTickInterval         *string `json:"job-tick-interval"`
 	Store                   *string `json:"store"`
+	EventLogMaxEvents       *int    `json:"event-log-max-events"`
+	EventLogMaxBytes        *int    `json:"event-log-max-bytes"`
 	AdmissionURL            *string `json:"admission-url"`
 	AdmissionTimeout        *string `json:"admission-timeout"`
 	AdmissionRequestKeyRef  *string `json:"admission-request-key-ref"`
@@ -50,6 +52,7 @@ type fileConfig struct {
 	BSHTTP                  *string `json:"bs-http"`
 	CID                     *int    `json:"cid"`
 	BlockSize               *int    `json:"block-size"`
+	MaxPendingHandshakes    *int    `json:"max-pending-handshakes"`
 	FWDir                   *string `json:"fw-dir"`
 	FWCoAP                  *string `json:"fw-coap"`
 	FWCoAPS                 *string `json:"fw-coaps"`

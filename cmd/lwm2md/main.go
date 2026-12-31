@@ -25,7 +25,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"syscall"
 	"time"
@@ -36,6 +35,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/bootstrap"
 	_ "github.com/fiumaralabs/lwm2m/codec/all"
 	"github.com/fiumaralabs/lwm2m/fota"
+	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/internal/firmwareowner"
 	"github.com/fiumaralabs/lwm2m/internal/obs"
 	"github.com/fiumaralabs/lwm2m/leshanapi"
@@ -143,7 +143,7 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 	}
 	var auditStore apiv1.AuditStore = &apiv1.MemoryAuditStore{}
 	var operationStore operations.Operations = memory.NewOperations()
-	var events store.Events = &memory.Events{}
+	var events store.Events = &memory.Events{MaxEvents: info.eventLogMaxEvents, MaxBytes: info.eventLogMaxBytes}
 	var observationStore apiv1.ObservationDeliveryStore = &memory.Observations{}
 	var jobStore apiv1.JobStore
 	firmwareStore := info.firmware
@@ -359,40 +359,35 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 
 // Expiration is a Deregistered event with ReasonExpired, not a distinct type.
 func registrationEvent(events store.Events, e server.Event) {
-	view := func(r *server.Registration, awake bool) map[string]any {
-		if r == nil {
-			return nil
-		}
-		return apiv1.RegistrationView(r, awake)
-	}
 	var r *server.Registration
 	var kind string
-	var data map[string]any
+	var body []byte
+	var err error
 	switch e := e.(type) {
 	case server.Registered:
-		r, kind = e.Registration, "created"
+		r, kind = e.Registration, "lwm2m.registration.created"
 		// Register and Update mark the session awake before emitting the event.
-		data = map[string]any{"registration": view(r, true), "replaced": view(e.Replaced, false)}
-	case server.Updated:
-		r, kind = e.Registration, "updated"
-		current, previous := view(r, true), view(&e.Previous, true)
-		changed := []string{}
-		for _, key := range []string{"lwm2mVersion", "lifetimeSeconds", "binding", "queueMode", "sms", "profileIds", "rootPath", "objects", "contentFormats", "identity", "transport", "address"} {
-			if !reflect.DeepEqual(current[key], previous[key]) {
-				changed = append(changed, key)
-			}
+		body, err = apiv1.AppendRegistrationView(append(make([]byte, 0, 1024), `{"registration":`...), r, true)
+		if err == nil {
+			body, err = apiv1.AppendRegistrationView(append(body, `,"replaced":`...), e.Replaced, false)
 		}
-		data = map[string]any{"registration": current, "changed": changed}
+		body = append(body, '}')
+	case server.Updated:
+		r, kind = e.Registration, "lwm2m.registration.updated"
+		body, err = apiv1.AppendRegistrationUpdate(make([]byte, 0, 1024), r, &e.Previous)
 	case server.Deregistered:
-		r, kind = e.Registration, "deleted"
-		data = map[string]any{"registration": view(r, false), "reason": e.Reason.String()}
+		r, kind = e.Registration, "lwm2m.registration.deleted"
+		body = append(append(make([]byte, 0, 1024), `{"reason":"`...), e.Reason.String()...)
+		body, err = apiv1.AppendRegistrationView(append(body, `","registration":`...), r, false)
+		body = append(body, '}')
 	default:
 		return
 	}
-	if body, err := json.Marshal(data); err == nil {
-		if _, err := events.Append("default", "lwm2m.registration."+kind, r.Endpoint, body); err != nil {
-			log.Printf("append registration event: %v", err)
-		}
+	if err != nil {
+		return // a time outside years 0 to 9999 has no JSON form
+	}
+	if _, err := events.Append("default", kind, r.Endpoint, body); err != nil {
+		log.Printf("append registration event: %v", err)
 	}
 }
 
@@ -419,6 +414,8 @@ func main() {
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
 	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory, sqlite:<path> or postgres:<dsn>")
+	eventLogMaxEvents := flag.Int("event-log-max-events", memory.DefaultMaxEvents, "maximum events per tenant in the in-memory event log; the oldest are dropped first")
+	eventLogMaxBytes := flag.Int("event-log-max-bytes", memory.DefaultMaxEventBytes, "approximate maximum bytes per tenant in the in-memory event log; the oldest events are dropped first")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
 	admissionTimeout := flag.Duration("admission-timeout", 5*time.Second, "admission decision timeout (at most 30s)")
 	admissionRequestKeyRef := flag.String("admission-request-key-ref", "", "environment variable name for the admission request signing key")
@@ -439,6 +436,7 @@ func main() {
 	bsHTTP := flag.String("bs-http", ":8081", "Leshan-compatible bootstrap REST address; empty disables")
 	cidLen := flag.Int("cid", 6, "DTLS Connection ID length (Leshan demo default 6); 0 disables")
 	blockSize := flag.Int("block-size", 512, "CoAP block-wise transfer size in bytes (power of two, 16 to 1024)")
+	maxPendingHandshakes := flag.Int("max-pending-handshakes", dtlscoap.DefaultMaxPendingHandshakes, "maximum unfinished DTLS handshakes per listener; at the limit the oldest is cancelled")
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
 	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address; enabled with -fw-dir or explicit address")
 	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs); enabled with -fw-dir or explicit address")
@@ -460,6 +458,12 @@ func main() {
 	if *blockSize < 16 || *blockSize > 1024 || *blockSize&(*blockSize-1) != 0 {
 		log.Fatal("block-size must be a power of two between 16 and 1024")
 	}
+	if *maxPendingHandshakes <= 0 {
+		log.Fatal("max-pending-handshakes must be positive")
+	}
+	if *eventLogMaxEvents <= 0 || *eventLogMaxBytes <= 0 {
+		log.Fatal("event-log-max-events and event-log-max-bytes must be positive")
+	}
 	if *jobRecoveryInterval <= 0 {
 		log.Fatal("job-claim-recovery-interval must be positive")
 	}
@@ -475,6 +479,7 @@ func main() {
 		log.Fatal(err)
 	}
 	info.est = *coaps != ""
+	info.eventLogMaxEvents, info.eventLogMaxBytes = *eventLogMaxEvents, *eventLogMaxBytes
 	fwUDPEnabled, fwDTLSEnabled := *fwDir != "", *fwDir != ""
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "fw-coap" {
@@ -670,7 +675,7 @@ func main() {
 			}
 		}
 	}()
-	cb = newMetricsBinding(srv)
+	cb = newMetricsBinding(srv, coap.WithMaxPendingHandshakes(*maxPendingHandshakes))
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		configureDaemonOSCORE(cb, durable)
 	}
@@ -774,6 +779,7 @@ func main() {
 
 	if fwUDPEnabled || fwDTLSEnabled {
 		fs := fota.NewFileServer()
+		fs.MaxPendingHandshakes = *maxPendingHandshakes
 		defer fs.Close()
 		reserved := func(path string, offset, length int64) ([]byte, int64, []byte, bool) {
 			tenant, ok := firmwareowner.Lookup(info.firmware, path)
@@ -838,7 +844,7 @@ func main() {
 		configs = durable.BootstrapConfigs()
 	}
 	recordSession := apiv1.NewBootstrapSessionRecorder(sessions, "default")
-	bs := bootstrap.New(bootstrap.Config{Configs: configs, OnSession: func(r bootstrap.Result) {
+	bs := bootstrap.New(bootstrap.Config{Configs: configs, MaxPendingHandshakes: *maxPendingHandshakes, OnSession: func(r bootstrap.Result) {
 		if err := recordSession(r); err != nil {
 			log.Printf("cannot record bootstrap session: %v", err)
 		}

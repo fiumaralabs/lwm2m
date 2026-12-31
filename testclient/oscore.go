@@ -11,6 +11,7 @@ import (
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
+	"github.com/fiumaralabs/lwm2m/internal/oscoreopt"
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
@@ -99,14 +100,14 @@ func (o *OSCOREClient) Dial(addr string) error {
 	r.DefaultHandle(mux.HandlerFunc(o.handle))
 	hook := options.WithProcessReceivedMessageFunc(o.process)
 	if o.cfg.PSKIdentity != "" {
-		conn, err := dtlscoap.Dial(addr, pskOptions(o.cfg.PSKIdentity, o.cfg.PSKKey, false), options.WithMux(r), options.WithBlockwise(true, 0x6, 30*time.Second), hook)
+		conn, err := dtlscoap.Dial(addr, pskOptions(o.cfg.PSKIdentity, o.cfg.PSKKey, false), options.WithMux(r), options.WithBlockwise(true, 0x6, 30*time.Second), hook, oscoreopt.Client{})
 		if err != nil {
 			return err
 		}
 		o.conn = conn
 		return nil
 	}
-	conn, err := udp.Dial(addr, options.WithMux(r), options.WithBlockwise(true, 0x6, 30*time.Second), hook)
+	conn, err := udp.Dial(addr, options.WithMux(r), options.WithBlockwise(true, 0x6, 30*time.Second), hook, oscoreopt.Client{})
 	if err != nil {
 		return err
 	}

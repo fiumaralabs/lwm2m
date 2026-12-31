@@ -543,7 +543,7 @@ func (o *OSCORE) peer(cc mux.Conn, e *oscore.Entry) *oscorePeer {
 		// Not released to the pool: go-coap's block-wise cache can still read a sent message after Do/WriteMessage returns (data race on Reset).
 		prot.MessageID, prot.Type = -1, message.Confirmable
 		pm.SetMessage(prot)
-		res, err := cc.Do(pm)
+		res, err := o.b.do(cc, pm)
 		if err != nil {
 			return message.Message{}, err
 		}
