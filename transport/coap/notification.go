@@ -69,6 +69,36 @@ func (b *Binding) do(cc mux.Conn, m *pool.Message) (*pool.Message, error) {
 	return coapdo.Do(cc, m)
 }
 
+// observedOverUDP reports whether a notification with token may come over plain
+// UDP: its observation is NoSec, or has OSCORE without DTLS.
+func (b *Binding) observedOverUDP(token []byte) bool {
+	id, ok := b.srv.ObservationIdentity(token)
+	return ok && (!id.Secure() || id.Mode == server.ModeOSCORE)
+}
+
+// refusesNotification reports whether m is a notification to answer with
+// Reset: its observation is unknown, or has other security than m (#998).
+// An error notification has no Observe option, so one with an unknown token is
+// left to go-coap, which knows the requests.
+//
+// An unprotected notification for an OSCORE observation gets no Reset, since
+// that would let a forged one end the observation at the device: OSCORE.guard
+// drops it (RFC 8613 §8.4).
+func (b *Binding) refusesNotification(m *pool.Message, cc *client.Conn) bool {
+	if !isResponseCode(m.Code()) || len(m.Token()) == 0 || m.Type() != message.Confirmable && m.Type() != message.NonConfirmable {
+		return false
+	}
+	want, ok := b.srv.ObservationIdentity(m.Token())
+	if !ok {
+		return m.HasOption(message.Observe)
+	}
+	got := IdentityOf(cc.NetConn(), cc.RemoteAddr())
+	if want.Mode == server.ModeOSCORE {
+		return got.Secure() // OSCORE without DTLS
+	}
+	return !want.SameSecurity(got)
+}
+
 // isNotification reports whether a received message is a notification of an
 // observation the core knows, and not the response to its Observe request,
 // which go-coap must get. An error notification has no Observe option
