@@ -295,6 +295,29 @@ func TestCIDRebinding(t *testing.T) {
 	}
 }
 
+// A notification that is the first message after a NAT rebinding is
+// delivered when the client has a Connection ID. Over plain UDP go-coap
+// drops it, because it has no connection for the new address (#995).
+func TestCIDRebindingNotification(t *testing.T) {
+	h := newHarness(t)
+	key := []byte("0123456789abcdef")
+	if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: "cid-obs", PSKIdentity: "cid-obs", PSKKey: key}); err != nil {
+		t.Fatal(err)
+	}
+	px := newProxy(t, h.listenSecure(CertificateModes{}))
+	c := h.mustRegisterSecure(testclient.Config{Endpoint: "cid-obs", CID: true}, px.Addr(), pskConfig("cid-obs", key))
+	ob, _, err := h.srv.Observe(h.ctx, "cid-obs", p("/3/0/0"), server.ObserveOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := c.LastRequest()
+	px.rebind()
+	if _, err := c.Notify(h.ctx, req.Token); err != nil {
+		t.Fatal(err)
+	}
+	notification(t, h, ob)
+}
+
 // clientSessions is a client-side session store.
 type clientSessions struct{ m map[string]piondtls.Session }
 

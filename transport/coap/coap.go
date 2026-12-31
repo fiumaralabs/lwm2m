@@ -79,6 +79,7 @@ type abortNotification struct{}
 
 // coapPeer is the Peer of one CoAP session (binding U, or T for TCP).
 type coapPeer struct {
+	b         *Binding
 	cc        mux.Conn
 	binding   string
 	guard     *pskSession
@@ -128,7 +129,7 @@ func (p *coapPeer) Exchange(ctx context.Context, req *server.Message) (*server.M
 		// the request's options onto each block.
 		m.SetOptionBytes(optRequestTag, newRequestTag())
 	}
-	res, err := p.cc.Do(m)
+	res, err := p.b.do(p.cc, m)
 	if err != nil {
 		return nil, err
 	}
@@ -234,6 +235,7 @@ type Binding struct {
 	oscore          atomic.Pointer[OSCORE] // set by EnableOSCORE (oscore.go)
 	held            heldConns              // keeps sessions of registered clients open (keepconn.go)
 	block1          block1Assembler        // client Block1 reassembly (block1.go)
+	observing       sync.Map               // observeKey of Observe requests without a response yet (notification.go)
 	maxWSMessage    int64
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
@@ -308,9 +310,11 @@ func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
 		return nil, err
 	}
 	srv := udp.NewServer(
-		options.WithMux(b.gate(b.router)),
+		options.WithMux(b.gate(b.whole(b.router))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
+		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
+		options.WithMaxConnections(0), // every registered device holds one
 		b.monitor(),
 	)
 	b.mu.Lock()
@@ -418,9 +422,11 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(
-		options.WithMux(b.gate(b.dtlsRouter)),
+		options.WithMux(b.gate(b.whole(b.dtlsRouter))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
+		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
+		options.WithMaxConnections(0), // every registered device holds one
 		b.monitor(),
 	)
 	b.mu.Lock()
@@ -480,6 +486,18 @@ func (b *Binding) gate(next mux.Handler) mux.Handler {
 		b.handlers.Add(1)
 		b.mu.Unlock()
 		defer b.handlers.Done()
+		next.ServeCOAP(w, m)
+	})
+}
+
+// whole gives next notifications as received and requests with their whole
+// body: it undoes wrapNotification and takeBlock1.
+func (b *Binding) whole(next mux.Handler) mux.Handler {
+	return mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
+		unwrapNotification(m.Message)
+		if b.block1.handle(w, m) || dropPartial(m) {
+			return // 2.31 Continue or an error
+		}
 		next.ServeCOAP(w, m)
 	})
 }
@@ -562,7 +580,7 @@ func (b *Binding) peer(cc mux.Conn, binding string) *coapPeer {
 	if p, ok := b.peers.Load(cc); ok {
 		return p.(*coapPeer)
 	}
-	candidate := &coapPeer{cc: cc, binding: binding, blockSize: b.srv.Config().BlockSize}
+	candidate := &coapPeer{b: b, cc: cc, binding: binding, blockSize: b.srv.Config().BlockSize}
 	if dc, ok := cc.NetConn().(*dtlscoap.Conn); ok && len(candidate.Identity().PSKIdentity) > 0 {
 		b.pskMu.Lock()
 		candidate.guard = b.sessions[dc.ConnectionKey()]
@@ -633,8 +651,14 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 	for _, l := range resp.Location {
 		w.Message().AddOptionString(message.LocationPath, l)
 	}
-	if b, err := m.GetOptionUint32(message.Block1); err == nil {
-		w.Message().SetOptionUint32(message.Block1, b) // final block of a Block1 request (RFC 7959 §2.3)
+	block, ok := takenBlock(m.Message)
+	if !ok { // TCP
+		var err error
+		block, err = m.GetOptionUint32(message.Block1)
+		ok = err == nil
+	}
+	if ok {
+		w.Message().SetOptionUint32(message.Block1, block) // final block of a Block1 request (RFC 7959 §2.3)
 	}
 }
 
@@ -642,8 +666,7 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 func isResponseCode(c codes.Code) bool { return c >= 64 && c < 192 }
 
 // processUDP is go-coap's received-message hook for UDP and DTLS. It
-// answers notifications for unknown observations with Reset (OBS-02):
-// go-coap's own reply path would turn a Reset to a CON into an ACK. After
+// answers notifications for unknown observations with Reset (OBS-02). After
 // the message is handled (and its response written) it runs the
 // handler's deferred actions (GEN-10).
 func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
@@ -671,8 +694,9 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 		cc.ReleaseMessage(req)
 		return
 	}
-	if b.block1.handle(req, cc) {
-		return // 2.31 Continue or an error sent; the request is released
+	takeBlock1(req)
+	if b.isNotification(req, cc) {
+		wrapNotification(req)
 	}
 	func() {
 		defer func() {

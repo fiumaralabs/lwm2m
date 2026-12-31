@@ -2,6 +2,18 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/). Before v1.0 the Go API and the configuration may change between minor versions.
 
+## [Unreleased]
+
+### Changed
+- All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
+
+### Fixed
+- CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
+- CoAP over UDP and DTLS (#982): a repeated final Block1 block gets the original response.
+
+### Known limits
+- Plain UDP: a notification from a new source address (the device's NAT mapping changed) is lost until the device sends a request from that address. A confirmable one gets a Reset, which can end the observation on the device. DTLS with Connection ID is not affected (#995).
+
 ## [0.1.0] - 2026-12-30
 
 First tagged release: an LwM2M 1.2.2 Server and Bootstrap-Server in Go that also serves 1.0 and 1.1 clients.

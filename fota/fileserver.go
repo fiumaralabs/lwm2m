@@ -108,7 +108,7 @@ func (f *FileServer) ListenUDP(addr string) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
+	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), options.WithMaxConnections(0))
 	f.track(srv.Stop, l.Close)
 	go func() { _ = srv.Serve(l) }()
 	return l.LocalAddr(), nil
@@ -125,7 +125,7 @@ func (f *FileServer) ListenDTLS(addr string, opts ...piondtls.ServerOption) (net
 	if err != nil {
 		return nil, err
 	}
-	srv := coapdtls.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute))
+	srv := coapdtls.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), options.WithMaxConnections(0))
 	f.track(srv.Stop, l.Close)
 	go func() { _ = srv.Serve(l) }()
 	return l.Addr(), nil

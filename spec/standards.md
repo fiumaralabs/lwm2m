@@ -259,6 +259,10 @@ The Ver column says where the requirement applies. Δ1.2 flags a 1.2.x change; 1
 | GEN-08 | Alternate path: if the Register/Update payload has a link with `rt="oma.lwm2m"`, the server MUST prefix all DM/IR request paths with it (e.g. `GET /lwm2m/3/0/0`). Bootstrap paths are never prefixed. | T §6.4.1 | 1.1, 1.2 |
 | GEN-09 | Path syntax violations (e.g. a Resource Instance without a Resource) are answered 4.05 by the client. The server SHOULD validate paths before sending. | T §6.4.4; C §6.3.1, §6.4.1 | 1.1, 1.2 |
 | GEN-10 | Server SHOULD NOT send DM or IR requests before it has answered the Register. Clients ignore them before registration completes. | C §6.3, §6.4 | all |
+| COAP-02 | A Reset in reply to a CON request ends the exchange: the request fails at once and is not retransmitted. | RFC 7252 §4.2 | all |
+| COAP-03 | An Empty CON (CoAP ping) is answered with a Reset. | RFC 7252 §4.3 | all |
+| COAP-04 | A duplicate CON gets the response of the original and is processed once, also when it is a block of a Block1 transfer. | RFC 7252 §4.5; RFC 7959 §2.5 | all |
+| COAP-06 | A malformed message is rejected or ignored without affecting later messages of the peer. | RFC 7252 §4.2, §4.3 | all |
 
 ### 3.2 Registration interface (/rd)
 

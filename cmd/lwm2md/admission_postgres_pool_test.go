@@ -122,6 +122,6 @@ func withApplicationName(t *testing.T, dsn, name string) string {
 	}
 	q := u.Query()
 	q.Set("application_name", name)
-	u.RawQuery = q.Encode()
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // pgx reads + literally, as libpq does
 	return u.String()
 }

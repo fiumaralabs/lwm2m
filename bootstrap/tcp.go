@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"net"
 
+	"github.com/fiumaralabs/lwm2m/internal/oscoreopt"
 	"github.com/fiumaralabs/lwm2m/transport/coap"
 
 	"github.com/plgd-dev/go-coap/v3/mux"
@@ -50,7 +51,7 @@ func (s *Server) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout))
+	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout), oscoreopt.TCP(), options.WithMaxConnections(0))
 	s.mu.Lock()
 	s.closers = append(s.closers, func() error { srv.Stop(); return nil })
 	s.mu.Unlock()
@@ -66,6 +67,7 @@ func (s *Server) serveTCP(w mux.ResponseWriter, m *mux.Message) {
 	if !ok {
 		return
 	}
+	oscoreopt.Restore(m.Message)
 	s.router.ServeCOAP(w, m)
 	if w.Message().IsModified() {
 		if err := cc.Session().WriteMessage(w.Message()); err != nil {

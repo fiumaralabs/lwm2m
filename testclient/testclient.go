@@ -7,6 +7,7 @@ package testclient
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -102,11 +103,10 @@ type Client struct {
 	aclSSID         uint16 // non-zero: enforce /2 Access Control (acl.go)
 	bindingOverride string
 	bootstrapHook   ExecHook
-	rawLog          []RawRequest      // requests as received, before block-wise reassembly
-	notifyMu        sync.Mutex        // one notification in flight at a time
-	resetCh         chan message.Type // Reset for the notification in flight
-	nonSent         atomic.Int64      // NON notifications sent (NotifyNON)
-	notifyHook      NotifyHook        // hooks.go
+	rawLog          []RawRequest // requests as received, before block-wise reassembly
+	notifyMu        sync.Mutex   // one notification in flight at a time
+	nonSent         atomic.Int64 // NON notifications sent (NotifyNON)
+	notifyHook      NotifyHook   // hooks.go
 }
 
 type observer struct {
@@ -148,9 +148,7 @@ func New(cfg Config) *Client {
 	}
 }
 
-// process notes Resets for our notifications. go-coap matches the Reset
-// to the pending CON first (ending WriteMessage) and then still hands it to
-// this hook, so a Reset is seen right after WriteMessage returns.
+// process records requests as received, before block-wise reassembly.
 func (c *Client) process(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
 	if req.Code() >= 1 && req.Code() < 32 && !c.cfg.NoHistory {
 		raw := RawRequest{Code: req.Code()}
@@ -160,19 +158,6 @@ func (c *Client) process(req *pool.Message, cc *client.Conn, handler config.Hand
 		c.mu.Lock()
 		c.rawLog = append(c.rawLog, raw)
 		c.mu.Unlock()
-	}
-	if req.Type() == message.Reset {
-		c.mu.Lock()
-		ch := c.resetCh
-		c.mu.Unlock()
-		if ch != nil {
-			select {
-			case ch <- message.Reset:
-			default:
-			}
-			cc.ReleaseMessage(req)
-			return
-		}
 	}
 	cc.ProcessReceivedMessageWithHandler(req, handler)
 }
@@ -1060,33 +1045,19 @@ func (c *Client) sendNotification(ctx context.Context, tok message.Token, seq ui
 	if mid != nil {
 		m.SetMessageID(int32(*mid))
 	}
-	// go-coap assigns a message ID when none is supplied. A Reset is
-	// matched to the one notification in flight.
+	// go-coap assigns a message ID when none is supplied.
 	c.notifyMu.Lock()
 	defer c.notifyMu.Unlock()
-	got := make(chan message.Type, 1)
-	c.mu.Lock()
-	c.resetCh = got
-	c.mu.Unlock()
-	defer func() {
-		c.mu.Lock()
-		c.resetCh = nil
-		c.mu.Unlock()
-	}()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	m.SetContext(ctx)
-	if err := c.conn.WriteMessage(m); err != nil { // CON: returns on ACK or RST
-		return 0, err
-	}
-	select {
-	case <-got:
+	err := c.conn.WriteMessage(m) // CON: returns on ACK or RST
+	if errors.Is(err, client.ErrMessageReset) {
 		// A Reset cancels the observation (RFC 7641 §3.6).
 		c.mu.Lock()
 		delete(c.observers, string(tok))
 		c.mu.Unlock()
 		return NotifyReset, nil
-	case <-time.After(100 * time.Millisecond):
-		return NotifyAcked, nil
 	}
+	return NotifyAcked, err
 }

@@ -135,7 +135,8 @@ func TestDeferSeverityCancel(t *testing.T) {
 	h.files.Add("/fw/c.bin", img)
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.mgr.Run(h.ctx, "v11-pull", fota.Job{URIs: []string{"coap://" + h.coap + "/fw/c.bin"}})
+		_, err := h.mgr.Run(h.ctx, "v11-pull", fota.Job{URIs: []string{"coap://" + h.coap + "/fw/c.bin"},
+			Poll: 50 * time.Millisecond}) // the client's one worker is in Verify and cannot notify
 		done <- err
 	}()
 	for g.State() != 1 {
