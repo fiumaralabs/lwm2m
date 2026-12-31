@@ -1,12 +1,14 @@
 package coap
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/testclient"
 	piondtls "github.com/pion/dtls/v4"
@@ -155,6 +157,41 @@ func (h *harness) readAsync(ep string) <-chan error {
 	return done
 }
 
+// An unanswered request is sent again after 2-3 s, and then after twice the
+// previous interval, with the same message ID (RFC 7252 §4.2).
+//
+// Proves: COAP-01
+func TestRequestRetransmissionBacksOff(t *testing.T) {
+	overUDPAndDTLS(t, 30*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+		done := h.readAsync("raw")
+		first := d.mustRecv("Read request")
+		var gaps [2]time.Duration
+		last := time.Now()
+		for i := range gaps {
+			m, ok := d.recv(8 * time.Second)
+			if !ok {
+				t.Fatalf("retransmission %d missing", i+1)
+			}
+			if m.MessageID != first.MessageID || !bytes.Equal(m.Token, first.Token) {
+				t.Fatalf("retransmission %d is another message: %v, want %v", i+1, m, first)
+			}
+			now := time.Now()
+			gaps[i], last = now.Sub(last), now
+		}
+		const slack = 500 * time.Millisecond // timer resolution and a loaded machine
+		if gaps[0] < 1900*time.Millisecond || gaps[0] > 3*time.Second+slack {
+			t.Errorf("first retransmission after %v, want 2-3 s", gaps[0])
+		}
+		if diff := gaps[1] - 2*gaps[0]; diff < -slack || diff > slack {
+			t.Errorf("second retransmission after %v, want twice %v", gaps[1], gaps[0])
+		}
+		d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: first.MessageID, Token: first.Token, Payload: []byte("x")})
+		if err := <-done; err != nil {
+			t.Errorf("Read answered after two retransmissions: %v", err)
+		}
+	})
+}
+
 // A Reset in reply to a request ends the exchange at once (RFC 7252 §4.2).
 //
 // Proves: COAP-02
@@ -211,6 +248,72 @@ func TestRetransmittedFinalBlock1(t *testing.T) {
 			a, _ := orig.Options.LocationPath()
 			if b, _ := dup.Options.LocationPath(); a != b {
 				t.Fatalf("repeated block registered again: %s, then %s", a, b)
+			}
+		}
+	})
+}
+
+// A notification larger than one block is completed with Block2 requests that
+// carry a new token and no Observe, and delivered whole (RFC 7959 §2.6).
+//
+// Proves: COAP-05
+func TestLargeNotificationFetchesRest(t *testing.T) {
+	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+		for _, composite := range []bool{false, true} {
+			obs := make(chan *server.Observation, 1)
+			go func() {
+				var ob *server.Observation
+				var err error
+				if composite {
+					ob, _, err = h.srv.ObserveComposite(h.ctx, "raw", []lwm2m.Path{p("/3/0/0")}, server.CompositeOptions{})
+				} else {
+					ob, _, err = h.srv.Observe(h.ctx, "raw", p("/3/0/0"), server.ObserveOptions{})
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				obs <- ob
+			}()
+			req := d.mustRecv("Observe request")
+			d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token,
+				Options: message.Options{uintOption(message.Observe, 1), uintOption(message.ContentFormat, 0)}, Payload: []byte("small")})
+			ob := <-obs
+			if ob == nil {
+				t.FailNow()
+			}
+
+			body := []byte(strings.Repeat("0123456789", 150)) // three 512-byte blocks
+			block := func(num int64) []byte { return body[num*512 : min((num+1)*512, int64(len(body)))] }
+			d.mid++
+			d.send(message.Message{Type: message.Confirmable, Code: codes.Content, MessageID: d.mid, Token: req.Token,
+				Options: message.Options{uintOption(message.Observe, 2), uintOption(message.ContentFormat, 0), blockOption(message.Block2, blockwise.SZX512, 0, true)}, Payload: block(0)})
+			acked := false
+			for num := int64(1); num < 3; {
+				m := d.mustRecv("Block2 request")
+				if m.Type == message.Acknowledgement && m.Code == codes.Empty && m.MessageID == d.mid {
+					acked = true
+					continue
+				}
+				v, err := m.Options.GetUint32(message.Block2)
+				if err != nil || m.Code != req.Code || !bytes.Equal(m.Payload, req.Payload) {
+					t.Fatalf("got %v, want the request for block %d", m, num)
+				}
+				if _, got, _, _ := blockwise.DecodeBlockOption(v); got != num {
+					t.Fatalf("block %d requested, want %d", got, num)
+				}
+				if m.Options.HasOption(message.Observe) || bytes.Equal(m.Token, req.Token) {
+					t.Fatalf("Block2 request %v reuses the observation", m)
+				}
+				d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: m.MessageID, Token: m.Token,
+					Options: message.Options{uintOption(message.ContentFormat, 0), blockOption(message.Block2, blockwise.SZX512, num, num < 2)}, Payload: block(num)})
+				num++
+			}
+			if !acked {
+				t.Error("the notification was not acknowledged")
+			}
+			n := notification(t, h, ob)
+			if n.Response.Code != codes.Content || !bytes.Equal(n.Response.Payload, body) {
+				t.Fatalf("notification %v with %d bytes, want 2.05 with %d", n.Response.Code, len(n.Response.Payload), len(body))
 			}
 		}
 	})

@@ -236,6 +236,8 @@ type Binding struct {
 	held            heldConns              // keeps sessions of registered clients open (keepconn.go)
 	block1          block1Assembler        // client Block1 reassembly (block1.go)
 	observing       sync.Map               // observeKey of Observe requests without a response yet (notification.go)
+	fetching        sync.Map               // observeKey -> transfer of a large notification
+	blockReqs       sync.Map               // observeKey of its requests
 	maxWSMessage    int64
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
@@ -493,8 +495,8 @@ func (b *Binding) gate(next mux.Handler) mux.Handler {
 func (b *Binding) whole(next mux.Handler) mux.Handler {
 	return mux.HandlerFunc(func(w mux.ResponseWriter, m *mux.Message) {
 		unwrapNotification(m.Message)
-		if b.block1.handle(w, m) || dropPartial(m) {
-			return // 2.31 Continue or an error
+		if b.block1.handle(w, m) || b.completeNotification(w, m) {
+			return // 2.31 Continue, an error, or more blocks to fetch
 		}
 		next.ServeCOAP(w, m)
 	})
@@ -695,6 +697,8 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	takeBlock1(req)
 	if b.isNotification(req, cc) {
 		wrapNotification(req)
+	} else if _, ok := b.blockReqs.Load(observeKey{cc, string(req.Token())}); ok && isResponseCode(req.Code()) {
+		takeBlock(req, message.Block2)
 	}
 	func() {
 		defer func() {

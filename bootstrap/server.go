@@ -24,6 +24,7 @@ import (
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/codec"
 	_ "github.com/fiumaralabs/lwm2m/codec/all"
+	"github.com/fiumaralabs/lwm2m/internal/coapdo"
 	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/link"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -276,7 +277,7 @@ func (p coapPeer) Exchange(ctx context.Context, req *server.Message) (*server.Me
 		delete(p.server.pending, key)
 		p.server.pendingMu.Unlock()
 	}()
-	res, err := p.cc.Do(m)
+	res, err := coapdo.Do(p.cc, m)
 	if err != nil {
 		// A queued response may reach our hook just after connection closure.
 		// Bound the wait and never turn a missing response into success.

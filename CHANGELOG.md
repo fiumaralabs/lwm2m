@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
-- CoAP over UDP and DTLS (#982): a repeated final Block1 block gets the original response.
+- CoAP over UDP and DTLS (#982): requests are retransmitted after 2-3 s with exponential back-off, a repeated final Block1 block gets the original response, and notifications larger than one block are fetched completely.
 
 ## [0.1.0] - 2026-12-30
 

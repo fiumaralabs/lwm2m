@@ -350,6 +350,36 @@ func (s *Server) ForgetObservation(tok []byte) {
 	s.obs.remove(tok)
 }
 
+// ObservationRequest returns the request of the observation with token tok,
+// without Observe and token: a binding asks with it for the further blocks of
+// a notification (RFC 7959 §2.6).
+func (s *Server) ObservationRequest(tok []byte) (*Message, error) {
+	ob, ok := s.obs.get(tok)
+	if !ok {
+		return nil, fmt.Errorf("%w: unknown observation", ErrBadRequest)
+	}
+	reg, ok, err := s.registrations().ByIDChecked(ob.RegistrationID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrNotRegistered
+	}
+	if !ob.Composite {
+		return &Message{Code: codes.GET, Path: uriPath(reg, ob.Prefix, ob.Paths[0]), Query: ob.Query, Accept: ob.Accept}, nil
+	}
+	pathReg := *reg
+	if ob.Prefix != "" {
+		pathReg.RootPath += "/" + ob.Prefix
+	}
+	body, err := encodePaths(&pathReg, ob.Format, ob.Paths)
+	if err != nil {
+		return nil, err
+	}
+	cf := ob.Format
+	return &Message{Code: codeFETCH, Path: uriPath(reg, "", lwm2m.Root), Format: &cf, Accept: ob.Accept, Payload: body}, nil
+}
+
 // newerNotification implements RFC 7641 §3.4.
 func newerNotification(v1, v2 uint32, t1, t2 time.Time) bool {
 	const half = 1 << 23
