@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/bits"
 	"net"
 	"strings"
@@ -45,13 +46,10 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
-	coapnet "github.com/plgd-dev/go-coap/v3/net"
 	"github.com/plgd-dev/go-coap/v3/net/blockwise"
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/options/config"
-	"github.com/plgd-dev/go-coap/v3/udp"
 	"github.com/plgd-dev/go-coap/v3/udp/client"
-	udpServer "github.com/plgd-dev/go-coap/v3/udp/server"
 )
 
 const (
@@ -216,8 +214,7 @@ type Binding struct {
 	dtlsRouter *mux.Router
 
 	mu        sync.Mutex
-	udp       []*udpServer.Server
-	dtls      []*dtlsServer.Server
+	servers   []*dtlsServer.Server // UDP and DTLS
 	closers   []func() error
 	closed    bool
 	closeDone chan struct{}
@@ -305,11 +302,14 @@ func (b *Binding) blockSZX() blockwise.SZX {
 // ListenUDP serves CoAP over plain UDP (NoSec, T §5.3) on addr and returns
 // the bound address.
 func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
-	l, err := coapnet.NewListenUDP("udp", addr)
+	l, err := newUDPListener(addr, b.srv.KnownObservation)
 	if err != nil {
 		return nil, err
 	}
-	srv := udp.NewServer(
+	srv := coapdtls.NewServer( // without DTLS, see udpListener
+		options.WithOnNewConn(attachUDP),
+		options.WithMTU(0), // no read buffer per device: udpConn.Read returns no data
+		options.WithErrors(func(err error) { log.Printf("coap: udp: %v", errors.Unwrap(err)) }),
 		options.WithMux(b.gate(b.whole(b.router))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
@@ -323,11 +323,11 @@ func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
 		_ = l.Close()
 		return nil, net.ErrClosed
 	}
-	b.udp = append(b.udp, srv)
+	b.servers = append(b.servers, srv)
 	b.closers = append(b.closers, l.Close)
 	b.mu.Unlock()
 	go func() { _ = srv.Serve(l) }()
-	return l.LocalAddr(), nil
+	return l.sock.LocalAddr(), nil
 }
 
 // DTLSConfig configures a DTLS listener. By default, PSK credentials are
@@ -435,7 +435,7 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		_ = l.Close()
 		return nil, net.ErrClosed
 	}
-	b.dtls = append(b.dtls, srv)
+	b.servers = append(b.servers, srv)
 	b.closers = append(b.closers, l.Close)
 	b.mu.Unlock()
 	go func() { _ = srv.Serve(l) }()
@@ -513,13 +513,10 @@ func (b *Binding) Shutdown(ctx context.Context) error {
 	if !b.closed {
 		b.closed = true
 		b.closeDone = make(chan struct{})
-		udps, dtlss, closers := b.udp, b.dtls, b.closers
+		servers, closers := b.servers, b.closers
 		go func() {
-			for _, u := range udps {
-				u.Stop()
-			}
-			for _, d := range dtlss {
-				d.Stop()
+			for _, s := range servers {
+				s.Stop()
 			}
 			var errs []error
 			for _, c := range closers {
