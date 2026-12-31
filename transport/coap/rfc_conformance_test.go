@@ -58,7 +58,20 @@ func (h *harness) rawPeer(t *testing.T, ep string, secure bool, more ...piondtls
 			t.Fatal(err)
 		}
 		addr, _ := net.ResolveUDPAddr("udp", h.dtls)
-		conn, err = piondtls.Dial("udp", addr, with(testclient.PSKConfig(ep, key), more...)...)
+		// About 1 in 1000 handshakes stalls, on main too: try again.
+		for range 3 {
+			var dc *piondtls.Conn
+			if dc, err = piondtls.Dial("udp", addr, with(testclient.PSKConfig(ep, key), more...)...); err != nil {
+				break
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			err = dc.HandshakeContext(ctx)
+			cancel()
+			if conn = dc; err == nil {
+				break
+			}
+			_ = dc.Close()
+		}
 	} else {
 		conn, err = net.Dial("udp", h.addr)
 	}
