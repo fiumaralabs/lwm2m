@@ -1,6 +1,8 @@
 package coap
 
 import (
+	"crypto"
+	"crypto/tls"
 	"net"
 	"testing"
 	"time"
@@ -98,8 +100,73 @@ func TestNotificationFromNewDTLSSession(t *testing.T) {
 	}
 }
 
+// An X.509 device is its certificate, not its name: a renewed certificate, or
+// another one with the same CN, does not notify for an observation made with
+// the first. The same certificate does, in a new session.
+//
+// Proves: OBS-02
+func TestX509NotificationNeedsSameCertificate(t *testing.T) {
+	s := newSecure(t)
+	cert := s.x509Client("dev")
+	dial := func(c tls.Certificate) *rawPeer {
+		t.Helper()
+		return rawDTLSPeer(t, "dev", s.addr, testclient.X509Config(c, s.pki.pool, "lwm2m.test"))
+	}
+	d := dial(cert)
+	d.register("dev")
+	ob, tok := d.observe(s.harness, "/3/0/0", 1)
+
+	for _, other := range []struct {
+		name string
+		cert tls.Certificate
+	}{
+		{"renewed, same CN and key", s.pki.issueKey(t, cert.PrivateKey.(crypto.Signer), "dev")},
+		{"same CN, other key", s.pki.issue(t, "dev")},
+		{"other device", s.x509Client("other")},
+	} {
+		t.Run(other.name, func(t *testing.T) {
+			p := dial(other.cert)
+			p.t = t
+			p.wantReset(tok)
+			s.noNotification(t)
+		})
+	}
+
+	again := dial(cert)
+	again.send(notify(message.Confirmable, tok, 9000, 2, "b"))
+	notification(t, s.harness, ob)
+	if m := again.mustRecv("ACK"); m.Type != message.Acknowledgement || m.MessageID != 9000 {
+		t.Fatalf("reply %v, want ACK", m)
+	}
+}
+
+// wantNoReset sends a value and an error notification with tok, CON and NON,
+// and expects no Reset.
+func (p *rawPeer) wantNoReset(tok message.Token) {
+	p.t.Helper()
+	for i, typ := range []message.Type{message.Confirmable, message.NonConfirmable} {
+		mid := int32(8000 + 2*i)
+		p.send(notify(typ, tok, mid, 100, "7"))
+		p.send(message.Message{Type: typ, Code: codes.NotFound, MessageID: mid + 1, Token: tok})
+	}
+	for {
+		m, ok := p.recv(100 * time.Millisecond)
+		if !ok {
+			return
+		}
+		if m.Type == message.Reset {
+			p.t.Fatalf("reply to an unprotected notification: %v, want no Reset", m)
+		}
+	}
+}
+
 // An unprotected notification does not reach an OSCORE observation, over
 // plain UDP or DTLS, from a new address or a known one, and cannot end it.
+// It gets a Reset from a sender on another transport or with another DTLS
+// identity than the device. Otherwise it may be forged in the name of the
+// device, and a Reset would end the observation there: it is dropped.
+//
+// Proves: OBS-02
 func TestOSCOREObservationNeedsProtectedNotification(t *testing.T) {
 	for _, overDTLS := range []bool{false, true} {
 		name, cfg := "OSCORE", testclient.Config{Endpoint: "urn:dev:o"}
@@ -133,12 +200,15 @@ func TestOSCOREObservationNeedsProtectedNotification(t *testing.T) {
 					if requestFirst {
 						other.register("other")
 					}
-					for i, typ := range []message.Type{message.Confirmable, message.NonConfirmable} {
-						mid := int32(8000 + 2*i)
-						other.send(notify(typ, req.Token, mid, 100, "7"))
-						other.send(message.Message{Type: typ, Code: codes.NotFound, MessageID: mid + 1, Token: req.Token})
+					if overDTLS || secure {
+						other.wantReset(req.Token)
+					} else {
+						other.wantNoReset(req.Token)
 					}
 				}
+			}
+			if overDTLS { // the device's own DTLS identity
+				rawDTLSPeer(t, "o", h.dtls, testclient.PSKConfig(cfg.PSKIdentity, cfg.PSKKey)).wantNoReset(req.Token)
 			}
 			h.noNotification(t)
 

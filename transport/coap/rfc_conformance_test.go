@@ -50,36 +50,45 @@ func overUDPAndDTLS(t *testing.T, timeout time.Duration, f func(*testing.T, *har
 // rawPeer connects a device; more are DTLS options.
 func (h *harness) rawPeer(t *testing.T, ep string, secure bool, more ...piondtls.ClientOption) *rawPeer {
 	t.Helper()
-	var conn net.Conn
-	var err error
 	if secure {
 		key := []byte("0123456789abcdef")
 		if err := h.srv.Security().Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: ep, PSKKey: key}); err != nil {
 			t.Fatal(err)
 		}
-		addr, _ := net.ResolveUDPAddr("udp", h.dtls)
-		// About 1 in 1000 handshakes stalls, on main too: try again.
-		for range 3 {
-			var dc *piondtls.Conn
-			if dc, err = piondtls.Dial("udp", addr, with(testclient.PSKConfig(ep, key), more...)...); err != nil {
-				break
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			err = dc.HandshakeContext(ctx)
-			cancel()
-			if conn = dc; err == nil {
-				break
-			}
-			_ = dc.Close()
-		}
-	} else {
-		conn, err = net.Dial("udp", h.addr)
+		return rawDTLSPeer(t, ep, h.dtls, with(testclient.PSKConfig(ep, key), more...))
 	}
+	conn, err := net.Dial("udp", h.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
 	return &rawPeer{t: t, ep: ep, conn: conn, mid: 1000}
+}
+
+// rawDTLSPeer connects a device to a DTLS listener.
+func rawDTLSPeer(t *testing.T, ep, listener string, opts []piondtls.ClientOption) *rawPeer {
+	t.Helper()
+	addr, err := net.ResolveUDPAddr("udp", listener)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// About 1 in 1000 handshakes stalls, on main too: try again.
+	for range 3 {
+		var conn *piondtls.Conn
+		if conn, err = piondtls.Dial("udp", addr, opts...); err != nil {
+			break
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err = conn.HandshakeContext(ctx)
+		cancel()
+		if err == nil {
+			t.Cleanup(func() { _ = conn.Close() })
+			return &rawPeer{t: t, ep: ep, conn: conn, mid: 1000}
+		}
+		_ = conn.Close()
+	}
+	t.Fatal(err)
+	return nil
 }
 
 func (p *rawPeer) send(m message.Message) {

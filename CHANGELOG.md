@@ -4,6 +4,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+- Go API, for transport bindings: `Server.ObservationIdentity` returns the identity of the client that an observation was started on, and `Identity.SameSecurity` reports whether a peer may notify for that client (#998).
+
 ### Changed
 - All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
 - At most 8192 DTLS or TLS handshakes can be unfinished per listener; at the limit the oldest is cancelled. v0.1.0 had no limit. In `lwm2md`, set it with `-max-pending-handshakes`.
@@ -13,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
 - CoAP over UDP and DTLS (#982): requests are retransmitted after 2-3 s with exponential back-off, a repeated final Block1 block gets the original response, and the remaining blocks of a notification larger than one block are fetched (see *Known limits*).
 - Plain UDP, with and without OSCORE: a notification that is the first message from a new source address (the device's NAT mapping changed) is still delivered after the go-coap upgrade (#995).
-- A notification is accepted only with the security of its observation: from the same DTLS or TLS identity, protected with the same OSCORE context, or NoSec for a NoSec observation. Before, whoever knew the token of an observation could notify over another transport or DTLS session. Over UDP and DTLS such a notification now gets a Reset, or is dropped if it is unprotected and the observation uses OSCORE (#998).
+- A notification is accepted only with the security of its observation: from the same DTLS or TLS identity, protected with the same OSCORE context, or NoSec for a NoSec observation. Before, whoever knew the token of an observation could notify over another transport or DTLS session. Over UDP, DTLS, SMS, NIDD and LoRaWAN such a notification now gets a Reset; an unprotected one that may be a forgery of an OSCORE device's is dropped without a Reset, and TCP and WebSockets, which have no Reset, drop it too. A device that renews its X.509 certificate must register again before it notifies: the new certificate is another identity, and a notification with it gets a Reset, which ends the observation at the device (#998).
 - A device registered with OSCORE, over plain UDP or DTLS, stays reachable while it is silent. Its connection was closed after about 16 s without traffic, and requests to it then failed with `EOF` until it sent something (#1005).
 
 ### Known limits

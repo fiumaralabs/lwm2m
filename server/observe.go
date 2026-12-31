@@ -373,7 +373,8 @@ func (s *Server) KnownObservation(tok []byte) bool {
 // ObservationIdentity returns the identity of the client that the observation
 // with token tok was started on. Bindings treat a notification from a peer
 // without the same security (Identity.SameSecurity) like one for an unknown
-// token.
+// token, except that an unprotected one for an OSCORE observation is dropped
+// without a Reset if it may be forged in the name of the device.
 func (s *Server) ObservationIdentity(tok []byte) (Identity, bool) {
 	ob, ok := s.obs.get(tok)
 	if !ok {
