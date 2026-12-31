@@ -10,9 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
 - CoAP over UDP and DTLS (#982): a repeated final Block1 block gets the original response.
-
-### Known limits
-- Plain UDP: a notification from a new source address (the device's NAT mapping changed) is lost until the device sends a request from that address. A confirmable one gets a Reset, which can end the observation on the device. DTLS with Connection ID is not affected (#995).
+- Plain UDP, with and without OSCORE: a notification that is the first message from a new source address (the device's NAT mapping changed) is still delivered after the go-coap upgrade (#995).
 
 ## [0.1.0] - 2026-12-30
 
