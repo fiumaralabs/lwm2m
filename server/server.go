@@ -89,7 +89,7 @@ type Server struct {
 	sweepLogged time.Time // last failed expiry sweep logged
 
 	mu                sync.Mutex
-	registrationLocks [64]sync.Mutex
+	registrationLocks endpointLocks // serialize the registration changes of an endpoint
 	replayMu          sync.Mutex
 	replays           replayCache
 	replayTimer       *time.Timer
