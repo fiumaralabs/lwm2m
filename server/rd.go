@@ -296,6 +296,7 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	// Publish it before Add: expiry or deregistration can race a committed Add.
 	candidate := reg
 	s.modelStates.Store(candidate.ID, candidate.models)
+	s.sessions.set(candidate.ID, peer)
 	var old *Registration
 	var replayed bool
 	var previous *Registration
@@ -343,11 +344,13 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		old = s.store.Add(reg)
 		return nil
 	}); err != nil {
+		s.sessions.drop(candidate.ID)
 		s.modelStates.Delete(candidate.ID)
 		candidate.models.end(candidate.ID)
 		return replyCode(failureCode(err))
 	}
 	if replayed {
+		s.sessions.drop(candidate.ID)
 		s.modelStates.Delete(candidate.ID)
 		candidate.models.end(candidate.ID)
 		return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", reg.ID}}}
@@ -507,10 +510,13 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 	r.peer = peerConn
 	reg = &r
 	var updated bool
+	oldSession := s.sessions.set(reg.ID, peerConn)
 	if err := guardPeer(peerConn, func() (err error) { updated, err = s.registrations().UpdateChecked(reg); return err }); err != nil {
+		s.sessions.undo(reg.ID, peerConn, oldSession)
 		return replyCode(failureCode(err))
 	}
 	if !updated {
+		s.sessions.drop(reg.ID)
 		return replyCode(codes.NotFound) // removed concurrently
 	}
 	wasAsleep := s.queues.markAwake(reg) // awake at once; waiters go after the reply (GEN-10)

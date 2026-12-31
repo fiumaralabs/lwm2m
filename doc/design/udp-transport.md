@@ -92,7 +92,7 @@ Still open on the current path, and not to be copied:
 
 | Issue | Lean path |
 |---|---|
-| [#997](https://github.com/fiumaralabs/lwm2m/issues/997): no cap on peers without a registration. Measured before #1004, one request from a new address cost 3 goroutines and about 21 KB until it was idle | Cap them (§2.5) |
+| [#997](https://github.com/fiumaralabs/lwm2m/issues/997): no cap on peers without a registration. Now capped at 100,000 per listener (`transport/coap/peerlimit.go`) | The same rule and setting (§2.5) |
 | [#998](https://github.com/fiumaralabs/lwm2m/issues/998): the token of a DTLS device's observation is accepted over plain UDP | Accept a token only on the security mode of its observation (§2.2) |
 | [#1005](https://github.com/fiumaralabs/lwm2m/issues/1005): a registered OSCORE device counts as unregistered. After the idle limit its connection is closed, and a Read fails with `EOF` [probe] | Count it as registered (§2.5) |
 | [#1003](https://github.com/fiumaralabs/lwm2m/issues/1003): Read p99 went from 0.952 to 1.10 ms since v0.1.0. No single PR explains it. The memory part of that issue is explained: go-coap's larger objects (#993) and the goroutine of #996, neither of which the lean path has | Open question, followed in #1003. The Read gate compares with the better of our two builds, so it does not hide this |
@@ -209,18 +209,20 @@ This does not help when the store that every request needs is itself slow. Then 
 
 **When is a peer registered?** When the core has a live registration for the peer itself **or for an OSCORE peer on top of it**. The core registers the `oscorePeer`, so `Registered(transport peer)` alone is false for an OSCORE device. The adapter answers this question in one function, which the cap, the idle check and the traffic classes all use. The current path gets the same rule in #1005.
 
-**Peers without a registration** (#997): registered peers do not count towards the cap. Use the setting and default that #997 chooses, so both paths have one. A device that notifies from a new address counts as unregistered until it registers there; if its peer is dropped, its next notification creates a new one.
+**Peers without a registration** (#997): registered peers do not count towards the cap. The setting is `-max-unregistered-peers`, 100,000 by default, for both paths. A device that notifies from a new address counts as unregistered until it registers there; if its peer is dropped, its next notification creates a new one.
 
 **Neither the cap nor the idle check (16 s) drops a peer that:**
 
 1. is registered;
-2. has a message queued or running, including its `after`, or an exchange or block transfer pending. `Registered` only becomes true in `after`, so without this rule a spray could drop a device while it registers;
-3. had a successful request or a stored notification in the last 247 s. Dropping it would forget message IDs that matter (§2.6);
-4. had a request from us in the last 247 s, so that our own message IDs are not reused (§2.7).
+2. has a message queued or running, including its `after`, or an exchange pending. An unfinished Block1 upload does not protect a peer, or a spray of first blocks would fill the cap. `Registered` becomes true when the registration is stored, so without this rule a spray could drop a device while it registers;
+3. *(idle check only)* had a successful request or a stored notification in the last 247 s. Dropping it would forget message IDs that matter (§2.6);
+4. *(idle check only)* had a request from us in the last 247 s, so that our own message IDs are not reused (§2.7).
 
-If no peer may be dropped, the datagram from the new address is. A spoofed address passes rules 3 and 4 only by registering, or with a valid observation token.
+**At the cap only rules 1 and 2 hold** (#997, #1007). With rules 3 and 4, registering one endpoint from many addresses would leave peers that cannot be dropped for 247 s, and about 405 Registers/s would block every new address. The cost is that, at the cap, a late copy of a request from a dropped peer can be handled again. The current path has that at any time, since it closes idle peers after 16 s.
 
-The check never holds a lock while it calls the core: see that the peer is idle, release the lock, ask whether it is registered, take the lock again, and remove the peer only if nothing arrived in between.
+If no peer may be dropped, the datagram from the new address is.
+
+The check never holds a lock while it calls the core: see that the peer is idle, release the lock, ask whether it is registered, take the lock again, and remove the peer only if nothing arrived in between. (The current path does ask `Registered`, a lookup in memory, under its lock. A message that arrives after a peer was chosen is dropped without a trace, so that a Register cannot succeed on a peer that is being removed.)
 
 **Buffers:** each reader has one 64 KiB read buffer. A message for a worker is copied into a pooled 2 KiB buffer, or a larger one if needed. The buffer returns to the pool after the reply is sent. Anything the core keeps must be copied; race tests plus overwriting returned buffers in test builds check this.
 
@@ -263,7 +265,7 @@ This runs **before** Block1 reassembly. CON and NON have the same 247 s, as in g
 
 This assumes about 100 bytes per small reply, including overhead. At 10,000 devices with one Update per 60 s, the memory gate's load, it is about 5 MB.
 
-**Dropped peers.** Dropping a peer drops its IDs. That is safe for the peers that §2.5 allows to be dropped: none of their messages had an effect in the last 247 s, so a late copy repeats nothing.
+**Dropped peers.** Dropping a peer drops its IDs. That is safe for the peers that the idle check of §2.5 drops (at the cap it is a trade-off, see there): none of their messages had an effect in the last 247 s, so a late copy repeats nothing.
 
 A restart loses all entries, as today. After it, only the durable registration store and the receipt store recognise a duplicate.
 
