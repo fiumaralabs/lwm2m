@@ -57,5 +57,12 @@ func (a Identity) Equal(b Identity) bool {
 	return a.Addr == b.Addr
 }
 
+// SameSecurity reports whether a peer with identity b may notify for the
+// client a: the same authenticated peer, or both NoSec. A NoSec address can
+// change (NAT), and then the token of the observation has to do.
+func (a Identity) SameSecurity(b Identity) bool {
+	return a.Equal(b) || !a.Secure() && !b.Secure()
+}
+
 // Secure reports whether the identity was authenticated by a secure transport, OSCORE, or a trusted broker ACL.
 func (a Identity) Secure() bool { return a.Mode != ModeNoSec }

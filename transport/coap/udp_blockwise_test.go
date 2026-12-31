@@ -16,6 +16,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/net/blockwise"
+	"github.com/plgd-dev/go-coap/v3/udp/coder"
 )
 
 // Block-wise requests to a device, and transfers over a network that loses
@@ -200,7 +201,10 @@ func (p *udpProxy) loseOnce(lose func(up bool, m message.Message) bool) *atomic.
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.tamper = func(d datagram) []byte {
-		m := decode(p.t, d.data)
+		m := message.Message{Options: make(message.Options, 0, 32)}
+		if _, err := coder.DefaultCoder.Decode(d.data, &m); err != nil {
+			return d.data // not on the test's goroutine, so no Fatal
+		}
 		k := fmt.Sprint(d.up, m.Type, m.MessageID)
 		if !seen[k] && lose(d.up, m) {
 			seen[k] = true
@@ -227,19 +231,21 @@ func alternate(block message.OptionID, requestsUp bool) func(bool, message.Messa
 
 // lossyPeer is a registered device behind a proxy.
 func (h *harness) lossyPeer(t *testing.T) (*udpProxy, *rawPeer) {
-	px := h.through(t)
-	d := h.rawPeer(t, "raw", false)
+	px, d := h.through(t, "raw")
 	d.register("raw")
 	return px, d
 }
 
+// Four blocks, so that the reply to the last one is lost: its repeat must not
+// take effect again.
+//
 // Proves: COAP-04
 func TestBlock1FromDeviceLosesEachBlock(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	px, d := h.lossyPeer(t)
 	lost := px.loseOnce(alternate(message.Block1, true))
-	text := string(numbered(1500))
+	text := string(numbered(1900))
 	body := fmt.Appendf(nil, `[{"n":"/3/0/0","vs":%q}]`, text)
 	for num := int64(0); num*512 < int64(len(body)); num++ {
 		end := min((num+1)*512, int64(len(body)))
@@ -255,7 +261,7 @@ func TestBlock1FromDeviceLosesEachBlock(t *testing.T) {
 		}
 	}
 	d.settle()
-	if lost.Load() < 3 {
+	if lost.Load() != 4 {
 		t.Errorf("%d datagrams lost, want one for each block", lost.Load())
 	}
 	h.ev.mu.Lock()
