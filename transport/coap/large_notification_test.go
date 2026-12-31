@@ -305,10 +305,15 @@ func TestLargeNotificationSmallerBlocks(t *testing.T) {
 		h.wantDelivered(ob, body)
 
 		for i, bad := range []struct {
-			szx blockwise.SZX
-			num int64
-		}{{blockwise.SZX256, 1}, {blockwise.SZX1024, 0}, {blockwise.SZX512, 2}} {
+			good int // blocks answered as requested before
+			szx  blockwise.SZX
+			num  int64
+		}{{0, blockwise.SZX256, 1}, {0, blockwise.SZX512, 2}, {1, blockwise.SZX1024, 1}} {
 			d.notify(tok, uint32(3+i), body, false)
+			for range bad.good {
+				req, szx, num, _ := d.blockRequest(time.Second)
+				d.answer(req, body, false, szx, num)
+			}
 			req, _, _, ok := d.blockRequest(time.Second)
 			if !ok {
 				t.Fatal("no Block2 request")
