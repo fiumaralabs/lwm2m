@@ -314,7 +314,7 @@ func (b *Binding) blockSZX() blockwise.SZX {
 // ListenUDP serves CoAP over plain UDP (NoSec, T §5.3) on addr and returns
 // the bound address.
 func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
-	l, err := newUDPListener(addr, b.srv.KnownObservation)
+	l, err := newUDPListener(addr, b.observedOverUDP)
 	if err != nil {
 		return nil, err
 	}
@@ -676,9 +676,9 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 func isResponseCode(c codes.Code) bool { return c >= 64 && c < 192 }
 
 // processUDP is go-coap's received-message hook for UDP and DTLS. It
-// answers notifications for unknown observations with Reset (OBS-02). After
-// the message is handled (and its response written) it runs the
-// handler's deferred actions (GEN-10).
+// answers notifications for unknown observations, or without the security of
+// their observation, with Reset (OBS-02). After the message is handled (and
+// its response written) it runs the handler's deferred actions (GEN-10).
 func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
 	b.mu.Lock()
 	if b.closed {
@@ -693,8 +693,7 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 		b.onInboundCON(cc.RemoteAddr(), uint16(req.MessageID()))
 	}
 
-	if isResponseCode(req.Code()) && req.HasOption(message.Observe) && len(req.Token()) > 0 &&
-		!b.srv.KnownObservation(req.Token()) && (req.Type() == message.Confirmable || req.Type() == message.NonConfirmable) {
+	if b.refusesNotification(req, cc) {
 		rst := cc.AcquireMessage(cc.Context())
 		rst.SetType(message.Reset)
 		rst.SetCode(codes.Empty)

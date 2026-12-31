@@ -65,6 +65,8 @@ the same exported API:
   `Peer.Exchange`.
 - `Server.KnownObservation(token)`: lets a transport answer a notification
   for an unknown observation with Reset (OBS-02) before decoding it.
+- `Server.ObservationIdentity(token)` and `Identity.SameSecurity`: let it do
+  the same for a notification without the security of its observation (#998).
 
 Splitting the CoAP adapters out needed three more, added deliberately:
 
