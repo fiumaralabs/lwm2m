@@ -27,6 +27,7 @@ type Observation struct {
 	Created        time.Time
 
 	token   message.Token
+	client  Identity // of the registration; it does not change
 	lastSeq uint32
 	lastAt  time.Time
 	haveSeq bool
@@ -200,6 +201,7 @@ func (s *Server) newObservation(reg *Registration, paths []lwm2m.Path, composite
 		Composite:      composite,
 		Created:        s.cfg.Now(),
 		token:          tok,
+		client:         reg.Identity,
 	}
 }
 
@@ -281,7 +283,11 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	if !ok {
 		return nil
 	}
-	if !s.admittedIngress(reg, peer.Identity()) {
+	id := peer.Identity()
+	if !reg.Identity.SameSecurity(id) {
+		return nil // another peer knows the token (#998)
+	}
+	if !s.admittedIngress(reg, id) {
 		now := time.Now()
 		s.obs.mu.Lock()
 		shouldLog := s.obs.lastDropLog.IsZero() || now.Sub(s.obs.lastDropLog) >= time.Minute
@@ -362,6 +368,18 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 func (s *Server) KnownObservation(tok []byte) bool {
 	_, ok := s.obs.get(tok)
 	return ok
+}
+
+// ObservationIdentity returns the identity of the client that the observation
+// with token tok was started on. Bindings treat a notification from a peer
+// without the same security (Identity.SameSecurity) like one for an unknown
+// token.
+func (s *Server) ObservationIdentity(tok []byte) (Identity, bool) {
+	ob, ok := s.obs.get(tok)
+	if !ok {
+		return Identity{}, false
+	}
+	return ob.client, true
 }
 
 // ForgetObservation passively cancels an observation by token. Subsequent
