@@ -226,6 +226,7 @@ type udpProxy struct {
 	client *net.UDPAddr
 	log    []datagram
 	tamper func(d datagram) []byte // nil result drops the datagram
+	faults *injector               // applied after tamper; see inject
 }
 
 func newProxy(t *testing.T, server string) *udpProxy {
@@ -295,9 +296,7 @@ func (p *udpProxy) fromClient() {
 		p.client = from
 		up := p.up
 		p.mu.Unlock()
-		if out := p.pass(datagram{up: true, data: buf[:n]}); out != nil {
-			_, _ = up.WriteToUDP(out, p.server)
-		}
+		p.forward(datagram{up: true, data: buf[:n]}, func(b []byte) { _, _ = up.WriteToUDP(b, p.server) })
 	}
 }
 
@@ -311,9 +310,11 @@ func (p *udpProxy) fromServer(up *net.UDPConn) {
 		p.mu.Lock()
 		client := p.client
 		p.mu.Unlock()
-		if out := p.pass(datagram{data: buf[:n]}); out != nil && client != nil {
-			_, _ = p.front.WriteToUDP(out, client)
-		}
+		p.forward(datagram{data: buf[:n]}, func(b []byte) {
+			if client != nil {
+				_, _ = p.front.WriteToUDP(b, client)
+			}
+		})
 	}
 }
 
