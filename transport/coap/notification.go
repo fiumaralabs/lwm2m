@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/coapdo"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -27,18 +28,29 @@ import (
 
 type notificationKey struct{}
 
-func wrapNotification(m *pool.Message) {
+type receivedNotification struct {
+	code    codes.Code
+	arrived time.Time
+}
+
+func wrapNotification(m *pool.Message, arrived time.Time) {
 	if !m.HasOption(message.OSCORE) {
 		takeBlock(m, message.Block2) // completeNotification fetches the rest
 	}
-	m.SetContext(context.WithValue(m.Context(), notificationKey{}, m.Code()))
+	m.SetContext(context.WithValue(m.Context(), notificationKey{}, receivedNotification{m.Code(), arrived}))
 	m.SetCode(codes.POST)
 }
 
 func unwrapNotification(m *pool.Message) {
-	if code, ok := m.Context().Value(notificationKey{}).(codes.Code); ok {
-		m.SetCode(code)
+	if n, ok := m.Context().Value(notificationKey{}).(receivedNotification); ok {
+		m.SetCode(n.code)
 	}
+}
+
+// arrivedAt is when a notification arrived, or zero for another message.
+func arrivedAt(m *pool.Message) time.Time {
+	n, _ := m.Context().Value(notificationKey{}).(receivedNotification)
+	return n.arrived
 }
 
 type observeKey struct {
@@ -116,27 +128,28 @@ func (b *Binding) completeNotification(w mux.ResponseWriter, m *mux.Message) boo
 	opt, ok := takenBlock(m.Message)
 	szx, num, more, err := blockwise.DecodeBlockOption(opt)
 	if !ok || err == nil && num == 0 && !more {
-		b.arrived(m.Token(), seq, nil) // the core checks its order
+		b.arrived(m.Token(), seq, arrivedAt(m.Message), nil) // the core checks its order
 		return false
 	}
 	msg, msgErr := FromPool(m.Message)
 	if err != nil || msgErr != nil || num != 0 || int64(len(msg.Payload)) != szx.Size() {
 		return true // malformed: ignored
 	}
+	msg.Received = arrivedAt(m.Message)
 	etag, _ := m.ETag()
 	t := &transfer{cc: cc, msg: msg, etag: bytes.Clone(etag), szx: szx}
-	if b.arrived(msg.Token, seq, t) {
+	if b.arrived(msg.Token, seq, msg.Received, t) {
 		b.defer_(cc, func() { b.start(t) }) // after the ACK
 	}
 	return true
 }
 
 // runTransfer completes and delivers the notification of t, unless a newer
-// one arrives first.
+// one arrives or the observation ends first.
 func (b *Binding) runTransfer(t *transfer) {
 	err := b.fetchRest(t)
 	switch {
-	case !b.transfers.finish(t): // ended by a newer notification
+	case !b.transfers.finish(t), !b.srv.KnownObservation(t.msg.Token):
 	case err != nil:
 		log.Printf("coap: %v: notification dropped: %v", t.cc.RemoteAddr(), err)
 	default:

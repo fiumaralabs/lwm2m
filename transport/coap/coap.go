@@ -637,6 +637,7 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 		return
 	}
 	if _, udp := cc.(*client.Conn); udp && isResponseCode(msg.Code) && msg.Observe != nil {
+		msg.Received = arrivedAt(m.Message)
 		if err := b.srv.AcceptNotification(b.peerOf(cc), msg); err != nil {
 			panic(abortNotification{})
 		}
@@ -705,7 +706,7 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	}
 	takeBlock1(req)
 	if b.isNotification(req, cc) {
-		wrapNotification(req)
+		wrapNotification(req, b.srv.Config().Now())
 	} else if _, ok := b.blockReqs.Load(observeKey{cc, string(req.Token())}); ok && isResponseCode(req.Code()) {
 		takeBlock(req, message.Block2)
 	}

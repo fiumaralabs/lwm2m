@@ -14,7 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Plain UDP, with and without OSCORE: a notification that is the first message from a new source address (the device's NAT mapping changed) is still delivered after the go-coap upgrade (#995).
 
 ### Known limits
-- A notification larger than one block (CoAP over UDP and DTLS) is acknowledged before the other blocks are fetched, because a device may not answer requests until its notification is acknowledged. If fetching or storing it then fails, that value is lost and the failure is logged. A newer notification of the same observation ends the fetch, so a value that changes faster than it can be fetched arrives only once it settles. Notifications that fit in one block are still acknowledged only after they are stored.
+- A notification larger than one block (CoAP over UDP and DTLS) is acknowledged before the other blocks are fetched, because a device may not answer requests until its notification is acknowledged. If fetching or storing it then fails, that value is lost and the failure is logged. A newer notification, or the end of the observation, ends the fetch, so a value that changes faster than it can be fetched arrives only once it settles. Notifications that fit in one block are still acknowledged only after they are stored.
 - Block-wise OSCORE notifications are not supported: the other blocks are not fetched, and a notification with an inner Block2 option is delivered with its first block only.
 
 ## [0.1.0] - 2026-12-30

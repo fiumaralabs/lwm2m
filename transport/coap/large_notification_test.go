@@ -35,7 +35,7 @@ func (p *rawPeer) observe(h *harness, path string, seq uint32) (*server.Observat
 	p.t.Helper()
 	obs := make(chan *server.Observation, 1)
 	go func() {
-		ob, _, err := h.srv.Observe(h.ctx, "raw", lwm2m.MustParsePath(path), server.ObserveOptions{})
+		ob, _, err := h.srv.Observe(h.ctx, p.ep, lwm2m.MustParsePath(path), server.ObserveOptions{})
 		if err != nil {
 			p.t.Error(err)
 		}
@@ -54,6 +54,10 @@ func (p *rawPeer) observe(h *harness, path string, seq uint32) (*server.Observat
 // notify sends body, or its first block, as a CON.
 func (p *rawPeer) notify(tok message.Token, seq uint32, body string, etag bool) {
 	p.t.Helper()
+	p.send(p.notification(tok, seq, body, etag))
+}
+
+func (p *rawPeer) notification(tok message.Token, seq uint32, body string, etag bool) message.Message {
 	p.mid++
 	m := message.Message{Type: message.Confirmable, Code: codes.Content, MessageID: p.mid, Token: tok, Payload: []byte(body)}
 	for _, o := range etagOf(body, etag) {
@@ -65,7 +69,7 @@ func (p *rawPeer) notify(tok message.Token, seq uint32, body string, etag bool) 
 		m.Options = m.Options.Add(blockOption(message.Block2, blockwise.SZX512, 0, true))
 		m.Payload = m.Payload[:512]
 	}
-	p.send(m)
+	return m
 }
 
 // acked waits for the ACK of the last notification. No request may come first.
@@ -94,6 +98,10 @@ func (p *rawPeer) blockRequest(d time.Duration) (message.Message, blockwise.SZX,
 // answer sends block num of body in reply to req.
 func (p *rawPeer) answer(req message.Message, body string, etag bool, szx blockwise.SZX, num int64) {
 	p.t.Helper()
+	p.send(blockResponse(req, body, etag, szx, num))
+}
+
+func blockResponse(req message.Message, body string, etag bool, szx blockwise.SZX, num int64) message.Message {
 	from, to := num*szx.Size(), min((num+1)*szx.Size(), int64(len(body)))
 	m := message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token, Payload: []byte(body[from:to])}
 	for _, o := range etagOf(body, etag) {
@@ -101,7 +109,7 @@ func (p *rawPeer) answer(req message.Message, body string, etag bool, szx blockw
 	}
 	m.Options = m.Options.Add(uintOption(message.ContentFormat, 0))
 	m.Options = m.Options.Add(blockOption(message.Block2, szx, num, to < int64(len(body))))
-	p.send(m)
+	return m
 }
 
 // serve answers Block2 requests with body until none comes for 500 ms, and
@@ -244,6 +252,71 @@ func TestLargeNotificationFreshness(t *testing.T) {
 		d.serve(c, false)
 		h.wantDelivered(ob, a, b, c)
 	})
+}
+
+// The 128 s of RFC 7641 §3.4 count from the arrival of a notification, also
+// when fetching the rest of it takes long.
+func TestLargeNotificationFreshnessCountsFromArrival(t *testing.T) {
+	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+		ob, tok := d.observe(h, "/3/0/0", 1)
+		a, b := largeBody("A"), largeBody("B")
+		d.notify(tok, 100, a, false)
+		req, szx, num, ok := d.blockRequest(time.Second)
+		if !ok {
+			t.Fatal("no Block2 request")
+		}
+		h.clock.Add(70 * time.Second)
+		d.answer(req, a, false, szx, num)
+		d.serve(a, false)
+		h.wantDelivered(ob, a)
+		h.clock.Add(60 * time.Second)
+		d.notify(tok, 5, b, false) // the device restarted its count
+		d.serve(b, false)
+		h.wantDelivered(ob, a, b)
+	})
+}
+
+// The end of an observation ends its transfer, which frees the device's only
+// request slot (NSTART, RFC 7252 §4.7).
+func TestEndOfObservationEndsTransfer(t *testing.T) {
+	for name, end := range map[string]func(*testing.T, *harness, *rawPeer, *server.Observation){
+		"cancel": func(t *testing.T, h *harness, _ *rawPeer, ob *server.Observation) {
+			if _, err := h.srv.CancelObservation(h.ctx, ob, false); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"deregister": func(t *testing.T, h *harness, d *rawPeer, ob *server.Observation) {
+			d.send(d.request(codes.DELETE, "rd/"+ob.RegistrationID, nil))
+			if m := d.mustRecv("De-register response"); m.Code != codes.Deleted {
+				t.Fatalf("de-register: %v", m)
+			}
+			d.register("raw")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			overUDPAndDTLS(t, 30*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+				ob, tok := d.observe(h, "/3/0/0", 1)
+				d.notify(tok, 2, largeBody("A"), false)
+				if _, _, _, ok := d.blockRequest(time.Second); !ok {
+					t.Fatal("no Block2 request")
+				}
+				end(t, h, d, ob)
+				done := h.readAsync("raw")
+				req, ok := d.recv(time.Second) // a retransmission comes after 2 s
+				if !ok || req.Options.HasOption(message.Block2) {
+					t.Fatalf("got %v (%v), want the Read request", req, ok)
+				}
+				d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token, Payload: []byte("x")})
+				if err := <-done; err != nil {
+					t.Error(err)
+				}
+				if m, ok := d.recv(4 * time.Second); ok {
+					t.Errorf("got %v after the observation ended", m)
+				}
+				h.wantDelivered(ob)
+			})
+		})
+	}
 }
 
 // An unprotected notification for an OSCORE observation is dropped, also when

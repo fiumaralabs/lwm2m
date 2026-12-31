@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/plgd-dev/go-coap/v3/net/blockwise"
@@ -32,14 +33,15 @@ type transfers struct {
 }
 
 // arrived notes a notification of the observation with token, whose Observe
-// value is seq, and ends the transfer of an older one. next is the transfer
-// it needs, or nil if it is complete. arrived reports false, and changes
-// nothing, if a newer notification has arrived before (RFC 7641 §3.4).
-func (b *Binding) arrived(token []byte, seq *uint32, next *transfer) bool {
+// value is seq, at time at, and ends the transfer of an older one. next is the
+// transfer it needs, or nil if it is complete; it ends with the observation.
+// arrived reports false, and changes nothing, if a newer notification has
+// arrived before (RFC 7641 §3.4).
+func (b *Binding) arrived(token []byte, seq *uint32, at time.Time, next *transfer) bool {
 	q := &b.transfers
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if seq != nil && !b.srv.NoteNotification(token, *seq) {
+	if seq != nil && !b.srv.NoteNotification(token, *seq, at) {
 		return false
 	}
 	k := string(token)
@@ -51,7 +53,9 @@ func (b *Binding) arrived(token []byte, seq *uint32, next *transfer) bool {
 		}
 	}
 	if next != nil {
-		next.ctx, next.cancel = context.WithCancel(next.cc.Context())
+		ctx, cancel := context.WithCancel(next.cc.Context())
+		stop := context.AfterFunc(b.srv.ObservationContext(token), cancel)
+		next.ctx, next.cancel = ctx, func() { stop(); cancel() }
 		q.current[k] = next
 	}
 	return true

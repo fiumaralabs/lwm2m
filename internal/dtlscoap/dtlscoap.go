@@ -147,6 +147,25 @@ type Conn struct {
 // ConnectionKey identifies the underlying connection used by handshake callbacks.
 func (c *Conn) ConnectionKey() io.Closer { return c.pc }
 
+// writeTimeout bounds a write, as go-coap's default WriteTimeout does.
+const writeTimeout = 5 * time.Second
+
+// SetWriteDeadline does nothing: Write sets its own deadline. go-coap moves
+// the deadline to the present when the request that is being written ends, for
+// example because its caller gave up, and closes the connection when the write
+// then fails. The end of a request must only end the wait for its response.
+func (c *Conn) SetWriteDeadline(time.Time) error { return nil }
+
+// Write sends b as one record. If that takes longer than writeTimeout it
+// fails, and go-coap closes the connection. go-coap runs one Write at a time.
+func (c *Conn) Write(b []byte) (int, error) {
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(writeTimeout)); err != nil {
+		return 0, err
+	}
+	defer func() { _ = c.Conn.SetWriteDeadline(time.Time{}) }()
+	return c.Conn.Write(b)
+}
+
 // HandshakeContext runs the handshake, then lets the connection take over
 // its address if it replaces an association (demux).
 func (c *Conn) HandshakeContext(ctx context.Context) error {

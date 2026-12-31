@@ -35,6 +35,9 @@ type Observation struct {
 	arrivedMu  sync.Mutex // not seqMu, which is held while storing
 	arrivedSeq uint32
 	arrivedAt  time.Time // zero: none
+
+	ctx context.Context // ends with the observation; nil until asked for
+	end context.CancelFunc
 }
 
 // observations indexes active observations by token.
@@ -64,17 +67,26 @@ func (o *observations) get(tok message.Token) (*Observation, bool) {
 func (o *observations) remove(tok message.Token) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	_, ok := o.byToken[string(tok)]
-	delete(o.byToken, string(tok))
+	ob, ok := o.byToken[string(tok)]
+	if ok {
+		o.removeLocked(ob)
+	}
 	return ok
+}
+
+func (o *observations) removeLocked(ob *Observation) {
+	delete(o.byToken, string(ob.token))
+	if ob.end != nil {
+		ob.end()
+	}
 }
 
 func (o *observations) removeRegistration(regID string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	for k, ob := range o.byToken {
+	for _, ob := range o.byToken {
 		if ob.RegistrationID == regID {
-			delete(o.byToken, k)
+			o.removeLocked(ob)
 		}
 	}
 }
@@ -291,7 +303,11 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	ob.seqMu.Lock()
 	now, finishUplink := s.beginUplink()
 	defer finishUplink()
-	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, now) {
+	at := m.Received
+	if at.IsZero() {
+		at = now
+	}
+	if m.Observe != nil && ob.haveSeq && !newerNotification(ob.lastSeq, *m.Observe, ob.lastAt, at) {
 		ob.seqMu.Unlock()
 		return nil
 	}
@@ -305,7 +321,7 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 				persistErr = s.cfg.OnNotificationPersist(n)
 			}
 			if persistErr == nil {
-				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+				ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, at, true
 			}
 			ob.seqMu.Unlock()
 			unlocked = true
@@ -323,7 +339,7 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 		return nil
 	}
 	if m.Observe != nil {
-		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, now, true
+		ob.lastSeq, ob.lastAt, ob.haveSeq = *m.Observe, at, true
 	}
 	ob.seqMu.Unlock()
 	s.queues.wake(reg) // a notification means the client is awake (QM-03)
@@ -354,23 +370,39 @@ func (s *Server) ForgetObservation(tok []byte) {
 	s.obs.remove(tok)
 }
 
-// NoteNotification notes that a notification with Observe value seq arrived
-// for the observation with token tok. It reports whether it is newer than all
-// that arrived before (RFC 7641 §3.4), delivered or not. A binding asks before
+// ObservationContext returns a context that ends with the observation with
+// token tok, and has ended if there is none.
+func (s *Server) ObservationContext(tok []byte) context.Context {
+	s.obs.mu.Lock()
+	defer s.obs.mu.Unlock()
+	ob, ok := s.obs.byToken[string(tok)]
+	if !ok {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		return ctx
+	}
+	if ob.ctx == nil {
+		ob.ctx, ob.end = context.WithCancel(context.Background())
+	}
+	return ob.ctx
+}
+
+// NoteNotification notes that a notification with Observe value seq arrived at
+// time at for the observation with token tok. It reports whether it is newer
+// than all that arrived before (RFC 7641 §3.4), delivered or not. A binding asks before
 // it fetches the rest of a notification: with the blocks that a client serves
 // now, only the newest one can be completed.
-func (s *Server) NoteNotification(tok []byte, seq uint32) bool {
+func (s *Server) NoteNotification(tok []byte, seq uint32, at time.Time) bool {
 	ob, ok := s.obs.get(tok)
 	if !ok {
 		return false
 	}
-	now := s.cfg.Now()
 	ob.arrivedMu.Lock()
 	defer ob.arrivedMu.Unlock()
-	if !ob.arrivedAt.IsZero() && !newerNotification(ob.arrivedSeq, seq, ob.arrivedAt, now) {
+	if !ob.arrivedAt.IsZero() && !newerNotification(ob.arrivedSeq, seq, ob.arrivedAt, at) {
 		return false
 	}
-	ob.arrivedSeq, ob.arrivedAt = seq, now
+	ob.arrivedSeq, ob.arrivedAt = seq, at
 	return true
 }
 

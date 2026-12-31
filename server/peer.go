@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
@@ -25,6 +26,9 @@ type Message struct {
 	MessageID *uint16
 	Payload   []byte
 	Location  []string // response Location-Path segments
+	// Received is when a notification arrived, for its order (RFC 7641 §3.4).
+	// Zero: when the core gets it.
+	Received time.Time
 }
 
 // Peer is one transport session with a client: a CoAP/UDP or DTLS

@@ -25,6 +25,7 @@ import (
 // rawPeer is a device that sends and receives single CoAP datagrams.
 type rawPeer struct {
 	t    *testing.T
+	ep   string
 	conn net.Conn
 	mid  int32
 }
@@ -46,7 +47,8 @@ func overUDPAndDTLS(t *testing.T, timeout time.Duration, f func(*testing.T, *har
 	}
 }
 
-func (h *harness) rawPeer(t *testing.T, ep string, secure bool) *rawPeer {
+// rawPeer connects a device; more are DTLS options.
+func (h *harness) rawPeer(t *testing.T, ep string, secure bool, more ...piondtls.ClientOption) *rawPeer {
 	t.Helper()
 	var conn net.Conn
 	var err error
@@ -56,7 +58,7 @@ func (h *harness) rawPeer(t *testing.T, ep string, secure bool) *rawPeer {
 			t.Fatal(err)
 		}
 		addr, _ := net.ResolveUDPAddr("udp", h.dtls)
-		conn, err = piondtls.Dial("udp", addr, testclient.PSKConfig(ep, key)...)
+		conn, err = piondtls.Dial("udp", addr, with(testclient.PSKConfig(ep, key), more...)...)
 	} else {
 		conn, err = net.Dial("udp", h.addr)
 	}
@@ -64,22 +66,27 @@ func (h *harness) rawPeer(t *testing.T, ep string, secure bool) *rawPeer {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	return &rawPeer{t: t, conn: conn, mid: 1000}
+	return &rawPeer{t: t, ep: ep, conn: conn, mid: 1000}
 }
 
 func (p *rawPeer) send(m message.Message) {
 	p.t.Helper()
+	if err := p.write(m); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *rawPeer) write(m message.Message) error {
 	size, err := coder.DefaultCoder.Size(m)
 	if err != nil {
-		p.t.Fatal(err)
+		return err
 	}
 	buf := make([]byte, size)
 	if _, err := coder.DefaultCoder.Encode(m, buf); err != nil {
-		p.t.Fatal(err)
+		return err
 	}
-	if _, err := p.conn.Write(buf); err != nil {
-		p.t.Fatal(err)
-	}
+	_, err = p.conn.Write(buf)
+	return err
 }
 
 // recv returns the next datagram, or false after d.
