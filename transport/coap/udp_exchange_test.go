@@ -251,8 +251,7 @@ func TestCancelledReadFreesDevice(t *testing.T) {
 func TestNotificationsOverLossyNetwork(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	px := h.through(t)
-	d := h.rawPeer(t, "raw", false)
+	px, d := h.through(t, "raw")
 	d.register("raw")
 	ob, tok := d.observe(h, "/3/0/0", 1)
 	px.inject(faults{loss: 0.2, dup: 0.2, reorder: 0.5, maxDelay: 30 * time.Millisecond})
