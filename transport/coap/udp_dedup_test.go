@@ -141,19 +141,31 @@ func TestRepeatedRequestHasOneEffect(t *testing.T) {
 	})
 }
 
+// heldStore holds up Updates.
+type heldStore struct {
+	server.Store
+	*hold
+}
+
+func (s heldStore) Update(r *server.Registration) bool {
+	s.wait()
+	return s.Store.Update(r)
+}
+
 // Copies that arrive while the original is still being handled have no effect
-// of their own, and every reply is that of the original.
+// of their own, and every reply is that of the original. The request is an
+// Update, because the core itself recognises a repeated Register, and it is
+// held in the store, which is before its reply exists.
 //
 // Proves: COAP-07
 func TestDuplicateWhileHandlerRuns(t *testing.T) {
 	t.Parallel()
 	held := newHold()
 	defer held.open()
-	h := newHarness(t, func(c *server.Config) {
-		c.Authorize = func(string, server.Identity) bool { held.wait(); return true }
-	})
+	h := newHarness(t, func(c *server.Config) { c.Store = heldStore{server.NewMemoryStore(), held} })
 	d := h.rawPeer(t, "raw", false)
-	req := d.request(codes.POST, "rd", []byte("</3/0>"), registerQuery("raw")...)
+	d.register("raw")
+	req := d.request(codes.POST, "rd/"+mustReg(t, h, "raw").ID, nil)
 	d.send(req)
 	held.waiting(t, 1)
 	for range 3 {
@@ -164,8 +176,8 @@ func TestDuplicateWhileHandlerRuns(t *testing.T) {
 	}
 	held.open()
 	orig, ok := d.reply(req, 3*time.Second)
-	if !ok || orig.Code != codes.Created {
-		t.Fatalf("reply %v, want 2.01", orig)
+	if !ok || orig.Code != codes.Changed {
+		t.Fatalf("reply %v, want 2.04", orig)
 	}
 	for {
 		m, ok := d.recv(200 * time.Millisecond)
@@ -176,8 +188,9 @@ func TestDuplicateWhileHandlerRuns(t *testing.T) {
 			t.Errorf("another reply %v, want %v", m, orig)
 		}
 	}
-	if got := h.effects()["register"]; got != 1 || len(held.entered) != 0 {
-		t.Errorf("%d registrations and %d more handler calls, want 1 and 0", got, len(held.entered))
+	d.settle()
+	if got := h.effects()["update"]; got != 1 || len(held.entered) != 0 {
+		t.Errorf("%d updates and %d more store calls, want 1 and 0", got, len(held.entered))
 	}
 }
 
@@ -276,9 +289,8 @@ func TestLateDuplicateHasNoEffect(t *testing.T) {
 func TestRequestsOverLossyNetwork(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	px := h.through(t)
+	px, d := h.through(t, "raw")
 	px.inject(faults{loss: 0.2, dup: 0.2, reorder: 0.2, maxDelay: 30 * time.Millisecond})
-	d := h.rawPeer(t, "raw", false)
 
 	reg := d.exchange(d.request(codes.POST, "rd", []byte("</3/0>"), registerQuery("raw")...))
 	if reg.Code != codes.Created {

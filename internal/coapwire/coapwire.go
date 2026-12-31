@@ -317,6 +317,19 @@ func (c *Conn) exchange(ctx context.Context, tok string, mid uint16, b []byte) (
 	}
 }
 
+// refusesNotification reports whether m, a response that answers no request,
+// is a notification to answer with Reset, as over UDP: its observation is
+// unknown, or has other security than this channel (#998). For an OSCORE
+// observation there is no Reset, since that would let a forged notification
+// end it at the device: an unprotected one is dropped.
+func (c *Conn) refusesNotification(m *server.Message) bool {
+	want, ok := c.cfg.Server.ObservationIdentity(m.Token)
+	if !ok {
+		return m.Observe != nil
+	}
+	return want.Mode != server.ModeOSCORE && !want.SameSecurity(c.cfg.Identity)
+}
+
 // Receive handles one inbound CoAP message.
 func (c *Conn) Receive(ctx context.Context, b []byte) error {
 	f, err := Unmarshal(b)
@@ -343,6 +356,9 @@ func (c *Conn) Receive(ctx context.Context, b []byte) error {
 		c.mu.Lock()
 		ch := c.pending[string(m.Token)]
 		c.mu.Unlock()
+		if ch == nil && c.refusesNotification(m) {
+			return c.send(ctx, Frame{Type: message.Reset, MID: f.MID}) // OBS-02
+		}
 		var handled bool
 		var after func()
 		if ch == nil && c.cfg.OSCORE != nil {
@@ -354,12 +370,8 @@ func (c *Conn) Receive(ctx context.Context, b []byte) error {
 		case ch != nil:
 			ch <- received{f, b}
 		case handled: // OSCORE notification, delivered or dropped
-		case m.Observe != nil && c.cfg.Server.KnownObservation(m.Token):
+		case m.Observe != nil:
 			c.cfg.Server.HandleUplink(c, m)
-		case m.Observe != nil && f.Type != message.Acknowledgement:
-			// Notification of an unknown observation: Reset (OBS-02).
-			err = c.send(ctx, Frame{Type: message.Reset, MID: f.MID})
-			return err
 		}
 		if f.Type == message.Confirmable {
 			err = c.send(ctx, Frame{Type: message.Acknowledgement, MID: f.MID})

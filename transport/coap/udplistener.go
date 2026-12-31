@@ -21,7 +21,8 @@ import (
 // its notifications when its NAT mapping changed (#995).
 //
 // An unknown address gets a connection with a request, or with a notification
-// whose token belongs to an active observation (known). RFC 7252 §5.3.2 wants
+// whose token belongs to an active observation that does not use DTLS (known;
+// processUDP checks the rest of its security). RFC 7252 §5.3.2 wants
 // a response to come from the address of the request; the token, 8 random
 // bytes, replaces that check here. On NoSec, who can read the traffic can thus
 // forge a notification, as they can by forging the source address; OSCORE
