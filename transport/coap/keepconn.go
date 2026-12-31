@@ -1,6 +1,8 @@
 package coap
 
 import (
+	"slices"
+	"sync"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/options"
@@ -30,8 +32,38 @@ func (b *Binding) monitor() options.InactivityMonitorOpt[func(*client.Conn)] {
 		idle = idleClose
 	}
 	return options.WithInactivityMonitor(idle, func(cc *client.Conn) {
-		if p, ok := b.peers.Load(cc); !ok || !b.srv.Registered(p.(*coapPeer)) {
+		if p, ok := b.peers.Load(cc); !ok || !p.(*coapPeer).registered() {
 			_ = cc.Close()
 		}
 	})
+}
+
+// protectedPeers are the OSCORE peers of one session. A device that
+// registered with OSCORE is registered as its oscorePeer, not as the
+// coapPeer under it.
+type protectedPeers struct {
+	mu sync.Mutex
+	l  []*oscorePeer // usually one
+}
+
+// add adds p and forgets peers whose context was replaced or removed,
+// unless a registration still uses them.
+func (s *protectedPeers) add(p *oscorePeer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.l = append(slices.DeleteFunc(s.l, func(q *oscorePeer) bool {
+		current, ok := q.o.Get(q.e.Name)
+		return (!ok || current != q.e) && !q.o.b.srv.Registered(q)
+	}), p)
+}
+
+// registered reports whether the session carries a live registration, with
+// or without OSCORE.
+func (p *coapPeer) registered() bool {
+	if p.b.srv.Registered(p) {
+		return true
+	}
+	p.protected.mu.Lock()
+	defer p.protected.mu.Unlock()
+	return slices.ContainsFunc(p.protected.l, func(q *oscorePeer) bool { return p.b.srv.Registered(q) })
 }

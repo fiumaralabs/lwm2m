@@ -267,6 +267,17 @@ func TestOSCOREOverSMSNoSec(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
+	// A protected notification for an ended observation gets a Reset (OBS-02).
+	s.srv.ForgetObservation(inner.Token)
+	if notif, err = s.cli.ProtectResponse(message.Message{Code: codes.Content, Options: message.Options{{ID: message.ContentFormat, Value: []byte{0}}, {ID: message.Observe, Value: []byte{3}}}, Payload: []byte("43")}, x, true); err != nil {
+		t.Fatal(err)
+	}
+	notif.Type, notif.MessageID, notif.Token = message.Confirmable, 302, inner.Token
+	s.deliver(t, notif)
+	if rst := s.next(t); rst.Type != message.Reset || rst.MessageID != 302 {
+		t.Fatalf("reply %+v, want Reset", rst)
+	}
+
 	// The SMS trigger is protected with the endpoint's context.
 	if err := s.b.Trigger(ctx, msisdn, 0, false); err != nil {
 		t.Fatal(err)

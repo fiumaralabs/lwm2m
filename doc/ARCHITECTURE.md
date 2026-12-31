@@ -65,14 +65,20 @@ the same exported API:
   `Peer.Exchange`.
 - `Server.KnownObservation(token)`: lets a transport answer a notification
   for an unknown observation with Reset (OBS-02) before decoding it.
+- `Server.ObservationIdentity(token)` and `Identity.SameSecurity`: let it do
+  the same for a notification without the security of its observation (#998).
 
 Splitting the CoAP adapters out needed three more, added deliberately:
 
 - `Server.Registered(peer) bool`: whether `peer` is the current session of
   a live registration. The CoAP transport keeps such sessions open past
   go-coap's idle timeout so a DTLS session (and CID) lasts as long as the
-  registration (T §5.2.8). It replaces the core's private `heldConns`,
-  which type-asserted the CoAP peer.
+  registration (T §5.2.8). An OSCORE registration belongs to the OSCORE
+  peer on the connection, so the transport asks for that peer too. A
+  connection without a registration is closed after about 16 s of silence.
+  The server cannot reopen a closed DTLS session: the device has to
+  handshake again. It replaces the core's private `heldConns`, which
+  type-asserted the CoAP peer.
 - `Registration.Peer() Peer`: the session a registration is bound to, for
   transports and applications that need its binding or address.
 - `Server.Config() Config`: the configuration in effect, defaults applied.
