@@ -32,8 +32,8 @@ func (c *stallingConn) WriteTo(b []byte, a net.Addr) (int, error) {
 	return c.UDPConn.WriteTo(b, a)
 }
 
-// A deadline set from outside, which is how go-coap interrupts a write, does
-// not stop one, but a write that blocks still times out.
+// A deadline set during a write, which is how go-coap interrupts it, does not
+// stop it, but a write that blocks still times out.
 func TestWriteDeadline(t *testing.T) {
 	cert, err := selfsign.GenerateSelfSigned()
 	if err != nil {
@@ -67,13 +67,8 @@ func TestWriteDeadline(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Conn{Conn: sc}
-			if err := c.SetWriteDeadline(time.Now()); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := c.Write([]byte("x")); err != nil {
-				t.Errorf("write after its request ended: %v", err)
-			}
 			sock.stalled.Store(true)
+			time.AfterFunc(100*time.Millisecond, func() { _ = c.SetWriteDeadline(time.Now()) }) // the request ends
 			start := time.Now()
 			_, err = c.Write([]byte("x"))
 			var netErr net.Error
