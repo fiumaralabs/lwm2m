@@ -132,7 +132,7 @@ func (s *Server) ListenUDP(addr string) (net.Addr, error) {
 		return nil, err
 	}
 	srv := udp.NewServer(options.WithMux(s.router), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout),
-		options.WithProcessReceivedMessageFunc(s.process))
+		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy())
 	s.mu.Lock()
 	s.udp = append(s.udp, srv)
 	s.closers = append(s.closers, l.Close)
@@ -171,7 +171,7 @@ func (s *Server) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(options.WithMux(s.router), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout),
-		options.WithProcessReceivedMessageFunc(s.process))
+		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy())
 	s.mu.Lock()
 	s.dtls = append(s.dtls, srv)
 	s.closers = append(s.closers, l.Close)
@@ -346,6 +346,16 @@ func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.Hand
 		return
 	}
 	defer s.wg.Done()
+	cc.ProcessReceivedMessageWithHandler(req, handler)
+	if f, ok := s.afters.LoadAndDelete(cc); ok {
+		f.(func())()
+	}
+}
+
+// capture keeps a copy of the response to a pending request. It runs on the
+// connection's read path: since v3.9 go-coap discards the messages it has
+// queued when the client closes the connection right after its response.
+func (s *Server) capture(cc *client.Conn, req *pool.Message) (drop bool, err error) {
 	// Raw block-wise fragments are not complete responses and must be left
 	// to go-coap's reassembly instead of being returned on connection failure.
 	if req.Code() >= 64 && req.Code() < 192 && req.Type() != message.Reset &&
@@ -374,10 +384,7 @@ func (s *Server) process(req *pool.Message, cc *client.Conn, handler config.Hand
 		}
 		s.pendingMu.Unlock()
 	}
-	cc.ProcessReceivedMessageWithHandler(req, handler)
-	if f, ok := s.afters.LoadAndDelete(cc); ok {
-		f.(func())()
-	}
+	return false, nil
 }
 
 // StartServerInitiated starts a bootstrap session without a Bootstrap-Request.

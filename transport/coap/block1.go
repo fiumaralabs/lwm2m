@@ -2,20 +2,15 @@ package coap
 
 import (
 	"bytes"
+	"context"
 	"sync"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
+	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/net/blockwise"
-	"github.com/plgd-dev/go-coap/v3/udp/client"
-)
-
-// RFC 8132 methods a Block1 request may carry; go-coap has no names for them.
-const (
-	codeFETCH  codes.Code = 5
-	codeIPATCH codes.Code = 7
 )
 
 // maxBlock1Body is the default maximum reassembled request size.
@@ -31,7 +26,7 @@ const block1Lifetime = 247 * time.Second
 // which Zephyr does. go-coap reassembles by token, so it passed the last
 // block of a 4 KiB Send on its own (Zephyr interop test_blockwise_4).
 type block1Key struct {
-	cc   *client.Conn
+	cc   mux.Conn
 	code codes.Code
 	path string
 	tag  string
@@ -49,43 +44,71 @@ type block1Assembler struct {
 	maxBody uint64
 }
 
-// handle runs before go-coap's blockwise layer. It answers a non-final
-// Block1 request with 2.31 Continue itself and returns true. For the final
-// block it puts the whole body into req, keeps its Block1 option (go-coap
-// then passes the request through and serveCoAP echoes the option), and
-// returns false. Anything else is left alone.
-func (a *block1Assembler) handle(req *pool.Message, cc *client.Conn) bool {
+// blockOptionKey is the context key of a block option taken off a message.
+type blockOptionKey struct{}
+
+// takeBlock1 moves the Block1 option of a request into the message's
+// context. go-coap then passes the block through its duplicate detection
+// (RFC 7252 §4.5) and on to our handler without reassembling it, and caches
+// the response to every block, so a retransmitted block gets the original
+// response and never reaches the assembler.
+func takeBlock1(req *pool.Message) {
 	switch req.Code() {
-	case codes.POST, codes.PUT, codeFETCH, codeIPATCH:
+	case codes.POST, codes.PUT, codes.FETCH, codes.IPATCH:
 	default:
-		return false
+		return
 	}
-	opt, err := req.GetOptionUint32(message.Block1)
-	if err != nil {
+	takeBlock(req, message.Block1)
+}
+
+func takeBlock(m *pool.Message, id message.OptionID) {
+	if opt, err := m.GetOptionUint32(id); err == nil {
+		m.Remove(id)
+		m.SetContext(context.WithValue(m.Context(), blockOptionKey{}, opt))
+	}
+}
+
+// takenBlock returns the block option taken off m.
+func takenBlock(m *pool.Message) (uint32, bool) {
+	opt, ok := m.Context().Value(blockOptionKey{}).(uint32)
+	return opt, ok
+}
+
+func (a *block1Assembler) limit() uint64 {
+	if a.maxBody == 0 {
+		return maxBlock1Body
+	}
+	return a.maxBody
+}
+
+// handle reassembles Block1 requests. It answers a non-final block with
+// 2.31 Continue, or a bad one with an error, and returns true. For the final
+// block it puts the whole body into m and returns false, as it does for a
+// message without Block1.
+func (a *block1Assembler) handle(w mux.ResponseWriter, m *mux.Message) bool {
+	opt, ok := takenBlock(m.Message)
+	if !ok || isResponseCode(m.Code()) {
 		return false
 	}
 	szx, num, more, err := blockwise.DecodeBlockOption(opt)
 	if err != nil {
-		return false
+		return a.reply(w, codes.BadRequest)
 	}
-	path, _ := req.Path()
-	tag, _ := req.GetOptionBytes(optRequestTag)
-	key := block1Key{cc: cc, code: req.Code(), path: path, tag: string(tag)}
-	payload, err := req.ReadBody()
+	path, _ := m.Path()
+	tag, _ := m.GetOptionBytes(optRequestTag)
+	key := block1Key{cc: w.Conn(), code: m.Code(), path: path, tag: string(tag)}
+	payload, err := m.ReadBody()
 	if err != nil {
-		return a.reply(req, cc, codes.BadRequest, 0)
+		return a.reply(w, codes.BadRequest)
 	}
-	limit := a.maxBody
-	if limit == 0 {
-		limit = maxBlock1Body
-	}
-	if num == 0 && !more && uint64(len(payload)) <= limit {
-		req.SetBody(bytes.NewReader(payload))
+	if num == 0 && !more && uint64(len(payload)) <= a.limit() {
+		m.SetBody(bytes.NewReader(payload))
 		return false
 	}
 	now := time.Now()
 
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.m == nil {
 		a.m = map[block1Key]*block1Transfer{}
 	}
@@ -99,61 +122,39 @@ func (a *block1Assembler) handle(req *pool.Message, cc *client.Conn) bool {
 		t = &block1Transfer{lastNum: -1}
 		a.m[key] = t
 	}
-	off := num * szx.Size()
 	switch {
 	case t == nil:
-		a.mu.Unlock()
-		return a.reply(req, cc, codes.RequestEntityIncomplete, 0) // 4.08: no block 0 seen
-	case num == t.lastNum && more:
-		a.mu.Unlock() // retransmitted block whose 2.31 was lost
-		return a.reply(req, cc, codes.Continue, opt)
-	case off != int64(len(t.body)):
+		return a.reply(w, codes.RequestEntityIncomplete) // 4.08: no block 0 seen
+	case num == t.lastNum && more: // the same block again in a new message
+		return a.replyContinue(w, opt)
+	case num*szx.Size() != int64(len(t.body)):
 		delete(a.m, key)
-		a.mu.Unlock()
-		return a.reply(req, cc, codes.RequestEntityIncomplete, 0)
-	case uint64(len(t.body))+uint64(len(payload)) > limit:
+		return a.reply(w, codes.RequestEntityIncomplete)
+	case uint64(len(t.body))+uint64(len(payload)) > a.limit():
 		delete(a.m, key)
-		a.mu.Unlock()
-		return a.reply(req, cc, codes.RequestEntityTooLarge, 0)
+		return a.reply(w, codes.RequestEntityTooLarge)
 	}
 	t.body = append(t.body, payload...)
 	t.lastNum, t.expires = num, now.Add(block1Lifetime)
 	if more {
-		a.mu.Unlock()
-		return a.reply(req, cc, codes.Continue, opt)
+		return a.replyContinue(w, opt)
 	}
 	delete(a.m, key)
-	a.mu.Unlock()
-	req.SetBody(bytes.NewReader(t.body))
-	req.Remove(message.Size1)
+	m.SetBody(bytes.NewReader(t.body))
+	m.Remove(message.Size1)
 	return false
 }
 
-// reply answers req directly (piggybacked on the ACK of a CON) and
-// releases it. block, when non-zero, is echoed as the Block1 option.
-func (a *block1Assembler) reply(req *pool.Message, cc *client.Conn, code codes.Code, block uint32) bool {
-	resp := cc.AcquireMessage(cc.Context())
-	resp.SetCode(code)
-	resp.SetToken(req.Token())
-	if req.Type() == message.Confirmable {
-		resp.SetType(message.Acknowledgement)
-		resp.SetMessageID(req.MessageID())
-	} else {
-		resp.SetType(message.NonConfirmable)
-		resp.SetMessageID(message.GetMID())
+func (a *block1Assembler) replyContinue(w mux.ResponseWriter, block uint32) bool {
+	if w.SetResponse(codes.Continue, message.TextPlain, nil) == nil {
+		w.Message().SetOptionUint32(message.Block1, block)
 	}
-	if block != 0 {
-		resp.SetOptionUint32(message.Block1, block)
+	return true
+}
+
+func (a *block1Assembler) reply(w mux.ResponseWriter, code codes.Code) bool {
+	if w.SetResponse(code, message.TextPlain, nil) == nil && code == codes.RequestEntityTooLarge {
+		w.Message().SetOptionUint32(message.Size1, uint32(a.limit()))
 	}
-	if code == codes.RequestEntityTooLarge {
-		limit := a.maxBody
-		if limit == 0 {
-			limit = maxBlock1Body
-		}
-		resp.SetOptionUint32(message.Size1, uint32(limit))
-	}
-	_ = cc.Session().WriteMessage(resp)
-	cc.ReleaseMessage(resp)
-	cc.ReleaseMessage(req)
 	return true
 }
