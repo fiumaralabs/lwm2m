@@ -113,13 +113,12 @@ func TestIdleConnectionOfTwoOSCOREEndpoints(t *testing.T) {
 	}
 
 	// The second endpoint sends a request, but does not register.
-	first := c.Ctx
-	if c.Ctx, err = oscore.New(cp2); err != nil {
+	ctx, err := oscore.New(cp2)
+	if err != nil {
 		t.Fatal(err)
 	}
-	r, err = c.Do(h.ctx, codes.GET, "/none", nil, nil, nil)
+	r, err = testclient.NewOSCOREOn(c.Client, ctx).Do(h.ctx, codes.GET, "/none", nil, nil, nil)
 	oscoreCode(t, r, err, "4.04", true)
-	c.Ctx = first
 	peers := &reg.Peer().(*oscorePeer).base.(*coapPeer).protected
 	peers.mu.Lock()
 	l := slices.Clone(peers.l)
