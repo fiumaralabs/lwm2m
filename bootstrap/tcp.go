@@ -51,7 +51,7 @@ func (s *Server) ListenTLS(addr string, cfg *tls.Config) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout), oscoreopt.TCP())
+	srv := tcp.NewServer(options.WithMux(mux.HandlerFunc(s.serveTCP)), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout), oscoreopt.TCP(), options.WithMaxConnections(0))
 	s.mu.Lock()
 	s.closers = append(s.closers, func() error { srv.Stop(); return nil })
 	s.mu.Unlock()

@@ -315,7 +315,8 @@ func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
 		options.WithMux(b.gate(b.whole(b.router))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
-		options.WithOSCOREProxy(), // OSCORE is ours (oscore.go)
+		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
+		options.WithMaxConnections(0), // every registered device holds one
 		b.monitor(),
 	)
 	b.mu.Lock()
@@ -426,7 +427,8 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		options.WithMux(b.gate(b.whole(b.dtlsRouter))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
-		options.WithOSCOREProxy(), // OSCORE is ours (oscore.go)
+		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
+		options.WithMaxConnections(0), // every registered device holds one
 		b.monitor(),
 	)
 	b.mu.Lock()

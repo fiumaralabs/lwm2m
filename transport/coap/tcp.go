@@ -74,6 +74,7 @@ func (b *Binding) serveTCP(l tcpServer.Listener, wsMax ...uint32) {
 		options.WithMux(mux.HandlerFunc(b.serveTCPMessage)),
 		oscoreopt.TCP(),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
+		options.WithMaxConnections(0), // every registered device holds one
 		options.WithOnNewConn(func(cc *tcpClient.Conn) {
 			cc.SetContextValue(tcpPeerKey{}, &coapPeer{b: b, cc: cc, binding: "T", blockSize: b.srv.Config().BlockSize})
 		}),

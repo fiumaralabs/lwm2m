@@ -71,7 +71,7 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 			u.Path = "/" + name
 			q := u.Query()
 			q.Del("dbname")
-			u.RawQuery = q.Encode()
+			u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20") // pgx reads + literally, as libpq does
 			return u.String()
 		}
 		return dsn + " dbname=" + name

@@ -5,11 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
-- All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`.
+- All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
 - CoAP over UDP and DTLS (#982): requests are retransmitted after 2-3 s with exponential back-off, a repeated final Block1 block gets the original response, and notifications larger than one block are fetched completely.
+
+### Known limits
+- Plain UDP: a notification from a new source address (the device's NAT mapping changed) is lost until the device sends a request from that address. A confirmable one gets a Reset, which can end the observation on the device. DTLS with Connection ID is not affected (#995).
 
 ## [0.1.0] - 2026-12-30
 

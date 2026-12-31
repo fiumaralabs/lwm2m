@@ -133,7 +133,7 @@ func (s *Server) ListenUDP(addr string) (net.Addr, error) {
 		return nil, err
 	}
 	srv := udp.NewServer(options.WithMux(s.router), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout),
-		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy())
+		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy(), options.WithMaxConnections(0))
 	s.mu.Lock()
 	s.udp = append(s.udp, srv)
 	s.closers = append(s.closers, l.Close)
@@ -172,7 +172,7 @@ func (s *Server) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(options.WithMux(s.router), options.WithBlockwise(true, coap.BlockSZX, s.cfg.RequestTimeout),
-		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy())
+		options.WithProcessReceivedMessageFunc(s.process), options.WithRequestMonitor(s.capture), options.WithOSCOREProxy(), options.WithMaxConnections(0))
 	s.mu.Lock()
 	s.dtls = append(s.dtls, srv)
 	s.closers = append(s.closers, l.Close)
