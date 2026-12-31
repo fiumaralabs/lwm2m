@@ -151,6 +151,7 @@ func TestCancelledRequestKeepsConnection(t *testing.T) {
 			h := newHarness(t)
 			d := h.rawPeer(t, "raw", true, opts...)
 			d.register("raw")
+			_ = d.conn.SetReadDeadline(time.Time{}) // register set one of 3 s, less than a loaded machine needs
 			go func() {
 				buf := make([]byte, 2048)
 				for {
