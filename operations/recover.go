@@ -3,6 +3,8 @@ package operations
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
 
 	"github.com/fiumaralabs/lwm2m/server"
 )
@@ -34,20 +36,25 @@ func (e *Executor) QueueDepth(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// Close cancels delivery, stops scheduling and waits for all delivery workers.
+// Close cancels delivery, stops scheduling and waits for all delivery workers
+// and for the store calls in progress.
 func (e *Executor) Close() error {
 	e.mu.Lock()
-	e.closed = true
 	e.cancel()
 	for k, r := range e.retries {
 		r.timer.Stop()
 		delete(e.retries, k)
 	}
-	for key, t := range e.timers {
-		t.Stop()
-		delete(e.timers, key)
-	}
+	devices := slices.Collect(maps.Values(e.devices))
 	e.mu.Unlock()
+	for _, d := range devices { // See closed.
+		d.mu.Lock()
+		for _, t := range d.timers {
+			t.Stop()
+		}
+		d.timers = nil
+		d.mu.Unlock()
+	}
 	e.wg.Wait()
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -61,10 +68,7 @@ func (e *Executor) Close() error {
 // Start reconciles unfinished work before enabling recovered FIFO delivery.
 // Sent work is never resent: its outcome is unknowable after a restart.
 func (e *Executor) Start(ctx context.Context) error {
-	e.mu.Lock()
-	closed := e.closed
-	e.mu.Unlock()
-	if closed {
+	if e.closed() {
 		return ErrClosed
 	}
 	r, ok := e.st.(Recoverer)
@@ -76,20 +80,35 @@ func (e *Executor) Start(ctx context.Context) error {
 		e.logger.Error("operation recovery failed", "error", err)
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
-		return ErrClosed
-	}
-	keys := map[deviceKey]bool{}
-
-	var result error
+	byDevice := map[deviceKey][]Operation{}
 	for _, o := range rows {
 		k := deviceKey{o.Tenant, o.Device}
-		keys[k] = true
-		if _, ok := e.devices[k]; !ok {
-			e.devices[k] = false
+		byDevice[k] = append(byDevice[k], o)
+	}
+	var result error
+	for k, rows := range byDevice {
+		updateErr, err := e.recover(ctx, k, rows)
+		result = errors.Join(result, updateErr)
+		if err != nil {
+			return errors.Join(result, err)
 		}
+	}
+	for k := range byDevice {
+		d := e.lock(k)
+		result = errors.Join(result, e.kickLocked(d))
+		d.mu.Unlock()
+	}
+	return result
+}
+
+// recover reconciles the operations of a device. An err ends the recovery.
+func (e *Executor) recover(ctx context.Context, k deviceKey, rows []Operation) (result, err error) {
+	d := e.lock(k)
+	defer d.mu.Unlock()
+	if e.closed() {
+		return nil, ErrClosed
+	}
+	for _, o := range rows {
 		c := Change{At: e.now()}
 		switch {
 		case o.Status == Sent:
@@ -102,10 +121,10 @@ func (e *Executor) Start(ctx context.Context) error {
 		case o.WhenOffline == "reject":
 			reg, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
 			if err != nil {
-				return errors.Join(result, err)
+				return result, err
 			}
 			if ok {
-				e.sessions[[2]string{o.Tenant, o.ID}] = reg.ID
+				d.ownLocked(o.ID, reg.ID)
 			} else {
 				c.Status = Dropped
 				c.Error = &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}
@@ -115,20 +134,17 @@ func (e *Executor) Start(ctx context.Context) error {
 			if err := e.update(ctx, o, o.Status, c); err != nil {
 				result = errors.Join(result, err)
 				if o.Status == Sent {
-					e.unsureLocked(k, o.ID, &unsureOperation{claimed: true, reason: c.Error.Message})
+					d.unsureLocked(o.ID, &unsureOperation{claimed: true, reason: c.Error.Message})
 				}
-				e.retryLocked(k)
+				e.retryLocked(d)
 			} else {
-				e.stopTimer(o.Tenant, o.ID)
+				d.stopTimer(o.ID)
 			}
 			continue
 		}
-		e.expireLaterLocked(k, o)
+		e.expireLaterLocked(d, o)
 	}
-	for k := range keys {
-		result = errors.Join(result, e.kickLocked(k))
-	}
-	return result
+	return result, nil
 }
 
 func (e *Executor) update(ctx context.Context, o Operation, from Status, c Change) error {
@@ -137,18 +153,19 @@ func (e *Executor) update(ctx context.Context, o Operation, from Status, c Chang
 	case err == nil:
 		e.report(o, c)
 	case !errors.Is(err, ErrTransition):
-		e.storeFailedLocked("update to "+string(c.Status), deviceKey{o.Tenant, o.Device}, err)
+		e.storeFailed("update to "+string(c.Status), deviceKey{o.Tenant, o.Device}, err)
 	default:
 		e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
 	}
 	return err
 }
 
-// report requires mu, so callbacks never run concurrently.
 func (e *Executor) report(o Operation, c Change) {
 	if c.Status == Queued || c.Status == Sent {
 		return
 	}
+	e.reporting.Lock()
+	defer e.reporting.Unlock()
 	if e.onTerminal != nil {
 		e.onTerminal(o.Type, c.Status)
 	}
