@@ -3,32 +3,32 @@ package apiv1
 import (
 	"context"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/store/memory"
 )
 
-type signallingReader struct {
-	io.Reader
-	started chan struct{}
+// slowReplayDevices runs a create only after release is closed.
+type slowReplayDevices struct {
+	*memory.Devices
+	started, release chan struct{}
 }
 
-func (r signallingReader) Read(p []byte) (int, error) {
-	select {
-	case <-r.started:
-	default:
-		close(r.started)
-	}
-	return r.Reader.Read(p)
+func (s *slowReplayDevices) ReplayDeviceCreate(ctx context.Context, tenant, key string, run func() (int, http.Header, []byte)) (int, http.Header, []byte, error) {
+	return s.Devices.ReplayDeviceCreate(ctx, tenant, key, func() (int, http.Header, []byte) {
+		close(s.started)
+		<-s.release
+		return run()
+	})
 }
 
 func TestDeviceCreateReplayCancelledRetry(t *testing.T) {
-	h := New(Options{Keys: deviceKeys()})
-	reader, writer := io.Pipe()
-	defer reader.Close()
-	defer writer.Close()
-	started := make(chan struct{})
+	d := &slowReplayDevices{&memory.Devices{}, make(chan struct{}), make(chan struct{})}
+	h := New(Options{Keys: deviceKeys(), Devices: d})
 	request := func(body io.Reader) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/v1/devices", body)
 		r.Header.Set("Authorization", "Bearer lwm_test_secret")
@@ -38,11 +38,11 @@ func TestDeviceCreateReplayCancelledRetry(t *testing.T) {
 		return w
 	}
 	first := make(chan *httptest.ResponseRecorder, 1)
-	go func() { first <- request(signallingReader{reader, started}) }()
+	go func() { first <- request(strings.NewReader(`{"endpoint":"original"}`)) }()
 	select {
-	case <-started:
+	case <-d.started:
 	case <-time.After(2 * time.Second):
-		t.Fatal("first request did not start reading")
+		t.Fatal("first request did not start")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -69,10 +69,7 @@ func TestDeviceCreateReplayCancelledRetry(t *testing.T) {
 		t.Fatal("live retry returned before first response")
 	case <-time.After(50 * time.Millisecond):
 	}
-	if _, err := io.WriteString(writer, `{"endpoint":"original"}`); err != nil {
-		t.Fatal(err)
-	}
-	writer.Close()
+	close(d.release)
 	var original, replay *httptest.ResponseRecorder
 	select {
 	case original = <-first:

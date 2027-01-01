@@ -18,7 +18,7 @@ import (
 
 // Jobs stores jobs and tasks in the shared connection pool.
 type Jobs struct {
-	db    *sql.DB
+	db    *pool
 	clock func() time.Time
 }
 

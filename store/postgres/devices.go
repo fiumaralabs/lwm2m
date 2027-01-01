@@ -19,7 +19,7 @@ import (
 
 // Devices stores provisioned device metadata.
 type Devices struct {
-	db                      *sql.DB
+	db                      *pool
 	deviceCreateHook        func(string) error
 	credentialCommitBarrier store.CredentialCommitBarrier
 	replaySlots             chan struct{} // See DB.SetMaxConns.
@@ -204,7 +204,7 @@ func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprin
 	var inserted, committed bool
 	d = newDevice(d)
 	writeDeviceReplay := renderDeviceReplay(ctx, tenant, d)
-	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
+	err := s.withDeviceCreate(ctx, func(tx *poolTx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
 			out = existing

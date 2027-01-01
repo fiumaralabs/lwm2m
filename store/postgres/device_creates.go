@@ -13,7 +13,7 @@ import (
 var _ store.DeviceCreateStore = (*Devices)(nil)
 
 // Lock both tables in a consistent order, including across independent pools.
-func (s *Devices) withDeviceCreate(ctx context.Context, fn func(*sql.Tx) error) error {
+func (s *Devices) withDeviceCreate(ctx context.Context, fn func(*poolTx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -29,7 +29,7 @@ func (s *Devices) withDeviceCreate(ctx context.Context, fn func(*sql.Tx) error) 
 }
 
 type outcomeQuery interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryRowContext(context.Context, string, ...any) *poolRow
 }
 
 func readDeviceCreate(ctx context.Context, q outcomeQuery, tenant, id string) (store.DeviceCreateOutcome, error) {
@@ -45,7 +45,7 @@ func readDeviceCreate(ctx context.Context, q outcomeQuery, tenant, id string) (s
 	return o, err
 }
 
-func writeDeviceCreate(ctx context.Context, tx *sql.Tx, o store.DeviceCreateOutcome, device []byte) error {
+func writeDeviceCreate(ctx context.Context, tx *poolTx, o store.DeviceCreateOutcome, device []byte) error {
 	payload, err := json.Marshal(o)
 	if err != nil {
 		return err
@@ -75,7 +75,7 @@ func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, finge
 	var inserted, committed bool
 	d = newDevice(d)
 	writeDeviceReplay := renderDeviceReplay(ctx, tenant, d)
-	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
+	err := s.withDeviceCreate(ctx, func(tx *poolTx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
 			out = existing
@@ -124,7 +124,7 @@ func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, finge
 func (s *Devices) RecordDeviceCreateNotCreated(ctx context.Context, tenant, id, fingerprint, reason string) (store.DeviceCreateOutcome, bool, error) {
 	var out store.DeviceCreateOutcome
 	var inserted bool
-	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
+	err := s.withDeviceCreate(ctx, func(tx *poolTx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
 			out = existing
@@ -152,7 +152,7 @@ func (s *Devices) GetDeviceCreate(ctx context.Context, tenant, id string) (store
 
 func (s *Devices) GetOrFenceDeviceCreate(ctx context.Context, tenant, id string) (store.DeviceCreateOutcome, error) {
 	var out store.DeviceCreateOutcome
-	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
+	err := s.withDeviceCreate(ctx, func(tx *poolTx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
 			out = existing

@@ -40,8 +40,10 @@ func (s *Registrations) reconcileLive() {
 		return
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.lock() != nil {
+		return
+	}
+	defer s.unlock()
 	rows, err := s.db.Query("SELECT payload FROM registrations")
 	if err != nil {
 		return

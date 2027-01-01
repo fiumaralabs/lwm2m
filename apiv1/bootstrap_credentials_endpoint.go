@@ -91,6 +91,11 @@ func NewBootstrapCredentialsHandler(devices store.Devices, credentials Bootstrap
 				return
 			}
 			tenant := TenantFrom(r.Context())
+			if r.Method == http.MethodPut {
+				if _, ok := readBody(w, r); !ok {
+					return
+				}
+			}
 			unlock := bootstrapLifecycle.lock(tenant)
 			defer unlock()
 			if _, err := devices.Get(tenant, ep); err != nil {

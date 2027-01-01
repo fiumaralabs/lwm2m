@@ -11,7 +11,7 @@ import (
 
 // SecurityStore persists credentials using the shared pool. PSK keys are
 // unencrypted; protect the database and backups. Read errors fail closed.
-type SecurityStore struct{ db *sql.DB }
+type SecurityStore struct{ db *pool }
 
 var _ server.SecurityStore = (*SecurityStore)(nil)
 
