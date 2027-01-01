@@ -341,8 +341,8 @@ type memory struct {
 }
 
 const (
-	total        = 0
-	unregistered = 1
+	total            = 0
+	unregisteredPart = 1
 )
 
 // take reserves n bytes for a peer, or reports that they do not fit.
@@ -351,8 +351,8 @@ func (m *memory) take(unreg bool, n int) bool {
 		m.used[total].Add(-int64(n))
 		return false
 	}
-	if unreg && m.used[unregistered].Add(int64(n)) > m.max[unregistered] {
-		m.used[unregistered].Add(-int64(n))
+	if unreg && m.used[unregisteredPart].Add(int64(n)) > m.max[unregisteredPart] {
+		m.used[unregisteredPart].Add(-int64(n))
 		m.used[total].Add(-int64(n))
 		return false
 	}
@@ -365,8 +365,8 @@ func (m *memory) add(unreg bool, n, replies int) {
 	m.used[total].Add(int64(n))
 	m.reply[total].Add(int64(replies))
 	if unreg {
-		m.used[unregistered].Add(int64(n))
-		m.reply[unregistered].Add(int64(replies))
+		m.used[unregisteredPart].Add(int64(n))
+		m.reply[unregisteredPart].Add(int64(replies))
 	}
 }
 
@@ -375,6 +375,6 @@ func (m *memory) move(unreg bool, n, replies int) {
 	if !unreg {
 		n, replies = -n, -replies
 	}
-	m.used[unregistered].Add(int64(n))
-	m.reply[unregistered].Add(int64(replies))
+	m.used[unregisteredPart].Add(int64(n))
+	m.reply[unregisteredPart].Add(int64(replies))
 }
