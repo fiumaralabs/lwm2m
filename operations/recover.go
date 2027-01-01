@@ -3,7 +3,6 @@ package operations
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
 )
@@ -40,8 +39,8 @@ func (e *Executor) Close() error {
 	e.mu.Lock()
 	e.closed = true
 	e.cancel()
-	for k, t := range e.retries {
-		t.Stop()
+	for k, r := range e.retries {
+		r.timer.Stop()
 		delete(e.retries, k)
 	}
 	for key, t := range e.timers {
@@ -80,9 +79,6 @@ func (e *Executor) Start(ctx context.Context) error {
 
 	var result error
 	for _, o := range rows {
-		if o.Status == Queued && o.TTLSeconds == 0 {
-			e.expiryOnly[[2]string{o.Tenant, o.ID}] = true
-		}
 		k := deviceKey{o.Tenant, o.Device}
 		keys[k] = true
 		if _, ok := e.devices[k]; !ok {
@@ -98,7 +94,10 @@ func (e *Executor) Start(ctx context.Context) error {
 		case !e.now().Before(o.ExpiresAt):
 			c.Status = Expired
 		case o.WhenOffline == "reject":
-			reg, ok := e.srv.Store().ByEndpoint(o.Device)
+			reg, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+			if err != nil {
+				return errors.Join(result, err)
+			}
 			if ok {
 				e.sessions[[2]string{o.Tenant, o.ID}] = reg.ID
 			} else {
@@ -109,13 +108,16 @@ func (e *Executor) Start(ctx context.Context) error {
 		if c.Status != "" {
 			if err := e.update(ctx, o, o.Status, c); err != nil {
 				result = errors.Join(result, err)
+				if o.Status == Sent {
+					e.unsureLocked(k, o.ID, &unsureOperation{claimed: true, reason: c.Error.Message})
+				}
 				e.retryLocked(k)
 			} else {
 				e.stopTimer(o.Tenant, o.ID)
 			}
 			continue
 		}
-		e.timers[[2]string{o.Tenant, o.ID}] = time.AfterFunc(max(0, o.ExpiresAt.Sub(e.now())), func() { e.kick(k) })
+		e.expireLaterLocked(k, o)
 	}
 	for k := range keys {
 		result = errors.Join(result, e.kickLocked(k))
@@ -125,34 +127,23 @@ func (e *Executor) Start(ctx context.Context) error {
 
 func (e *Executor) update(ctx context.Context, o Operation, from Status, c Change) error {
 	err := e.st.Update(ctx, o.Tenant, o.ID, from, c)
-	if err == nil && c.Status != Queued && c.Status != Sent {
-		if e.onTerminal != nil {
-			e.onTerminal(o.Type, c.Status)
-		}
-		if e.onTerminalDuration != nil {
-			e.onTerminalDuration(o.Type, c.Status, c.At.Sub(o.CreatedAt))
-		}
-	}
-	if err != nil {
+	if err == nil {
+		e.report(o, c)
+	} else {
 		e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
 	}
 	return err
 }
 
-// One delayed retry per device prevents hot loops during store outages.
-func (e *Executor) retryLocked(k deviceKey) { e.retryAfterLocked(k, 50*time.Millisecond) }
-
-// retryLookupLocked handles a failed registration lookup: the device can be
-// connected, so nothing else may come to send its operations. The delay leaves
-// the executor to others, because a lookup that times out holds e.mu.
-func (e *Executor) retryLookupLocked(k deviceKey, err error) {
-	e.logger.Error("registration lookup failed", "tenant", k.tenant, "device", k.device, "error", err)
-	e.retryAfterLocked(k, time.Second)
-}
-
-func (e *Executor) retryAfterLocked(k deviceKey, delay time.Duration) {
-	if e.closed || e.retries[k] != nil {
+// report requires mu, so callbacks never run concurrently.
+func (e *Executor) report(o Operation, c Change) {
+	if c.Status == Queued || c.Status == Sent {
 		return
 	}
-	e.retries[k] = time.AfterFunc(delay, func() { e.mu.Lock(); defer e.mu.Unlock(); delete(e.retries, k); e.kickLocked(k) })
+	if e.onTerminal != nil {
+		e.onTerminal(o.Type, c.Status)
+	}
+	if e.onTerminalDuration != nil {
+		e.onTerminalDuration(o.Type, c.Status, c.At.Sub(o.CreatedAt))
+	}
 }

@@ -194,19 +194,27 @@ func (o Options) serveOperations(w http.ResponseWriter, r *http.Request) {
 		}
 		op.Prefix, op.Format, op.Accept = input.Prefix, input.Format, input.Accept
 		err = store.ErrNotFound
+		// An attempt that failed can have created it, and perhaps not sent it.
+		resume := func(id string) {
+			var created operations.Operation
+			if created, err = o.Operations.Get(r.Context(), tenant, id); err == nil {
+				op = o.Executor.Resume(r.Context(), tenant, created)
+			}
+		}
 		if reply, ok := w.(*operationReply); ok {
 			if reply.id == "" {
 				reply.id = op.ID
-			} else { // An attempt that failed can have created it.
+			} else {
 				op.ID = reply.id
-				var created operations.Operation
-				if created, err = o.Operations.Get(r.Context(), tenant, op.ID); err == nil {
-					op = created
-				}
+				resume(reply.id)
 			}
 		}
 		if errors.Is(err, store.ErrNotFound) {
+			id := op.ID
 			op, err = o.submitOperation(r.Context(), tenant, op)
+			if errors.Is(err, store.ErrExists) { // It was stored just now.
+				resume(id)
+			}
 		}
 		if errors.Is(err, errOperationLimit) {
 			w.Header().Set("Retry-After", "60")

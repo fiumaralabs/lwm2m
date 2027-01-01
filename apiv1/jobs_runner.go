@@ -258,7 +258,18 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 								return fmt.Errorf("cannot look up operation %s: %w", id, lookupErr)
 							}
 						}
-						if !found {
+						// An earlier attempt can have stored it without the executor
+						// knowing, when the store did not answer in time.
+						resume := func() {
+							if executor, ok := r.Executor.(interface {
+								Resume(context.Context, string, operations.Operation) operations.Operation
+							}); ok {
+								op = executor.Resume(ctx, tenant, op)
+							}
+						}
+						if found {
+							resume()
+						} else {
 							op, err = r.submit(ctx, tenant, op)
 							// Another runner may create the operation after our lookup, even
 							// if admission or offline validation rejects this submission.
@@ -266,6 +277,7 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 								existing, lookupErr := r.Operations.Get(ctx, tenant, id)
 								if lookupErr == nil {
 									op, err = existing, nil
+									resume()
 								} else if !errors.Is(lookupErr, store.ErrNotFound) || errors.Is(err, store.ErrExists) {
 									return fmt.Errorf("cannot adopt operation %s: %w", id, lookupErr)
 								}
@@ -274,9 +286,10 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 							}
 						}
 					}
-					if errors.Is(err, errOperationLimit) || errors.Is(err, errOperationAdmission) {
+					storeFailed := errors.Is(err, errOperationAdmission) || errors.Is(err, operations.ErrStore)
+					if errors.Is(err, errOperationLimit) || storeFailed {
 						task.Status = "pending"
-						if errors.Is(err, errOperationAdmission) {
+						if storeFailed {
 							admissionErr = err
 						}
 					} else if err != nil && op.ID == "" {

@@ -119,7 +119,11 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
-		info, ok := o.Server.Security().ByEndpoint(ep)
+		info, ok, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get credential")
+			return
+		}
 		if !ok || info.PSKIdentity == "" {
 			WriteProblem(w, 404, "not_found", "Credential not found")
 			return
@@ -139,7 +143,11 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		_, existed := o.Server.Security().ByEndpoint(ep)
+		_, existed, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get credential")
+			return
+		}
 		err = o.Server.Security().Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: identity, PSKKey: key})
 		if errors.Is(err, server.ErrDuplicatePSKIdentity) {
 			WriteProblem(w, 409, "duplicate_psk_identity", "PSK identity already exists")

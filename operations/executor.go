@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"strconv"
@@ -38,6 +39,7 @@ type ExecutorOptions struct {
 	// OnTerminalDuration observes the same transition with creation-to-terminal latency.
 	OnTerminalDuration func(string, Status, time.Duration)
 	// State records successful results before they become visible to Wait callers.
+	// Record can be called for several devices at once.
 	State  interface{ Record(Operation) error }
 	Now    func() time.Time
 	Logger *slog.Logger
@@ -50,9 +52,11 @@ type Executor struct {
 	onTerminal         func(string, Status)
 	onTerminalDuration func(string, Status, time.Duration)
 	state              interface{ Record(Operation) error }
-	expiryOnly         map[[2]string]bool // zero-TTL operations whose immediate delivery chance has ended
+	sending            [2]string // the operation in Submit; any other with a zero TTL has missed its chance
 	logger             *slog.Logger
-	retries            map[deviceKey]*time.Timer
+	retries            map[deviceKey]*retry
+	probes             chan struct{} // limits the store calls of retries
+	unsure             map[deviceKey]map[string]*unsureOperation
 	ctx                context.Context
 	cancel             context.CancelFunc
 	closed             bool
@@ -116,12 +120,17 @@ func NewExecutor(srv *server.Server, st Operations, opts ExecutorOptions) *Execu
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, expiryOnly: make(map[[2]string]bool), logger: opts.Logger, retries: make(map[deviceKey]*time.Timer), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
+	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
 }
 
 var ErrNotRegistered = server.ErrNotRegistered
 var ErrInvalid = errors.New("operations: invalid operation")
 var ErrConflict = errors.New("operations: operation is not queued")
+
+// ErrStore is wrapped by Submit when a store failed before the operation was
+// known to be stored. It says nothing about the request, and the operation can
+// still turn up in the store: retry with the same ID.
+var ErrStore = errors.New("operations: store failed")
 
 type encodeError struct{ error }
 
@@ -154,7 +163,8 @@ func (e *Executor) Cancel(ctx context.Context, tenant, id string) (Operation, er
 }
 
 // Submit persists an operation initialized by New. Delivery outlives ctx once
-// accepted; TTL zero is claimed or expired before Submit returns.
+// accepted; TTL zero is claimed or expired before Submit returns. After an
+// ErrStore the operation is still delivered if it turns out to be stored.
 func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Operation, error) {
 	e.mu.Lock()
 	closed := e.closed
@@ -198,7 +208,10 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 			}
 			nodes = append(nodes, lwm2m.Node{Path: vp, Kind: kind})
 		}
-		reg, _ := e.srv.Store().ByEndpoint(o.Device)
+		reg, _, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+		if err != nil {
+			return Operation{}, fmt.Errorf("%w: %w", ErrStore, err)
+		}
 		if err := server.CheckForcedWriteFormat(reg, p, nodes, cf, o.Type == "create" || q.Mode != "replace", composite, false); err != nil {
 			return Operation{}, err
 		}
@@ -279,31 +292,36 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 	if o.WhenOffline == "reject" {
 		r, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
 		if err != nil {
-			return Operation{}, err
+			return Operation{}, fmt.Errorf("%w: %w", ErrStore, err)
 		}
 		if !ok {
 			return Operation{}, ErrNotRegistered
 		}
 		session = r.ID
 	}
-	if err := e.st.Create(ctx, tenant, o); err != nil {
-		return Operation{}, err
-	}
-	k := deviceKey{tenant, o.Device}
-	if o.WhenOffline == "reject" {
-		e.sessions[[2]string{tenant, o.ID}] = session
-	}
+	k, key := deviceKey{tenant, o.Device}, [2]string{tenant, o.ID}
 	if _, ok := e.devices[k]; !ok {
 		e.devices[k] = false
 	}
-	if o.TTLSeconds > 0 {
-		e.timers[[2]string{tenant, o.ID}] = time.AfterFunc(max(0, o.ExpiresAt.Sub(e.now())), func() { e.kick(k) })
+	createErr := e.st.Create(ctx, tenant, o)
+	// An earlier attempt may have stored it, with its own registration and expiry.
+	if _, known := e.sessions[key]; o.WhenOffline == "reject" && (createErr == nil || !known) {
+		e.sessions[key] = session
 	}
+	if createErr == nil || e.timers[key] == nil {
+		e.expireLaterLocked(k, o)
+	}
+	if createErr != nil {
+		e.unsureLocked(k, o.ID, &unsureOperation{until: e.now().Add(unsureCreateTime), poll: retryDelay})
+		e.retryLocked(k)
+		return Operation{}, fmt.Errorf("%w: %w", ErrStore, createErr)
+	}
+	e.sending = key
 	err := e.kickLocked(k)
+	e.sending = [2]string{}
 	if o.TTLSeconds == 0 {
-		// The immediate-send chance has ended. Guard before any fallible store
-		// call, and use the conditional update rather than a separate lookup.
-		e.expiryOnly[[2]string{tenant, o.ID}] = true
+		// The immediate-send chance has ended. Use the conditional update
+		// rather than a separate lookup.
 		updateErr := e.update(ctx, o, Queued, Change{Status: Expired, At: e.now()})
 		if updateErr == nil || errors.Is(updateErr, ErrTransition) {
 			// A transition conflict means the operation was already claimed or
@@ -323,6 +341,26 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 	}
 	return got, errors.Join(err, getErr)
 }
+
+// Resume makes sure that a stored operation is delivered or expired, for a
+// caller that finds it after a Submit that failed. It is safe to repeat: an
+// operation is never sent twice. It returns the operation as last known.
+func (e *Executor) Resume(ctx context.Context, tenant string, o Operation) Operation {
+	if o.Status != Queued {
+		return o
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	k := deviceKey{tenant, o.Device}
+	if _, ok := e.devices[k]; !ok {
+		e.devices[k] = false
+	}
+	_ = e.kickLocked(k) // It has logged the failure and tries again.
+	if got, err := e.st.Get(ctx, tenant, o.ID); err == nil {
+		return got
+	}
+	return o
+}
 func (e *Executor) kick(k deviceKey) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -332,17 +370,22 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 	if e.closed {
 		return
 	}
+	e.forgetLocked(k)
 	pending, err := e.st.Pending(context.Background(), k.tenant, k.device)
 	if err != nil {
 		e.logger.Error("pending operations failed", "tenant", k.tenant, "device", k.device, "error", err)
 		e.retryLocked(k)
 		return err
 	}
+	e.resolveLocked(k, pending)
 	if len(pending) == 0 {
 		return
 	}
 	var live []Operation
 	for _, o := range pending {
+		if e.timers[[2]string{k.tenant, o.ID}] == nil && e.now().Before(o.ExpiresAt) {
+			e.expireLaterLocked(k, o)
+		}
 		expired, expireErr := e.expireLocked(k.tenant, o.ID)
 		result = errors.Join(result, expireErr)
 		if expireErr != nil {
@@ -386,8 +429,14 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 		if err := e.update(context.Background(), o, Queued, Change{Status: Sent, At: e.now()}); err != nil {
 			result = errors.Join(result, err)
 			e.retryLocked(k)
-			continue
+			if errors.Is(err, ErrTransition) {
+				continue
+			}
+			// It can be stored as sent, but then nobody sends it.
+			e.unsureLocked(k, o.ID, &unsureOperation{claimed: true, reason: "the store did not confirm the delivery in time, so nothing was sent"})
+			return
 		}
+		delete(e.unsure[k], o.ID)
 		e.stopTimer(k.tenant, o.ID)
 		e.devices[k] = true
 		e.wg.Add(1)
@@ -423,20 +472,12 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 					}
 				}
 			}
+			e.record(o, c)
+			// The device has answered, so it is free before the result is seen.
 			e.mu.Lock()
-			if !e.closed {
-				if c.Status == Succeeded && e.state != nil {
-					snapshot := o
-					snapshot.Status, snapshot.Result, snapshot.CompletedAt = c.Status, c.Result, &c.At
-					if err := e.state.Record(snapshot); err != nil {
-						e.logger.Error("record device state", "error", err)
-					}
-				}
-				e.update(context.Background(), o, Sent, c)
-			}
 			e.devices[k] = false
 			e.mu.Unlock()
-			e.kick(k)
+			e.finish(k, o, c)
 		}()
 		return
 	}
@@ -495,7 +536,12 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 			}
 			kind := v.Type
 			if kind == "" {
-				if reg, ok := e.srv.Store().ByEndpoint(o.Device); ok && e.srv.Config().Schema != nil {
+				reg, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+				if err != nil {
+					preparing = false // Not a fault of the request.
+					return resultJSON{}, err
+				}
+				if ok && e.srv.Config().Schema != nil {
 					if schema := e.srv.Config().Schema(reg); schema != nil {
 						if def, ok := schema.Resource(vp); ok {
 							kind = def.Type.String()
@@ -529,7 +575,12 @@ func (e *Executor) deliver(o Operation, session string) (outResult resultJSON, d
 			if err != nil {
 				return resultJSON{}, err
 			}
-			if reg, ok := e.srv.Store().ByEndpoint(o.Device); ok {
+			reg, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+			if err != nil {
+				preparing = false
+				return resultJSON{}, err
+			}
+			if ok {
 				c = codec.WithRoot(c, reg.RootPath)
 			}
 			if _, err := c.Encode(p, nodes); err != nil {
@@ -746,6 +797,8 @@ func (e *Executor) dropRegistration(r *server.Registration) {
 			if o.WhenOffline == "reject" && e.sessions[key] == r.ID {
 				if e.update(context.Background(), o, Queued, Change{Status: Dropped, At: e.now(), Error: &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}}) == nil {
 					e.stopTimer(k.tenant, o.ID)
+				} else {
+					e.retryLocked(k)
 				}
 			}
 		}
@@ -885,7 +938,6 @@ func (e *Executor) expire(tenant, id string) (bool, error) {
 // stopTimer releases queued-only bookkeeping on claim or terminal transition.
 func (e *Executor) stopTimer(tenant, id string) {
 	k := [2]string{tenant, id}
-	delete(e.expiryOnly, k)
 	delete(e.sessions, k)
 	if t := e.timers[k]; t != nil {
 		t.Stop()
@@ -901,7 +953,7 @@ func (e *Executor) expireLocked(tenant, id string) (bool, error) {
 		e.logger.Error("operation lookup failed", "error", err)
 		return false, err
 	}
-	if o.Status != Queued || o.TTLSeconds == 0 && !e.expiryOnly[[2]string{tenant, id}] || e.now().Before(o.ExpiresAt) {
+	if o.Status != Queued || o.TTLSeconds == 0 && e.sending == [2]string{tenant, id} || o.TTLSeconds > 0 && e.now().Before(o.ExpiresAt) {
 		return false, nil
 	}
 	if err := e.update(context.Background(), o, Queued, Change{Status: Expired, At: e.now()}); err != nil {
