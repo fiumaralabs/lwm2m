@@ -1,6 +1,7 @@
 package coap
 
 import (
+	"context"
 	"fmt"
 	"runtime"
 	"sync/atomic"
@@ -58,7 +59,10 @@ func get(d *rawPeer) message.Message { return d.request(codes.GET, "none", nil) 
 
 func (h *harness) mustRead(t *testing.T, ep string) {
 	t.Helper()
-	r, err := h.srv.Read(h.ctx, ep, p("/3/0/0"), server.ReadOptions{})
+	// Not h.ctx: its 20 s are for the whole test, and a spray alone can take that.
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, err := h.srv.Read(ctx, ep, p("/3/0/0"), server.ReadOptions{})
 	if err != nil || r.Code != codes.Content {
 		t.Fatalf("Read of %s: %v %v", ep, r, err)
 	}
