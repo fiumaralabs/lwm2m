@@ -2,6 +2,7 @@ package coap
 
 import (
 	"fmt"
+	"net"
 	"reflect"
 	"runtime"
 	"strings"
