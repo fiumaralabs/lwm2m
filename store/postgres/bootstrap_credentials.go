@@ -12,7 +12,7 @@ import (
 
 // BootstrapCredentials stores bootstrap credentials using the shared pool.
 // Database failures panic because the interface does not return errors.
-type BootstrapCredentials struct{ db *sql.DB }
+type BootstrapCredentials struct{ db *pool }
 
 var _ apiv1.BootstrapCredentialStore = (*BootstrapCredentials)(nil)
 

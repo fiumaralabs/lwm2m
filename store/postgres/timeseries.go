@@ -1,7 +1,7 @@
 package postgres
 
 import (
-	"database/sql"
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -12,7 +12,7 @@ import (
 )
 
 // TimeSeries stores typed history using its owning DB's pool.
-type TimeSeries struct{ db *sql.DB }
+type TimeSeries struct{ db *pool }
 
 var _ apiv1.TimeSeriesStore = (*TimeSeries)(nil)
 
@@ -99,6 +99,6 @@ func (s *TimeSeries) Query(tenant, endpoint, path string, from, to time.Time) ([
 
 // PruneTimeSeries removes points strictly before the cutoff for the device.
 func (s *TimeSeries) PruneTimeSeries(tenant, endpoint string, before time.Time) error {
-	_, err := s.db.Exec(`DELETE FROM timeseries_points WHERE tenant=$1 AND endpoint=$2 AND (seconds,nanos)<($3,$4)`, tenant, endpoint, before.Unix(), before.Nanosecond())
+	_, err := deleteInBatches(context.Background(), s.db, `DELETE FROM timeseries_points WHERE ctid = ANY(ARRAY(SELECT ctid FROM timeseries_points WHERE tenant=$1 AND endpoint=$2 AND (seconds,nanos)<($3,$4) LIMIT $5))`, tenant, endpoint, before.Unix(), before.Nanosecond())
 	return err
 }

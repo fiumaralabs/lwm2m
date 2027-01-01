@@ -12,7 +12,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/apiv1"
 )
 
-type FirmwareUpdates struct{ db *sql.DB }
+type FirmwareUpdates struct{ db *pool }
 
 func (d *DB) FirmwareUpdates() apiv1.FirmwareUpdateStore { return &FirmwareUpdates{db: d.db} }
 

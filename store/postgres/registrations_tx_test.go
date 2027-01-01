@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -109,12 +108,12 @@ func TestRegistrationsAddTxEvictsWithoutPublish(t *testing.T) {
 
 	// Observe the cache under its own mutex, without using a lookup that would evict it.
 	v := reflect.ValueOf(s).Elem()
-	mu := (*sync.Mutex)(unsafe.Pointer(v.FieldByName("mu").UnsafeAddr()))
+	mu := *(*chan struct{})(unsafe.Pointer(v.FieldByName("mu").UnsafeAddr()))
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		mu.Lock()
+		mu <- struct{}{}
 		n := v.FieldByName("live").Len()
-		mu.Unlock()
+		<-mu
 		if n == 0 {
 			return
 		}

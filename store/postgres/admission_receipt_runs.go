@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"time"
 
@@ -58,7 +57,7 @@ func (s *AdmissionStore) AdvanceReceiptRun(ctx context.Context, at time.Time) er
 	return nil
 }
 
-func raiseRunHighWater(ctx context.Context, tx *sql.Tx, ns int64) error {
+func raiseRunHighWater(ctx context.Context, tx *poolTx, ns int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE admission_receipt_runs SET high_water_ns=GREATEST(high_water_ns,$1) WHERE closed=0`, ns)
 	return err
 }
