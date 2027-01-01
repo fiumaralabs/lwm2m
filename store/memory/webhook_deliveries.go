@@ -29,6 +29,11 @@ func NewWebhookDeliveryStores(hooks store.Webhooks) (store.Webhooks, *WebhookDel
 	return &webhookDeliveryHooks{Webhooks: hooks, log: log}, log
 }
 
+// ReplayChecked reports lookup failures of the wrapped store.
+func (s *webhookDeliveryHooks) ReplayChecked(tenant, targetID, key string) (store.Webhook, bool, error) {
+	return store.ReplayWebhook(s.Webhooks, tenant, targetID, key)
+}
+
 func (s *webhookDeliveryHooks) Create(tenant string, hook store.Webhook, key string) (store.Webhook, error) {
 	s.log.mu.Lock()
 	defer s.log.mu.Unlock()
