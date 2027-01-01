@@ -107,16 +107,18 @@ func TestStoreRetriesLogIsBounded(t *testing.T) {
 		}
 	}
 	down.Store(true)
-	for i := range devices {
-		h.e.HandleQueued(&server.Registration{Endpoint: fmt.Sprint(i)})
+	for range 3 {
+		for i := range devices {
+			h.e.HandleQueued(&server.Registration{Endpoint: fmt.Sprint(i)})
+		}
 	}
 	for deadline := time.Now().Add(20 * time.Second); failures.Load() < 5*devices; time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d failures, want %d", failures.Load(), 5*devices)
 		}
 	}
-	// One for each message of a device, and one for all retries.
-	if got := logs.all(); len(got) != devices+1 {
-		t.Errorf("%d lines after %d failures, want %d:\n%s", len(got), failures.Load(), devices+1, strings.Join(got, "\n"))
+	// One for all messages of devices and all retries (#1053).
+	if got := logs.all(); len(got) != 1 {
+		t.Errorf("%d lines after %d failures, want 1:\n%s", len(got), failures.Load(), strings.Join(got, "\n"))
 	}
 }

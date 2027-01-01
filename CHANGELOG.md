@@ -39,6 +39,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The result of an operation is stored once the store works again. Before, the operation stayed `sent` when the store failed while the device answered. If the store does not confirm that an operation is about to be sent, nothing is sent and it ends as `timeout`. While results wait, the log gets one summary every 30 s; results still waiting at shutdown are lost, and the log says how many (#1031).
 - A store that fails is no longer reported as a client error: a composite write with a `format` got 400, which was kept for the `Idempotency-Key`; `GET` and `DELETE` of a registration and `GET` of a device's model or credential got 404; API keys in PostgreSQL or SQLite got 401, now 503. Applying a device profile left out devices, and a job failed its task; now the first answers 500 and the second tries again (#1031).
 - Creating or listing a device's operations answers 500, not 404 `device_not_found`, when the store cannot look up the device (#1031).
+- When the store answers reads but refuses changes (a PostgreSQL server that became read-only), sending an operation is tried again after growing waits of up to 2 s per device. It was tried and logged every 50 ms per device. All failed store calls for operations now share one log line per 30 s, with the number of failures (#1053).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits
