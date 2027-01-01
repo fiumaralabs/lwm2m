@@ -26,8 +26,10 @@ type Message struct {
 	MessageID *uint16
 	Payload   []byte
 	Location  []string // response Location-Path segments
-	// Received is when a notification arrived, for its order (RFC 7641 §3.4).
-	// Zero: when the core gets it.
+	// Received is when the message arrived. Zero: when the core gets it. For a
+	// notification it is the clock of Config.Now, and decides its order
+	// (RFC 7641 §3.4). For a Register it is time.Now, and its wait for admission
+	// counts from there (Config.MaxConcurrentAdmissions).
 	Received time.Time
 }
 

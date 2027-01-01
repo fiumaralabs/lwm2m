@@ -214,7 +214,10 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	if code != 0 {
 		return replyCode(code)
 	}
-	arrived := time.Now()
+	arrived := m.Received
+	if arrived.IsZero() {
+		arrived = time.Now()
+	}
 	unlock := s.registrationLocks.lock(ep)
 	defer unlock()
 	// Recheck credentials after waiting for the endpoint lock.

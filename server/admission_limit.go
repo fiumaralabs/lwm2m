@@ -14,9 +14,13 @@ const maxAdmissionWait = 60 * time.Second
 
 // acquireAdmission waits for one of the Config.MaxConcurrentAdmissions slots,
 // first come, first served. ok is false when none came free within the limit,
-// counted from arrived, or the server closed. The caller gives the slot back
-// with releaseAdmission.
+// counted from arrived, or the server closed. A Register that is already past
+// the limit gets none, even if one is free: its device may have given up. The
+// caller gives the slot back with releaseAdmission.
 func (s *Server) acquireAdmission(arrived time.Time) (waited, ok bool) {
+	if time.Since(arrived) >= s.admissionWait {
+		return false, false
+	}
 	select {
 	case s.admissions <- struct{}{}:
 		return false, true

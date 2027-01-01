@@ -126,6 +126,39 @@ func TestAdmissionWaitCountsFromArrival(t *testing.T) {
 	}
 }
 
+// The 60 s count from Message.Received, when a binding sets it: time in the
+// binding's queue is part of the wait. A Register that is too late has no
+// effect, also when there is a free slot, but a repeated one still gets the
+// answer of the first.
+func TestAdmissionWaitCountsFromReceived(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, release := fullServer(t)
+		register := func(ep string, queued time.Duration) (codes.Code, time.Duration) {
+			m := registerMessage(ep)
+			mid := uint16(7)
+			m.MessageID, m.Received = &mid, time.Now().Add(-queued)
+			start := time.Now()
+			return uplink(s, m).Code, time.Since(start)
+		}
+		if c, took := register("queued", 50*time.Second); c != codes.ServiceUnavailable || took != 10*time.Second {
+			t.Errorf("after 50 s in the queue: %v after %v, want 5.03 after 10 s", c, took)
+		}
+		release()
+		if c, took := register("late", 60*time.Second); c != codes.ServiceUnavailable || took != 0 {
+			t.Errorf("after 60 s in the queue: %v after %v, want 5.03 at once", c, took)
+		}
+		if n := len(s.store.All()); n != 0 {
+			t.Errorf("%d registrations, want 0", n)
+		}
+		if c, _ := register("dev", 59*time.Second); c != codes.Created {
+			t.Errorf("after 59 s in the queue: %v, want 2.01", c)
+		}
+		if c, _ := register("dev", 61*time.Second); c != codes.Created {
+			t.Errorf("repeated after 61 s: %v, want the 2.01 of the first", c)
+		}
+	})
+}
+
 // Credentials that are set while a Register waits for its turn apply to it.
 func TestCredentialsRecheckedAfterAdmissionWait(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
