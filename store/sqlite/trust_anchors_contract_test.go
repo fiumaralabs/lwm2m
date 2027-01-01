@@ -11,6 +11,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/apiv1"
 	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/sqlite"
+	"github.com/fiumaralabs/lwm2m/store/storetest"
 )
 
 func TestTrustAnchorContract(t *testing.T) {
@@ -86,6 +87,7 @@ func TestTrustAnchorContract(t *testing.T) {
 			if got := s.CreateResult("other", "limit", apiv1.TrustAnchorResult{Anchor: &limited}); got.Problem == nil || got.Problem.Status != 503 {
 				t.Fatalf("limit result: %+v", got)
 			}
+			storetest.TrustAnchorRetry(t, s)
 		})
 	}
 }

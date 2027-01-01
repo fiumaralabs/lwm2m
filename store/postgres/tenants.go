@@ -11,7 +11,7 @@ import (
 
 // Tenants shares the DB connection pool. Database failures panic because
 // apiv1.TenantStore has no error return.
-type Tenants struct{ db *sql.DB }
+type Tenants struct{ db *pool }
 
 var _ apiv1.TenantStore = (*Tenants)(nil)
 
