@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/sha512"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -16,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func lockCredentialDevice(tx *sql.Tx, tenant, endpoint string) error {
+func lockCredentialDevice(tx *poolTx, tenant, endpoint string) error {
 	// Prevent a concurrent device insert from making the endpoint ambiguous.
 	if _, err := tx.Exec(`LOCK TABLE devices IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return errOSCOREWrite

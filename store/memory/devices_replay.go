@@ -34,7 +34,8 @@ func (s *Devices) saveCreateReplay(ctx context.Context, tenant string, d store.D
 	}
 }
 
-// ReplayDeviceCreate serializes requests for one tenant and key and retains the first response.
+// ReplayDeviceCreate serializes requests for one tenant and key and retains the first
+// response below 500.
 func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, run func() (int, http.Header, []byte)) (int, http.Header, []byte, error) {
 	k := deviceReplayKey{tenant, key}
 	for {
@@ -80,9 +81,11 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 			s.replayMu.Lock()
 			if entry.at.IsZero() {
 				entry.status, entry.header, entry.body = status, header, body
-				entry.at = time.Now()
+				if status < http.StatusInternalServerError {
+					entry.at = time.Now()
+				}
 			}
-			completed = true
+			completed = !entry.at.IsZero() // Otherwise a retry runs again.
 			s.replayMu.Unlock()
 		}()
 		return entry.status, entry.header.Clone(), append([]byte(nil), entry.body...), nil

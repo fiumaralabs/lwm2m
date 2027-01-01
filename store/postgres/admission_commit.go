@@ -12,7 +12,7 @@ import (
 
 // AdmissionStore uses a shared PostgreSQL pool; the owning DB controls its lifetime.
 type AdmissionStore struct {
-	db     *sql.DB
+	db     *pool
 	uplink admissionUplinkState
 }
 
@@ -22,12 +22,12 @@ func NewAdmissionStore(db *DB) *AdmissionStore { return &AdmissionStore{db: db.d
 // beginReadCommitted starts an admission transaction. The admission locks order
 // writers only if each statement sees what the previous lock holder committed,
 // so the level must not depend on the server's or session's default.
-func beginReadCommitted(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
+func beginReadCommitted(ctx context.Context, db *pool) (*poolTx, error) {
 	return db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 }
 
 // execReadCommitted runs one statement in its own READ COMMITTED transaction.
-func execReadCommitted(ctx context.Context, db *sql.DB, query string, args ...any) (sql.Result, error) {
+func execReadCommitted(ctx context.Context, db *pool, query string, args ...any) (sql.Result, error) {
 	tx, err := beginReadCommitted(ctx, db)
 	if err != nil {
 		return nil, err
@@ -90,7 +90,7 @@ func (s *AdmissionStore) CommitRestored(ctx context.Context, effect func(*sql.Tx
 		return err
 	}
 	defer tx.Rollback()
-	if err = effect(tx); err != nil {
+	if err = effect(tx.Tx); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -170,7 +170,7 @@ func (s *AdmissionStore) CommitAdmitted(ctx context.Context, b admission.Binding
 	if _, err = tx.ExecContext(ctx, `INSERT INTO admission_stable_identities (tenant_id,identity_id,endpoint) VALUES ($1,$2,NULLIF($3,'')) ON CONFLICT DO NOTHING`, b.TenantID, b.IdentityID, b.Endpoint); err != nil {
 		return err
 	}
-	if err = effect(tx); err != nil {
+	if err = effect(tx.Tx); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM admission_pending_exchanges WHERE exchange_id=$1`, b.ExchangeID); err != nil {
@@ -223,7 +223,7 @@ func (s *AdmissionStore) CommitExisting(ctx context.Context, exchangeID, tenant,
 	if _, err = tx.ExecContext(ctx, `INSERT INTO admission_receipts (exchange_id,decision_id,decision_digest,issued_at,expires_at,committed_at,kind,reservation_id) VALUES ($1,'','','','',$2,'existing_admission','')`, exchangeID, time.Now().UnixNano()); err != nil {
 		return err
 	}
-	if err = effect(tx); err != nil {
+	if err = effect(tx.Tx); err != nil {
 		return err
 	}
 	return tx.Commit()

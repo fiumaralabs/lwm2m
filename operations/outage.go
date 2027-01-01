@@ -1,0 +1,241 @@
+package operations
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/fiumaralabs/lwm2m/server"
+)
+
+const (
+	retryDelay       = 50 * time.Millisecond
+	maxRetryDelay    = 2 * time.Second
+	maxUnsurePoll    = time.Minute
+	unsureCreateTime = time.Hour
+	outageLogEvery   = 30 * time.Second
+)
+
+// logLimit lets one line through per outageLogEvery.
+type logLimit struct{ next time.Time }
+
+func (l *logLimit) allow(now time.Time) bool {
+	if now.Before(l.next) {
+		return false
+	}
+	l.next = now.Add(outageLogEvery)
+	return true
+}
+
+// waitingLocked notes a result that the store did not take, and logs all of
+// them together: with many waiting, a line per attempt would fill the disk.
+func (e *Executor) waitingLocked(o Operation, err error) {
+	now, key := e.now(), [2]string{o.Tenant, o.ID}
+	if _, ok := e.waiting[key]; !ok {
+		e.waiting[key] = now
+	}
+	if !e.waitingLog.allow(now) {
+		return
+	}
+	oldest := now
+	for _, since := range e.waiting {
+		if since.Before(oldest) {
+			oldest = since
+		}
+	}
+	e.logger.Error("operation results wait for the store", "results", len(e.waiting), "oldest", now.Sub(oldest).Round(time.Second), "error", err)
+}
+
+// unsureOperation is an operation with a change that the store did not
+// confirm. The change can have been made, or be made later.
+type unsureOperation struct {
+	// A create: the operation is looked for until then, ever less often.
+	until time.Time
+	poll  time.Duration
+
+	// Queued to sent: if it was made, the operation ends as timeout.
+	claimed bool
+	reason  string
+}
+
+func (e *Executor) unsureLocked(k deviceKey, id string, u *unsureOperation) {
+	// A retried create fails for an operation that is already stored. That must
+	// not hide that it can be stored as sent: nothing else would end it.
+	if old := e.unsure[k][id]; old != nil && old.claimed {
+		return
+	}
+	if e.unsure[k] == nil {
+		e.unsure[k] = make(map[string]*unsureOperation)
+	}
+	e.unsure[k][id] = u
+}
+
+// forgetLocked drops creates that never showed up. If one still does, the
+// device's next message finds it.
+func (e *Executor) forgetLocked(k deviceKey) {
+	for id, u := range e.unsure[k] {
+		if !u.claimed && e.now().After(u.until) {
+			delete(e.unsure[k], id)
+			e.stopTimer(k.tenant, id)
+		}
+	}
+	if len(e.unsure[k]) == 0 {
+		delete(e.unsure, k)
+	}
+}
+
+// resolveLocked compares the unconfirmed changes of a device with its queued
+// operations.
+func (e *Executor) resolveLocked(k deviceKey, pending []Operation) {
+	queued := make(map[string]bool, len(pending))
+	for _, o := range pending {
+		queued[o.ID] = true
+	}
+	for id, u := range e.unsure[k] {
+		switch {
+		case !u.claimed && queued[id]:
+			delete(e.unsure[k], id)
+		case !u.claimed:
+			e.retryAfterLocked(k, u.poll)
+			u.poll = min(2*u.poll, maxUnsurePoll)
+		case !queued[id]:
+			o, err := e.st.Get(context.Background(), k.tenant, id)
+			if err != nil || o.Status == Queued {
+				e.retryLocked(k)
+				continue
+			}
+			delete(e.unsure[k], id)
+			if o.Status == Sent {
+				e.wg.Add(1)
+				go func() {
+					defer e.wg.Done()
+					e.finish(k, o, Change{Status: Timeout, At: e.now(), Error: &Error{Code: "timeout", Message: u.reason}})
+				}()
+			}
+		}
+	}
+}
+
+// expireLaterLocked expires a queued operation at the end of its TTL.
+func (e *Executor) expireLaterLocked(k deviceKey, o Operation) {
+	if o.TTLSeconds == 0 {
+		return
+	}
+	key := [2]string{k.tenant, o.ID}
+	if t := e.timers[key]; t != nil {
+		t.Stop()
+	}
+	e.timers[key] = time.AfterFunc(max(0, o.ExpiresAt.Sub(e.now())), func() { e.kick(k) })
+}
+
+// record updates the device state from a successful result. It tries once: a
+// later attempt could replace a newer value.
+func (e *Executor) record(o Operation, c Change) {
+	if e.state == nil || c.Status != Succeeded || e.ctx.Err() != nil {
+		return
+	}
+	o.Status, o.Result, o.CompletedAt = c.Status, c.Result, &c.At
+	if err := e.state.Record(o); err != nil {
+		e.logger.Error("record device state", "error", err)
+	}
+}
+
+// finish stores the end of a sent operation. The result exists only here, so
+// it tries until the store takes it or the executor closes; the next Start
+// then ends the operation. It must not hold mu while it waits for the store.
+func (e *Executor) finish(k deviceKey, o Operation, c Change) {
+	for delay := retryDelay; e.ctx.Err() == nil; delay = min(2*delay, maxRetryDelay) {
+		err := e.st.Update(context.Background(), o.Tenant, o.ID, Sent, c)
+		if delay > retryDelay && errors.Is(err, ErrTransition) {
+			err = nil // An earlier attempt was stored without an answer.
+		}
+		if err == nil || errors.Is(err, ErrTransition) {
+			if err != nil {
+				e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
+			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			delete(e.waiting, [2]string{o.Tenant, o.ID})
+			if err == nil {
+				e.report(o, c)
+			}
+			_ = e.kickLocked(k)
+			return
+		}
+		e.mu.Lock()
+		e.waitingLocked(o, err)
+		e.retryLocked(k) // The device's next operation does not wait for this one.
+		e.mu.Unlock()
+		select {
+		case <-e.ctx.Done():
+		case <-time.After(delay):
+		}
+	}
+}
+
+type retry struct {
+	timer *time.Timer
+	at    time.Time
+}
+
+// retryLocked tries the operations of a device again soon.
+func (e *Executor) retryLocked(k deviceKey) { e.retryAfterLocked(k, retryDelay) }
+
+// retryLookupLocked handles a failed registration lookup: the device can be
+// connected, so nothing else may come to send its operations.
+func (e *Executor) retryLookupLocked(k deviceKey, err error) {
+	e.logger.Error("registration lookup failed", "tenant", k.tenant, "device", k.device, "error", err)
+	e.retryLocked(k)
+}
+
+// retryAfterLocked keeps one retry per device, the earliest.
+func (e *Executor) retryAfterLocked(k deviceKey, delay time.Duration) {
+	if e.closed {
+		return
+	}
+	at := time.Now().Add(delay)
+	// A retry that has started looks at the operations after this.
+	if r := e.retries[k]; r != nil && (!at.Before(r.at) || !r.timer.Stop()) {
+		return
+	}
+	e.retries[k] = &retry{at: at, timer: time.AfterFunc(delay, func() { e.retry(k, delay) })}
+}
+
+// retry first checks without mu that the stores answer: during an outage each
+// call takes until its time limit, and other devices must not wait for that.
+func (e *Executor) retry(k deviceKey, delay time.Duration) {
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return
+	}
+	e.wg.Add(1)
+	e.mu.Unlock()
+	defer e.wg.Done()
+	err := e.probe(k)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.retries, k)
+	if err != nil {
+		e.retryAfterLocked(k, min(2*delay, maxRetryDelay))
+		if !e.closed && e.retryLog.allow(e.now()) {
+			e.logger.Error("store still fails", "devices", len(e.retries), "error", err)
+		}
+		return
+	}
+	_ = e.kickLocked(k)
+}
+
+func (e *Executor) probe(k deviceKey) error {
+	select {
+	case e.probes <- struct{}{}:
+		defer func() { <-e.probes }()
+	case <-e.ctx.Done():
+		return e.ctx.Err()
+	}
+	pending, err := e.st.Pending(e.ctx, k.tenant, k.device)
+	if err == nil && len(pending) > 0 {
+		_, _, err = server.Checked(e.srv.Store()).ByEndpointChecked(k.device)
+	}
+	return err
+}
