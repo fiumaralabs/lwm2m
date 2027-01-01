@@ -186,6 +186,16 @@ func (h *harness) readAsync(ep string) <-chan error {
 	return done
 }
 
+// mustAnswer reads a resource of d, which answers on the connection it has.
+func (h *harness) mustAnswer(t *testing.T, d *rawPeer) {
+	t.Helper()
+	done := h.readAsync(d.ep)
+	d.send(ack(d.mustRecv("Read request"), "x"))
+	if err := <-done; err != nil {
+		t.Errorf("Read of %s: %v", d.ep, err)
+	}
+}
+
 // An unanswered request is sent again after 2-3 s, and then after twice the
 // previous interval, with the same message ID (RFC 7252 §4.2).
 //
@@ -353,19 +363,34 @@ func TestLargeNotificationFetchesRest(t *testing.T) {
 // Proves: COAP-06
 func TestMalformedDatagramKeepsPeer(t *testing.T) {
 	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
-		for _, b := range [][]byte{{0x5f, 0x01, 0x00, 0x01}, {0x40}} { // NON with reserved token length 15; truncated header
-			if _, err := d.conn.Write(b); err != nil {
-				t.Fatal(err)
-			}
+		before := mustReg(t, h, "raw").Peer()
+		d.sendMalformed()
+		if r := d.exchange(d.request(codes.POST, "rd/"+mustReg(t, h, "raw").ID, nil)); r.Code != codes.Changed {
+			t.Errorf("Update after a malformed datagram: %v, want 2.04", r)
 		}
-		time.Sleep(100 * time.Millisecond)
-		done := h.readAsync("raw")
-		req := d.mustRecv("Read request after a malformed datagram")
-		d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token, Payload: []byte("x")})
-		if err := <-done; err != nil {
-			t.Fatal(err)
+		if mustReg(t, h, "raw").Peer() != before {
+			t.Error("the device has another connection")
 		}
 	})
+}
+
+func TestReadAfterMalformedDatagram(t *testing.T) {
+	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+		d.sendMalformed()
+		h.mustAnswer(t, d)
+	})
+}
+
+// sendMalformed sends datagrams that get no answer: a NON with the reserved
+// token length 15 and a truncated header.
+func (p *rawPeer) sendMalformed() {
+	p.t.Helper()
+	for _, b := range [][]byte{{0x5f, 0x01, 0x00, 0x01}, {0x40}} {
+		if _, err := p.conn.Write(b); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+	time.Sleep(100 * time.Millisecond)
 }
 
 // A peer whose handler is stuck and whose queue is full does not stop the

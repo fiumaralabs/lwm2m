@@ -231,6 +231,30 @@ func mustReg(t *testing.T, h *harness, ep string) *server.Registration {
 // A device accepts answers only from the address it sent to, so a listener on
 // all addresses must answer from that one, not from the default of the route.
 func TestReplySourceAddress(t *testing.T) {
+	onServerAddresses(t, func(t *testing.T, h *harness) {
+		h.rawPeer(t, "raw", false).register("raw") // connected: takes datagrams of that address only
+		stranger := h.rawPeer(t, "raw", false)
+		stranger.send(notify(message.Confirmable, message.Token{1}, 7001, 2, "b"))
+		stranger.mustRecv("Reset")
+	})
+}
+
+// The same for requests to the device and for the ACK of a notification.
+func TestRequestSourceAddress(t *testing.T) {
+	onServerAddresses(t, func(t *testing.T, h *harness) {
+		d := h.rawPeer(t, "raw", false)
+		d.register("raw")
+		ob, tok := h.observed(t, d) // sent by the server first
+		moved := h.rawPeer(t, "raw", false)
+		moved.send(notify(message.Confirmable, tok, 7000, 2, "b"))
+		notification(t, h, ob)
+		moved.mustRecv("ACK")
+	})
+}
+
+// onServerAddresses runs f with devices that connect to different addresses of
+// a listener on all addresses.
+func onServerAddresses(t *testing.T, f func(*testing.T, *harness)) {
 	for _, tc := range []struct{ listen, dst string }{
 		{"0.0.0.0:0", "127.0.0.2"},
 		{":0", "127.0.0.2"}, // dual-stack
@@ -244,16 +268,7 @@ func TestReplySourceAddress(t *testing.T) {
 			h := newHarness(t)
 			a := h.listenOn(t, tc.listen)
 			h.addr = (&net.UDPAddr{IP: net.ParseIP(tc.dst), Port: a.Port}).String()
-			d := h.rawPeer(t, "raw", false) // connected: takes datagrams of dst only
-			d.register("raw")
-			ob, tok := h.observed(t, d) // sent by the server first
-			moved := h.rawPeer(t, "raw", false)
-			moved.send(notify(message.Confirmable, tok, 7000, 2, "b"))
-			notification(t, h, ob)
-			moved.mustRecv("ACK")
-			stranger := h.rawPeer(t, "raw", false)
-			stranger.send(notify(message.Confirmable, message.Token{1}, 7001, 2, "b"))
-			stranger.mustRecv("Reset")
+			f(t, h)
 		})
 	}
 }

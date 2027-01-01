@@ -73,11 +73,23 @@ func inUse() int64 {
 }
 
 // Requests from many more addresses than the limit leave memory and goroutines
-// bounded. Registered devices, whatever their security, stay reachable during
-// and after it on the connection they had, and new devices can register.
+// bounded. A registered device keeps its connection and is served during and
+// after it, and new devices can register.
 func TestAddressSpray(t *testing.T) {
-	const limit, spray = 100, 4000
-	h := limited(t, limit)
+	h := limited(t, sprayLimit)
+	d := h.rawPeer(t, "nosec", false)
+	d.register("nosec")
+	h.spray(t, []string{"nosec"}, func() {
+		if r := d.exchange(d.request(codes.POST, "rd/"+mustReg(t, h, "nosec").ID, nil)); r.Code != codes.Changed {
+			t.Fatalf("update: %v", r)
+		}
+	})
+}
+
+// Registered devices, whatever their security, can be asked something during
+// and after it.
+func TestReadDuringAddressSpray(t *testing.T) {
+	h := limited(t, sprayLimit)
 	cp := clientParams("c1")
 	if err := h.b.EnableOSCORE().Put("oscore", cp.Reverse()); err != nil {
 		t.Fatal(err)
@@ -92,6 +104,20 @@ func TestAddressSpray(t *testing.T) {
 	r, err := h.device(testclient.Config{Endpoint: "dtls", PSKIdentity: "dtls", PSKKey: key}).Register(h.ctx)
 	mustCode(t, r, err, "2.01")
 	eps := []string{"nosec", "oscore", "dtls"}
+	h.spray(t, eps, func() {
+		for _, ep := range eps {
+			h.mustRead(t, ep)
+		}
+	})
+}
+
+const sprayLimit = 100
+
+// spray sends requests from many addresses, and now and then calls check. The
+// devices eps must keep their connections.
+func (h *harness) spray(t *testing.T, eps []string, check func()) {
+	t.Helper()
+	const limit, spray = sprayLimit, 4000
 	conns := map[string]any{}
 	for _, ep := range eps {
 		conns[ep] = transportConn(t, h, ep)
@@ -104,9 +130,7 @@ func TestAddressSpray(t *testing.T) {
 		if i%500 != 499 {
 			continue
 		}
-		for _, ep := range eps {
-			h.mustRead(t, ep)
-		}
+		check()
 		ep := fmt.Sprintf("new-%d", i)
 		h.newPeer(t, ep).register(ep)
 	}
@@ -115,14 +139,14 @@ func TestAddressSpray(t *testing.T) {
 	if !eventually(func() bool { return runtime.NumGoroutine() <= want }) {
 		t.Errorf("%d goroutines after requests from %d addresses, want at most %d", runtime.NumGoroutine(), spray, want)
 	}
-	if n, want := entries(&h.b.peers), limit+registered+len(eps); n > want {
+	if n, want := h.openPeers(), limit+registered+len(eps); n > want {
 		t.Errorf("%d peers, want at most %d", n, want)
 	}
 	if grown, want := inUse()-bytes, int64(12<<20); grown > want {
 		t.Errorf("%d bytes more in use, want at most %d", grown, want)
 	}
+	check()
 	for _, ep := range eps {
-		h.mustRead(t, ep)
 		if transportConn(t, h, ep) != conns[ep] {
 			t.Errorf("%s has another connection", ep)
 		}
@@ -154,23 +178,50 @@ func TestAddressSprayWithBlock1(t *testing.T) {
 // One endpoint that registers from many addresses has one registered peer. The
 // ones it leaves count towards the limit again and can be closed at once (#1007).
 func TestRegisterFromManyAddresses(t *testing.T) {
-	const limit = 10
-	h := limited(t, limit)
+	h := limited(t, 10)
+	d := h.rawPeer(t, "other", false)
+	d.register("other")
+	h.registerFromManyAddresses(t)
+	if r := d.exchange(d.request(codes.POST, "rd/"+mustReg(t, h, "other").ID, nil)); r.Code != codes.Changed {
+		t.Errorf("update: %v", r)
+	}
+	if n := h.openPeers(); n > 12 {
+		t.Errorf("%d peers, want at most 12: the registered device had lost its own", n)
+	}
+}
+
+func TestReadAfterRegisterFromManyAddresses(t *testing.T) {
+	h := limited(t, 10)
 	h.registered("other")
+	h.registerFromManyAddresses(t)
+	h.mustRead(t, "other")
+}
+
+// registerFromManyAddresses does so with a limit of 10 and one other device.
+func (h *harness) registerFromManyAddresses(t *testing.T) {
+	t.Helper()
+	const limit = 10
 	for range 20 * limit {
 		h.newPeer(t, "dev").register("dev")
 	}
-	if !eventually(func() bool { return entries(&h.b.peers) <= limit+2 }) {
-		t.Errorf("%d peers, want at most %d", entries(&h.b.peers), limit+2)
+	if !eventually(func() bool { return h.openPeers() <= limit+2 }) {
+		t.Errorf("%d peers, want at most %d", h.openPeers(), limit+2)
 	}
 	h.stranger(t, get)
-	h.mustRead(t, "other")
 }
 
 // A device is not closed while its Register is handled, however long that
 // takes. If no peer can be closed a new address gets no answer, and leaves no
 // trace, so that its retransmission is served once there is room.
-func TestPeerLimitSparesBusyPeers(t *testing.T) {
+func TestPeerLimitSparesBusyPeers(t *testing.T) { busyPeerAtLimit(t) }
+
+func TestReadAfterBusyPeerAtLimit(t *testing.T) {
+	h, d := busyPeerAtLimit(t)
+	h.mustAnswer(t, d)
+}
+
+func busyPeerAtLimit(t *testing.T) (*harness, *rawPeer) {
+	t.Helper()
 	entered, release := make(chan struct{}), make(chan struct{})
 	h := limited(t, 1, func(c *server.Config) {
 		c.Authorize = func(string, server.Identity) bool { entered <- struct{}{}; <-release; return true }
@@ -192,12 +243,10 @@ func TestPeerLimitSparesBusyPeers(t *testing.T) {
 	s.send(m)
 	s.mustRecv("reply to the retransmission")
 	h.stranger(t, get) // closes s, not the registered device
-	done := h.readAsync("slow")
-	r := d.mustRecv("Read request")
-	d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: r.MessageID, Token: r.Token, Payload: []byte("x")})
-	if err := <-done; err != nil {
-		t.Error(err)
+	if transportConn(t, h, "slow").Context().Err() != nil {
+		t.Error("the connection of a registered device was closed")
 	}
+	return h, d
 }
 
 // slowStore holds up new registrations.

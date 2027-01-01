@@ -200,6 +200,20 @@ func TestDuplicateWhileHandlerRuns(t *testing.T) {
 // Proves: COAP-07
 func TestRequestsDroppedOnFullQueue(t *testing.T) {
 	t.Parallel()
+	overflowQueue(t)
+}
+
+// The server can still ask such a device something.
+func TestReadAfterFullQueue(t *testing.T) {
+	t.Parallel()
+	h, d := overflowQueue(t)
+	h.mustAnswer(t, d)
+}
+
+// overflowQueue has a device send more Sends than its queue holds, and the
+// dropped ones again.
+func overflowQueue(t *testing.T) (*harness, *rawPeer) {
+	t.Helper()
 	held := newHold()
 	defer held.open()
 	h := newHarness(t, func(c *server.Config) {
@@ -247,12 +261,7 @@ func TestRequestsDroppedOnFullQueue(t *testing.T) {
 			t.Errorf("value %d took effect %d times", i, c)
 		}
 	}
-	done := h.readAsync("raw") // fails if the server closed the connection
-	req := d.mustRecv("Read request")
-	d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token, Payload: []byte("x")})
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
+	return h, d
 }
 
 // A late copy has no effect either, also when many newer messages came in

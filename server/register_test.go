@@ -16,8 +16,7 @@ import (
 
 // Proves: REG-01, REG-05, REG-11, REG-22, REG-27
 // Register with every parameter of C Tbl 6.2.1-1 is accepted, answered
-// 2.01 with a Location under /rd, and every parameter is recorded. The
-// recorded connection is used for later requests.
+// 2.01 with a Location under /rd, and every parameter is recorded.
 func TestRegisterAllParameters(t *testing.T) {
 	h := newHarness(t)
 	c := h.device(testclient.Config{Endpoint: "urn:dev:all"})
@@ -36,7 +35,14 @@ func TestRegisterAllParameters(t *testing.T) {
 	if reg.Addr.String() != c.LocalAddr().String() {
 		t.Fatalf("addr %v, want %v", reg.Addr, c.LocalAddr())
 	}
-	resp, err := h.srv.Read(h.ctx, "urn:dev:all", p("/3/0/0"), server.ReadOptions{})
+}
+
+// Proves: REG-11
+// The connection recorded at Register is used for later requests.
+func TestReadAfterRegister(t *testing.T) {
+	h := newHarness(t)
+	h.registered("urn:dev:read")
+	resp, err := h.srv.Read(h.ctx, "urn:dev:read", p("/3/0/0"), server.ReadOptions{})
 	mustResp(t, resp, err, "2.05")
 }
 
@@ -100,17 +106,13 @@ func TestRegisterVersions(t *testing.T) {
 	mustCode(t, r, err, "4.12")
 }
 
-// Proves: REG-12, OBS-03, OBS-10
+// Proves: REG-12
 // A Register from an endpoint that is already registered replaces the old
-// registration (new location, Replaced event) and voids its observations.
+// registration (new location, Replaced event).
 func TestReRegisterReplaces(t *testing.T) {
 	h := newHarness(t)
 	c := h.registered("rereg")
 	first := c.Location()
-	ob, _, err := h.srv.Observe(h.ctx, "rereg", p("/3/0/9"), server.ObserveOptions{})
-	if err != nil || ob == nil {
-		t.Fatal(err)
-	}
 	r, err := c.Register(h.ctx)
 	mustCode(t, r, err, "2.01")
 	if c.Location() == first {
@@ -119,9 +121,6 @@ func TestReRegisterReplaces(t *testing.T) {
 	if _, ok := h.srv.Store().ByID(first); ok {
 		t.Fatal("old registration kept")
 	}
-	if n := len(h.srv.Observations("rereg")); n != 0 || h.srv.KnownObservation(server.ObservationToken(ob)) {
-		t.Fatalf("%d observations survived re-register", n)
-	}
 	ev := h.ev.wait(t, func(e server.Event) bool { x, ok := e.(server.Registered); return ok && x.Replaced != nil })
 	if ev.(server.Registered).Replaced.ID != first {
 		t.Fatal("wrong replaced registration")
@@ -129,6 +128,22 @@ func TestReRegisterReplaces(t *testing.T) {
 	// The old location is gone (REG-13 wording: later Update gets 4.04).
 	old, err := c.Raw(h.ctx, 2, "/rd/"+first, nil, nil, nil)
 	mustCode(t, old, err, "4.04")
+}
+
+// Proves: OBS-03, OBS-10
+// A Register that replaces a registration voids its observations.
+func TestReRegisterVoidsObservations(t *testing.T) {
+	h := newHarness(t)
+	c := h.registered("rereg")
+	ob, _, err := h.srv.Observe(h.ctx, "rereg", p("/3/0/9"), server.ObserveOptions{})
+	if err != nil || ob == nil {
+		t.Fatal(err)
+	}
+	r, err := c.Register(h.ctx)
+	mustCode(t, r, err, "2.01")
+	if n := len(h.srv.Observations("rereg")); n != 0 || h.srv.KnownObservation(server.ObservationToken(ob)) {
+		t.Fatalf("%d observations survived re-register", n)
+	}
 	// OBS-03: the server re-initiates the observation on the new
 	// registration; the client sees a fresh Observe request.
 	ob2, resp, err := h.srv.Observe(h.ctx, "rereg", p("/3/0/9"), server.ObserveOptions{})
@@ -141,15 +156,12 @@ func TestReRegisterReplaces(t *testing.T) {
 }
 
 // Proves: REG-13, REG-23
-// A registration whose lifetime elapses without Update is removed with its
-// observations, and its location then answers 4.04. lt=0 never expires.
+// A registration whose lifetime elapses without Update is removed, and its
+// location then answers 4.04. lt=0 never expires.
 func TestLifetimeExpiry(t *testing.T) {
 	h := newHarness(t)
 	c := h.device(testclient.Config{Endpoint: "exp", Lifetime: 60})
 	mustCode(mustRegister(h, c))
-	if _, _, err := h.srv.Observe(h.ctx, "exp", p("/3/0/9"), server.ObserveOptions{}); err != nil {
-		t.Fatal(err)
-	}
 	inf := h.device(testclient.Config{Endpoint: "inf"})
 	r, err := inf.RegisterRaw(h.ctx, []string{"ep=inf", "lt=0", "lwm2m=1.1"}, []byte(inf.ObjectLinks()), true)
 	mustCode(t, r, err, "2.01")
@@ -164,9 +176,6 @@ func TestLifetimeExpiry(t *testing.T) {
 	if _, ok := h.srv.Store().ByEndpoint("exp"); ok {
 		t.Fatal("not expired")
 	}
-	if len(h.srv.Observations("exp")) != 0 || h.srv.ObservationsOf(c.Location()) != 0 {
-		t.Fatal("observations survived expiry")
-	}
 	h.ev.wait(t, func(e server.Event) bool {
 		x, ok := e.(server.Deregistered)
 		return ok && x.Reason == server.ReasonExpired
@@ -178,6 +187,22 @@ func TestLifetimeExpiry(t *testing.T) {
 	h.srv.ExpireNow()
 	if _, ok := h.srv.Store().ByEndpoint("inf"); !ok {
 		t.Fatal("lt=0 registration expired")
+	}
+}
+
+// Proves: REG-13
+// An expired registration takes its observations with it.
+func TestLifetimeExpiryVoidsObservations(t *testing.T) {
+	h := newHarness(t)
+	c := h.device(testclient.Config{Endpoint: "exp", Lifetime: 60})
+	mustCode(mustRegister(h, c))
+	if _, _, err := h.srv.Observe(h.ctx, "exp", p("/3/0/9"), server.ObserveOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Add(61 * time.Second)
+	h.srv.ExpireNow()
+	if len(h.srv.Observations("exp")) != 0 || h.srv.ObservationsOf(c.Location()) != 0 {
+		t.Fatal("observations survived expiry")
 	}
 }
 
@@ -244,9 +269,8 @@ func TestUpdate(t *testing.T) {
 }
 
 // Proves: REG-16, OBS-10
-// De-register removes the registration and voids its observations (2.02);
-// an unknown location is 4.04.
-func TestDeregister(t *testing.T) {
+// De-register voids the observations of the registration.
+func TestDeregisterVoidsObservations(t *testing.T) {
 	h := newHarness(t)
 	c := h.registered("dereg")
 	ob, _, err := h.srv.Observe(h.ctx, "dereg", p("/3/0/9"), server.ObserveOptions{})
@@ -256,8 +280,21 @@ func TestDeregister(t *testing.T) {
 	loc := c.Location()
 	r, err := c.Deregister(h.ctx)
 	mustCode(t, r, err, "2.02")
-	if _, ok := h.srv.Store().ByID(loc); ok || h.srv.ObservationsOf(loc) != 0 || h.srv.KnownObservation(server.ObservationToken(ob)) {
-		t.Fatal("registration or observations kept")
+	if h.srv.ObservationsOf(loc) != 0 || h.srv.KnownObservation(server.ObservationToken(ob)) {
+		t.Fatal("observations kept")
+	}
+}
+
+// Proves: REG-16
+// De-register removes the registration (2.02); an unknown location is 4.04.
+func TestDeregister(t *testing.T) {
+	h := newHarness(t)
+	c := h.registered("dereg")
+	loc := c.Location()
+	r, err := c.Deregister(h.ctx)
+	mustCode(t, r, err, "2.02")
+	if _, ok := h.srv.Store().ByID(loc); ok {
+		t.Fatal("registration kept")
 	}
 	h.ev.wait(t, func(e server.Event) bool {
 		x, ok := e.(server.Deregistered)
