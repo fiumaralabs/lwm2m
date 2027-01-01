@@ -70,4 +70,7 @@ func TestOperationWaitStoreTimeout(t *testing.T) {
 	}
 	location := check("POST", "/v1/devices/pump/operations?wait=30", `{"type":"read","paths":["/3/0/0"]}`, 12, 202, operations.Sent)
 	check("GET", location+"?wait=30", "", 12, 200, operations.Sent)
+	// The wait itself reads nothing: only the lookups before it are answered.
+	check("POST", "/v1/devices/pump/operations?wait=30", `{"type":"read","paths":["/3/0/0"]}`, 3, 202, operations.Sent)
+	check("GET", location+"?wait=30", "", 1, 200, operations.Sent)
 }
