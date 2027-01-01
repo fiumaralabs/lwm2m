@@ -143,6 +143,20 @@ func inRig(t *testing.T, change func(*Config), f func(r *rig)) {
 	})
 }
 
+// Any number of options fits, whatever buffer the message starts with.
+func TestTaskDecode(t *testing.T) {
+	var opts message.Options
+	for range 100 {
+		opts = append(opts, message.Option{ID: message.URIQuery, Value: []byte("q")})
+	}
+	b := datagram(t, message.Confirmable, codes.GET, 1, "", opts...)
+	for _, q := range []*task{newTask(b), {received: received{b: b}}} {
+		if err := q.decode(); err != nil || len(q.msg.Options) != len(opts) {
+			t.Errorf("%d options, %v; want %d", len(q.msg.Options), err, len(opts))
+		}
+	}
+}
+
 // What is answered or ignored without a peer.
 func TestListenerStateless(t *testing.T) {
 	inRig(t, nil, func(r *rig) {
