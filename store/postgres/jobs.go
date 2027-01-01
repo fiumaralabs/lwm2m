@@ -320,6 +320,7 @@ func (s *Jobs) List(tenant string) []apiv1.Job {
 	if err != nil {
 		panic(fmt.Errorf("jobs list: %w", err))
 	}
+	defer rows.Close() // A panic below must not keep the connection.
 	jobs := []apiv1.Job{}
 	for rows.Next() {
 		var payload []byte

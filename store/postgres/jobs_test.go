@@ -11,14 +11,8 @@ import (
 
 func TestJobsContract(t *testing.T) {
 	testDSN(t)
-	storetest.Jobs(t, func() apiv1.JobStore {
-		db, err := postgres.OpenDB(testDSN(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { db.Close() })
-		return db.Jobs()
-	})
+	fresh := freshDBs(t)
+	storetest.Jobs(t, func() apiv1.JobStore { return fresh().Jobs() })
 }
 
 func TestJobsCreateListReopen(t *testing.T) {

@@ -31,6 +31,7 @@ type fileConfig struct {
 	TimeSeries              *bool   `json:"timeseries"`
 	JobTickInterval         *string `json:"job-tick-interval"`
 	Store                   *string `json:"store"`
+	PostgresMaxConns        *int    `json:"postgres-max-conns"`
 	EventLogMaxEvents       *int    `json:"event-log-max-events"`
 	EventLogMaxBytes        *int    `json:"event-log-max-bytes"`
 	AdmissionURL            *string `json:"admission-url"`

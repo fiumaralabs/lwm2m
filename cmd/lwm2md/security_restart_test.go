@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -23,18 +22,8 @@ func TestSQLiteSecurityRestart(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpAddr := tcp.Addr().String()
-	_ = tcp.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	dtlsAddr := udp.LocalAddr().String()
-	_ = udp.Close()
+	httpAddr := freeTCPAddr(t)
+	dtlsAddr := freeUDPAddr(t)
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {

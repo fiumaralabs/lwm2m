@@ -11,7 +11,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,15 +93,7 @@ func TestESTDaemonEnrolment(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
-	free := func() string {
-		p, e := net.ListenPacket("udp", "127.0.0.1:0")
-		if e != nil {
-			t.Fatal(e)
-		}
-		defer p.Close()
-		return p.LocalAddr().String()
-	}
-	secure, plain := free(), free()
+	secure, plain := freeUDPAddr(t), freeUDPAddr(t)
 	cmd := exec.Command(binary, "-store", "sqlite:"+filepath.Join(dir, "devices.db"), "-http=", "-coap="+plain, "-coaps="+secure, "-bs-coap=", "-bs-coaps=", "-bs-http=", "-server-certificate="+certPath, "-server-key="+keyPath)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

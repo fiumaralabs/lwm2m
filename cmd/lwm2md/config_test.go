@@ -58,6 +58,7 @@ func TestConfigPrecedence(t *testing.T) {
 		{name: "pending handshakes", contents: `{"max-pending-handshakes":100}`, want: map[string]string{"max-pending-handshakes": "100"}},
 		{name: "unregistered peers", contents: `{"max-unregistered-peers":100}`, want: map[string]string{"max-unregistered-peers": "100"}},
 		{name: "concurrent admissions", contents: `{"max-concurrent-admissions":10}`, want: map[string]string{"max-concurrent-admissions": "10"}},
+		{name: "postgres connections", contents: `{"postgres-max-conns":30}`, want: map[string]string{"postgres-max-conns": "30"}},
 		{name: "job interval file", contents: `{"job-tick-interval":"25ms"}`, want: map[string]string{"job-tick-interval": "25ms"}},
 		{name: "job interval flag overrides file", contents: `{"job-tick-interval":"25ms"}`, args: []string{"-job-tick-interval=50ms"}, want: map[string]string{"job-tick-interval": "50ms"}},
 		{name: "server key path", contents: `{"server-certificate":"cert.pem","server-key":"key.pem"}`, want: map[string]string{"server-certificate": "cert.pem", "server-key": "key.pem"}},
@@ -86,6 +87,7 @@ func TestConfigPrecedence(t *testing.T) {
 			fs.Int("max-pending-handshakes", 8192, "")
 			fs.Int("max-unregistered-peers", 100000, "")
 			fs.Int("max-concurrent-admissions", 64, "")
+			fs.Int("postgres-max-conns", 20, "")
 			fs.Int("event-log-max-events", 100000, "")
 			fs.Int("event-log-max-bytes", 64<<20, "")
 			if err := fs.Parse(tt.args); err != nil {

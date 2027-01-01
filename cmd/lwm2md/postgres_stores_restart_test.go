@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -39,24 +38,7 @@ func TestPostgresAdditionalStoresRestart(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_pg sha256:%x admin,devices:read,devices:write,credentials:write,bootstrap:write,firmware:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	addr := func(network string) string {
-		t.Helper()
-		if network == "udp" {
-			l, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer l.Close()
-			return l.LocalAddr().String()
-		}
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer l.Close()
-		return l.Addr().String()
-	}
-	apiAddr, bsHTTP, bsCoAP, coapAddr, fwAddr := addr("tcp"), addr("tcp"), addr("udp"), addr("udp"), addr("udp")
+	apiAddr, bsHTTP, bsCoAP, coapAddr, fwAddr := freeTCPAddr(t), freeTCPAddr(t), freeUDPAddr(t), freeUDPAddr(t), freeUDPAddr(t)
 	client := &http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {

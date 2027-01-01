@@ -265,6 +265,7 @@ The Ver column says where the requirement applies. Δ1.2 flags a 1.2.x change; 1
 | COAP-04 | A duplicate CON gets the response of the original and is processed once, also when it is a block of a Block1 transfer. | RFC 7252 §4.5; RFC 7959 §2.5 | all |
 | COAP-05 | A notification larger than one block is completed with Block2 requests without Observe, on a token other than the observation's. | RFC 7959 §2.6 | all |
 | COAP-06 | A malformed message is rejected or ignored without affecting later messages of the peer. | RFC 7252 §4.2, §4.3 | all |
+| COAP-07 | A request in a single datagram that arrives again within EXCHANGE_LIFETIME is processed once, CON and NON. A repeated CON gets the original reply. A request that was dropped before it was processed is not a duplicate when it is sent again. | RFC 7252 §4.5 | all |
 
 ### 3.2 Registration interface (/rd)
 

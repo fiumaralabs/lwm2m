@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
 - At most 8192 DTLS or TLS handshakes can be unfinished per listener; at the limit the oldest is cancelled. v0.1.0 had no limit. In `lwm2md`, set it with `-max-pending-handshakes`.
 - A device connected over CoAP on UDP or DTLS uses one goroutine less (#1003).
+- Go API: `postgres.OpenDB` and `postgres.Open` limit their pool to 20 connections (`postgres.DefaultMaxConns`); `DB.SetMaxConns` changes it. `Devices.ReplayDeviceCreate` needs at least 2 (#984).
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
@@ -23,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A device registered with OSCORE, over plain UDP or DTLS, stays reachable while it is silent. Its connection was closed after about 16 s without traffic, and requests to it then failed with `EOF` until it sent something (#1005).
 - A Register that waits for a slow admission service, `Authorize` callback or registration store no longer blocks Updates and De-registers of other devices (#1010).
 - When two endpoints are registered on one connection, it stays open until both registrations have ended, not only the first. A device whose Register waits longer than 16 s for a slow store is no longer disconnected meanwhile (#997).
+- `lwm2md` opens at most 20 PostgreSQL connections for its stores, besides those for admission; set it with `-postgres-max-conns`. Further work waits for a free connection. Before there was no limit, so when many devices registered at once PostgreSQL refused connections (`too many clients already`) and some devices got 5.03 (#984).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -19,18 +18,8 @@ func TestDaemonSQLiteRegistrationStoreRestart(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, out)
 	}
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpAddr := tcp.Addr().String()
-	tcp.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coapAddr := udp.LocalAddr().String()
-	udp.Close()
+	httpAddr := freeTCPAddr(t)
+	coapAddr := freeUDPAddr(t)
 	httpClient := &http.Client{Timeout: time.Second}
 	defer httpClient.CloseIdleConnections()
 	start := func() *exec.Cmd {
