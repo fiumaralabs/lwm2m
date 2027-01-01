@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 
@@ -96,26 +97,25 @@ func (o Options) replayDeviceCreate(w http.ResponseWriter, r *http.Request, tena
 		WriteProblem(w, 501, "not_implemented", "Device create idempotency is not supported by this store")
 		return
 	}
+	data, ok := readBody(w, r)
+	if !ok {
+		return
+	}
 	ran := false
 	status, header, body, err := s.ReplayDeviceCreate(r.Context(), tenant, key, func() (int, http.Header, []byte) {
 		ran = true
 		recorder := &deviceReplayWriter{header: make(http.Header)}
-		data, readErr := io.ReadAll(r.Body)
-		requiresScope := readErr != nil || deviceCreateBodyRequiresCredentialScope(data)
+		requiresScope := deviceCreateBodyRequiresCredentialScope(data)
 		marker := "0"
 		if requiresScope {
 			marker = "1"
 		}
 		recorder.header.Set(deviceReplayCredentialScope, marker)
 		bootstrapMarker := "0"
-		if readErr != nil || deviceCreateBodyRequiresBootstrapScope(data) {
+		if deviceCreateBodyRequiresBootstrapScope(data) {
 			bootstrapMarker = "1"
 		}
 		recorder.header.Set(deviceReplayBootstrapScope, bootstrapMarker)
-		if readErr != nil {
-			WriteProblem(recorder, 400, "invalid_json", "Cannot read request body")
-			return recorder.status, recorder.header, recorder.body.Bytes()
-		}
 		if json.Valid(data) && requiresScope && !authorizeDeviceReplayCredentials(recorder, r) {
 			return recorder.status, recorder.header, recorder.body.Bytes()
 		}
@@ -145,14 +145,11 @@ func (o Options) replayDeviceCreate(w http.ResponseWriter, r *http.Request, tena
 		return recorder.status, recorder.header, recorder.body.Bytes()
 	})
 	if err != nil {
+		slog.Error("Cannot replay device create", "error", err)
+		WriteProblem(w, 500, "internal_error", "Cannot create device")
 		return
 	}
 	if !ran {
-		data, readErr := io.ReadAll(r.Body)
-		if readErr != nil {
-			WriteProblem(w, 400, "invalid_json", "Cannot read request body")
-			return
-		}
 		if ((header.Get(deviceReplayBootstrapScope) != "" && header.Get(deviceReplayBootstrapScope) != "0") || deviceCreateBodyRequiresBootstrapScope(data)) && !authorizeDeviceReplayBootstrap(w, r) {
 			return
 		}

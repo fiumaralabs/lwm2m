@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/model"
+	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -67,7 +68,11 @@ func (o Options) modelHandler() http.Handler {
 			WriteProblem(w, 404, "not_registered", "Device is not registered")
 			return
 		}
-		reg, ok := o.Server.Store().ByEndpoint(ep)
+		reg, ok, err := server.Checked(o.Server.Store()).ByEndpointChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get registration")
+			return
+		}
 		if !ok || reg.Expired(time.Now()) {
 			WriteProblem(w, 404, "not_registered", "Device is not registered")
 			return

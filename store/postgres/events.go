@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,7 @@ import (
 
 // Events shares the DB pool. Configure Clock and Retention before use.
 type Events struct {
-	db        *sql.DB
+	db        *pool
 	Clock     func() time.Time
 	Retention time.Duration
 }
@@ -28,12 +29,12 @@ func (s *Events) now() time.Time {
 }
 
 // lockTenant serializes appends, retention and replay snapshots for a tenant.
-func lockTenant(tx *sql.Tx, tenant string) error {
+func lockTenant(tx *poolTx, tenant string) error {
 	_, err := tx.Exec(`INSERT INTO event_heads(tenant) VALUES($1) ON CONFLICT(tenant) DO UPDATE SET tenant=EXCLUDED.tenant`, tenant)
 	return err
 }
 
-func (s *Events) trim(tx *sql.Tx, tenant string, now time.Time) error {
+func (s *Events) trim(tx *poolTx, tenant string, now time.Time) error {
 	retention := s.Retention
 	if retention <= 0 {
 		var body []byte
@@ -62,7 +63,7 @@ func (s *Events) trim(tx *sql.Tx, tenant string, now time.Time) error {
 	if _, err := tx.Exec(`UPDATE event_heads SET low=greatest(low,coalesce((SELECT max(sequence) FROM events WHERE tenant=$1 AND stamp<$2),0)) WHERE tenant=$1`, tenant, cutoff); err != nil {
 		return err
 	}
-	_, err := tx.Exec("DELETE FROM events WHERE tenant=$1 AND stamp<$2", tenant, cutoff)
+	_, err := deleteInBatches(context.Background(), tx, "DELETE FROM events WHERE ctid = ANY(ARRAY(SELECT ctid FROM events WHERE tenant=$1 AND stamp<$2 LIMIT $3))", tenant, cutoff)
 	return err
 }
 

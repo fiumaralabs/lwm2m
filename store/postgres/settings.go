@@ -15,7 +15,7 @@ import (
 var migrations embed.FS
 
 // Settings stores tenant configuration in PostgreSQL.
-type Settings struct{ db *sql.DB }
+type Settings struct{ db *pool }
 
 type envelope struct {
 	Version uint64              `json:"version"`

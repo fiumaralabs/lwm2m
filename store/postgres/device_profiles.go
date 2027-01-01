@@ -11,7 +11,7 @@ import (
 
 // DeviceProfiles shares the connection pool and lifetime of its owning DB.
 // Methods without an error return panic on database failures.
-type DeviceProfiles struct{ db *sql.DB }
+type DeviceProfiles struct{ db *pool }
 
 var _ apiv1.DeviceProfileStore = (*DeviceProfiles)(nil)
 
