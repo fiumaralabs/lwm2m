@@ -29,6 +29,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/options"
 	"github.com/plgd-dev/go-coap/v3/udp"
 	udpClient "github.com/plgd-dev/go-coap/v3/udp/client"
+	udpServer "github.com/plgd-dev/go-coap/v3/udp/server"
 
 	lwm2mdtls "github.com/fiumaralabs/lwm2m/security/dtls"
 	"github.com/pion/dtls/v4"
@@ -132,6 +133,30 @@ func MaxPendingHandshakes(n int) options.MaxPendingHandshakesOpt {
 		n = DefaultMaxPendingHandshakes
 	}
 	return options.WithMaxPendingHandshakes(uint32(min(uint64(n), math.MaxUint32)))
+}
+
+// DefaultMaxPeers is how many addresses a plain UDP listener of the
+// Bootstrap-Server or the firmware server keeps a connection for by default.
+// Their clients never register, so all of them count.
+const DefaultMaxPeers = 10_000
+
+// peerIdle is how long a peer must be silent before MaxPeers may close it.
+const peerIdle = time.Second
+
+// MaxPeers limits a go-coap UDP server to n connections; the default applies if
+// n is not positive. At the limit an idle connection without a request in
+// flight is closed to admit a new address.
+func MaxPeers(n int) udpServer.Option {
+	if n <= 0 {
+		n = DefaultMaxPeers
+	}
+	return maxPeers(min(uint64(n), math.MaxUint32))
+}
+
+type maxPeers uint32
+
+func (n maxPeers) UDPServerApply(cfg *udpServer.Config) {
+	cfg.MaxConnections, cfg.EvictIdleConnectionsAfter = uint32(n), peerIdle
 }
 
 // Conn is a server-side DTLS connection of a Listener.

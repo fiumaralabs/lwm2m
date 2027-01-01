@@ -100,7 +100,7 @@ type Server struct {
 	profiles          *profileCache
 	formats           sync.Map // registration ID -> learned multi-value format
 	modelStates       sync.Map // registration ID -> *registrationModels, independent of Store snapshots
-	live              sync.Map // Peer -> struct{}: sessions of live registrations (Registered)
+	sessions          sessions // of live registrations (Registered)
 	closed            bool
 	asyncPending      int
 	asyncRejections   uint64
@@ -164,7 +164,6 @@ func (s *Server) Security() SecurityStore { return s.security }
 func (s *Server) Config() Config { return s.cfg }
 
 func (s *Server) emit(e Event) {
-	s.trackSession(e)
 	if s.cfg.OnEvent != nil {
 		s.cfg.OnEvent(e)
 	}
@@ -197,40 +196,7 @@ func (s *Server) Close() error {
 // Transports that close idle sessions use it to keep a registered
 // client's session open: a DTLS session, and its Connection ID, lasts as
 // long as the registration (T §5.2.8).
-func (s *Server) Registered(p Peer) bool {
-	_, ok := s.live.Load(p)
-	return ok
-}
-
-// trackSession follows the session of every registration for Registered.
-func (s *Server) trackSession(e Event) {
-	switch e := e.(type) {
-	case Registered:
-		s.hold(e.Registration.peer)
-		if e.Replaced != nil && e.Replaced.peer != e.Registration.peer {
-			s.release(e.Replaced.peer)
-		}
-	case Updated:
-		s.hold(e.Registration.peer)
-		if e.Previous.peer != e.Registration.peer {
-			s.release(e.Previous.peer)
-		}
-	case Deregistered: // client, expiry, replacement, operator
-		s.release(e.Registration.peer)
-	}
-}
-
-func (s *Server) hold(p Peer) {
-	if p != nil {
-		s.live.Store(p, struct{}{})
-	}
-}
-
-func (s *Server) release(p Peer) {
-	if p != nil {
-		s.live.Delete(p)
-	}
-}
+func (s *Server) Registered(p Peer) bool { return s.sessions.has(p) }
 
 // expiryLoop removes registrations whose lifetime elapsed (REG-13).
 func (s *Server) expiryLoop() {
@@ -287,6 +253,7 @@ func (s *Server) dropClientState(r *Registration) {
 	} else if r.models != nil {
 		r.models.end(r.ID)
 	}
+	s.sessions.drop(r.ID)
 	s.obs.removeRegistration(r.ID)
 	s.queues.drop(r.ID)
 	s.formats.Delete(r.ID)

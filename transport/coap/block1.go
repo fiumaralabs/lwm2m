@@ -20,13 +20,12 @@ const maxBlock1Body = 1 << 20
 // that is dropped.
 const block1Lifetime = 247 * time.Second
 
-// block1Key identifies one Block1 transfer: the peer's connection, method,
-// Uri-Path and Request-Tag (RFC 7959 §2.3, RFC 9175 §3). The token is not
+// block1Key identifies one Block1 transfer of a connection: method, Uri-Path
+// and Request-Tag (RFC 7959 §2.3, RFC 9175 §3). The token is not
 // part of it: every block is its own exchange and may carry a new token,
 // which Zephyr does. go-coap reassembles by token, so it passed the last
 // block of a 4 KiB Send on its own (Zephyr interop test_blockwise_4).
 type block1Key struct {
-	cc   mux.Conn
 	code codes.Code
 	path string
 	tag  string
@@ -40,7 +39,8 @@ type block1Transfer struct {
 
 type block1Assembler struct {
 	mu      sync.Mutex
-	m       map[block1Key]*block1Transfer
+	m       map[mux.Conn]map[block1Key]*block1Transfer
+	swept   time.Time
 	maxBody uint64
 }
 
@@ -96,7 +96,7 @@ func (a *block1Assembler) handle(w mux.ResponseWriter, m *mux.Message) bool {
 	}
 	path, _ := m.Path()
 	tag, _ := m.GetOptionBytes(optRequestTag)
-	key := block1Key{cc: w.Conn(), code: m.Code(), path: path, tag: string(tag)}
+	cc, key := w.Conn(), block1Key{code: m.Code(), path: path, tag: string(tag)}
 	payload, err := m.ReadBody()
 	if err != nil {
 		return a.reply(w, codes.BadRequest)
@@ -110,17 +110,16 @@ func (a *block1Assembler) handle(w mux.ResponseWriter, m *mux.Message) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.m == nil {
-		a.m = map[block1Key]*block1Transfer{}
+		a.m = map[mux.Conn]map[block1Key]*block1Transfer{}
 	}
-	t := a.m[key]
+	t := a.m[cc][key]
 	if num == 0 {
-		for k, old := range a.m {
-			if now.After(old.expires) {
-				delete(a.m, k)
-			}
-		}
+		a.sweep(now)
 		t = &block1Transfer{lastNum: -1}
-		a.m[key] = t
+		if a.m[cc] == nil {
+			a.m[cc] = map[block1Key]*block1Transfer{}
+		}
+		a.m[cc][key] = t
 	}
 	switch {
 	case t == nil:
@@ -128,10 +127,10 @@ func (a *block1Assembler) handle(w mux.ResponseWriter, m *mux.Message) bool {
 	case num == t.lastNum && more: // the same block again in a new message
 		return a.replyContinue(w, opt)
 	case num*szx.Size() != int64(len(t.body)):
-		delete(a.m, key)
+		a.remove(cc, key)
 		return a.reply(w, codes.RequestEntityIncomplete)
 	case uint64(len(t.body))+uint64(len(payload)) > a.limit():
-		delete(a.m, key)
+		a.remove(cc, key)
 		return a.reply(w, codes.RequestEntityTooLarge)
 	}
 	t.body = append(t.body, payload...)
@@ -139,10 +138,40 @@ func (a *block1Assembler) handle(w mux.ResponseWriter, m *mux.Message) bool {
 	if more {
 		return a.replyContinue(w, opt)
 	}
-	delete(a.m, key)
+	a.remove(cc, key)
 	m.SetBody(bytes.NewReader(t.body))
 	m.Remove(message.Size1)
 	return false
+}
+
+// remove forgets a transfer. The caller holds mu.
+func (a *block1Assembler) remove(cc mux.Conn, key block1Key) {
+	if delete(a.m[cc], key); len(a.m[cc]) == 0 {
+		delete(a.m, cc)
+	}
+}
+
+// forget drops the transfers of a closed connection.
+func (a *block1Assembler) forget(cc mux.Conn) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.m, cc)
+}
+
+// sweep drops expired transfers, now and then, as it visits all of them. The
+// caller holds mu.
+func (a *block1Assembler) sweep(now time.Time) {
+	if now.Sub(a.swept) < 10*time.Second {
+		return
+	}
+	a.swept = now
+	for cc, transfers := range a.m {
+		for k, t := range transfers {
+			if now.After(t.expires) {
+				a.remove(cc, k)
+			}
+		}
+	}
 }
 
 func (a *block1Assembler) replyContinue(w mux.ResponseWriter, block uint32) bool {

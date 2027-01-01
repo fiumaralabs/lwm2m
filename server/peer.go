@@ -56,6 +56,13 @@ type GuardedPeer interface {
 	Guard(commit func() error) error
 }
 
+// RegistrationPeer is a Peer that is told when Server.Registered has changed
+// for it. RegistrationChanged must not block or call the Server, except for
+// Registered.
+type RegistrationPeer interface {
+	RegistrationChanged()
+}
+
 func guardPeer(p Peer, commit func() error) error {
 	if g, ok := p.(GuardedPeer); ok {
 		return g.Guard(commit)

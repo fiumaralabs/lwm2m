@@ -2,12 +2,14 @@ package coap
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/security/oscore"
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/testclient"
+	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/udp/client"
 )
 
@@ -88,6 +90,48 @@ func TestIdleDeviceReachableForLifetime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A connection stays open while idle for any registered OSCORE endpoint on
+// it, not only for the one seen last (#1005).
+func TestIdleConnectionOfTwoOSCOREEndpoints(t *testing.T) {
+	h := newHarness(t)
+	o := h.b.EnableOSCORE()
+	cp, cp2 := clientParams("c1"), clientParams("c2")
+	for ep, params := range map[string]oscore.Params{"dev": cp, "other": cp2} {
+		if err := o.Put(ep, params.Reverse()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := h.oscoreDevice(testclient.Config{Endpoint: "dev"}, cp)
+	r, err := c.Register(h.ctx)
+	oscoreCode(t, r, err, "2.01", true)
+	cc := transportConn(t, h, "dev")
+	reg, _ := h.srv.Store().ByEndpoint("dev")
+	if !eventually(func() bool { return h.srv.Registered(reg.Peer()) }) {
+		t.Fatal("registration not tracked")
+	}
+
+	// The second endpoint sends a request, but does not register.
+	ctx, err := oscore.New(cp2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err = testclient.NewOSCOREOn(c.Client, ctx).Do(h.ctx, codes.GET, "/none", nil, nil, nil)
+	oscoreCode(t, r, err, "4.04", true)
+	peers := &reg.Peer().(*oscorePeer).base.(*coapPeer).protected
+	peers.mu.Lock()
+	l := slices.Clone(peers.l)
+	peers.mu.Unlock()
+	if len(l) != 2 || l[0] != reg.Peer() || h.srv.Registered(l[1]) {
+		t.Fatalf("%d OSCORE peers on the connection, want the registered one and then the other", len(l))
+	}
+
+	for range 3 {
+		idleCheck(cc)
+	}
+	resp, err := h.srv.Read(h.ctx, "dev", p("/3/0/0"), server.ReadOptions{})
+	mustResp(t, resp, err, "2.05")
 }
 
 // A device that registers again on the same connection with a new OSCORE

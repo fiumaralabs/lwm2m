@@ -20,6 +20,7 @@ package coap
 
 import (
 	"bytes"
+	"container/list"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -83,6 +84,11 @@ type coapPeer struct {
 	guard     *pskSession
 	blockSize int
 	protected protectedPeers // OSCORE peers on this session (keepconn.go)
+
+	limit        *peerLimit    // of its UDP or DTLS listener; set before the first message
+	unregistered *list.Element // in limit.idle; it, closing and closed are guarded by limit.mu
+	closing      bool          // chosen to be closed: takes no more messages
+	closed       bool
 }
 
 type pskEpoch struct {
@@ -238,6 +244,7 @@ type Binding struct {
 	blockReqs       sync.Map               // observeKey of their requests
 	maxWSMessage    int64
 	maxHandshakes   int // pending DTLS or TLS handshakes per listener
+	maxPeers        int // without a registration, per UDP or DTLS listener
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
 }
@@ -285,9 +292,26 @@ func WithMaxPendingHandshakes(n int) Option {
 	return func(b *Binding) { b.maxHandshakes = n }
 }
 
+// DefaultMaxUnregisteredPeers is how many peers without a registration a UDP
+// or DTLS listener keeps by default.
+const DefaultMaxUnregisteredPeers = 100_000
+
+// WithMaxUnregisteredPeers sets how many peers (addresses, or DTLS sessions)
+// without a registration each UDP and DTLS listener keeps. At the limit the
+// longest idle one is closed to admit a new one. Registered peers do not count
+// and are never closed for it. Non-positive values retain
+// DefaultMaxUnregisteredPeers.
+func WithMaxUnregisteredPeers(n int) Option {
+	return func(b *Binding) {
+		if n > 0 {
+			b.maxPeers = n
+		}
+	}
+}
+
 // New returns a Binding for srv. Call Listen* to start serving.
 func New(srv *server.Server, opts ...Option) *Binding {
-	b := &Binding{srv: srv, maxWSMessage: 1 << 20,
+	b := &Binding{srv: srv, maxWSMessage: 1 << 20, maxPeers: DefaultMaxUnregisteredPeers,
 		transfers: transfers{current: map[string]*transfer{}, waiting: map[*client.Conn][]*transfer{}}}
 	for _, opt := range opts {
 		opt(b)
@@ -314,19 +338,20 @@ func (b *Binding) blockSZX() blockwise.SZX {
 // ListenUDP serves CoAP over plain UDP (NoSec, T §5.3) on addr and returns
 // the bound address.
 func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
-	l, err := newUDPListener(addr, b.srv.KnownObservation)
+	limit := &peerLimit{max: b.maxPeers}
+	l, err := newUDPListener(addr, b.observedOverUDP, limit.reserve)
 	if err != nil {
 		return nil, err
 	}
 	srv := coapdtls.NewServer( // without DTLS, see udpListener
-		options.WithOnNewConn(attachUDP),
+		options.WithOnNewConn(b.newUDPPeer(limit)),
 		options.WithMTU(0), // no read buffer per device: udpConn.Read returns no data
 		options.WithErrors(func(err error) { log.Printf("coap: udp: %v", errors.Unwrap(err)) }),
 		options.WithMux(b.gate(b.whole(b.router))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
-		options.WithMaxConnections(0), // every registered device holds one
+		options.WithMaxConnections(0), // every registered device holds one; see peerLimit
 		b.monitor(),
 	)
 	b.mu.Lock()
@@ -434,11 +459,12 @@ func (b *Binding) ListenDTLS(addr string, dc DTLSConfig) (net.Addr, error) {
 		return nil, err
 	}
 	srv := coapdtls.NewServer(
+		options.WithOnNewConn(b.newDTLSPeer(&peerLimit{max: b.maxPeers})),
 		options.WithMux(b.gate(b.whole(b.dtlsRouter))),
 		options.WithBlockwise(true, b.blockSZX(), b.requestTimeout()),
 		options.WithProcessReceivedMessageFunc(b.processUDP),
 		options.WithOSCOREProxy(),     // OSCORE is ours (oscore.go)
-		options.WithMaxConnections(0), // every registered device holds one
+		options.WithMaxConnections(0), // every registered device holds one; see peerLimit
 		dtlscoap.MaxPendingHandshakes(b.maxHandshakes),
 		b.monitor(),
 	)
@@ -601,7 +627,13 @@ func (b *Binding) peer(cc mux.Conn, binding string) *coapPeer {
 	}
 	p, loaded := b.peers.LoadOrStore(cc, candidate)
 	if !loaded {
-		cc.AddOnClose(func() { b.peers.Delete(cc) })
+		cc.AddOnClose(func() {
+			b.peers.Delete(cc)
+			b.block1.forget(cc)
+			if candidate.limit != nil {
+				candidate.limit.forget(candidate)
+			}
+		})
 	}
 	return p.(*coapPeer)
 }
@@ -676,9 +708,9 @@ func (b *Binding) serveCoAP(w mux.ResponseWriter, m *mux.Message) {
 func isResponseCode(c codes.Code) bool { return c >= 64 && c < 192 }
 
 // processUDP is go-coap's received-message hook for UDP and DTLS. It
-// answers notifications for unknown observations with Reset (OBS-02). After
-// the message is handled (and its response written) it runs the
-// handler's deferred actions (GEN-10).
+// answers notifications for unknown observations, or without the security of
+// their observation, with Reset (OBS-02). After the message is handled (and
+// its response written) it runs the handler's deferred actions (GEN-10).
 func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.HandlerFunc[*client.Conn]) {
 	b.mu.Lock()
 	if b.closed {
@@ -689,12 +721,15 @@ func (b *Binding) processUDP(req *pool.Message, cc *client.Conn, handler config.
 	b.handlers.Add(1)
 	b.mu.Unlock()
 	defer b.handlers.Done()
+	if p, ok := b.peers.Load(cc); ok && !p.(*coapPeer).receive() {
+		cc.ReleaseMessage(req)
+		return // as if lost: a CON is sent again, and gets a new connection
+	}
 	if b.onInboundCON != nil && req.Type() == message.Confirmable && message.ValidateMID(req.MessageID()) {
 		b.onInboundCON(cc.RemoteAddr(), uint16(req.MessageID()))
 	}
 
-	if isResponseCode(req.Code()) && req.HasOption(message.Observe) && len(req.Token()) > 0 &&
-		!b.srv.KnownObservation(req.Token()) && (req.Type() == message.Confirmable || req.Type() == message.NonConfirmable) {
+	if b.refusesNotification(req, cc) {
 		rst := cc.AcquireMessage(cc.Context())
 		rst.SetType(message.Reset)
 		rst.SetCode(codes.Empty)

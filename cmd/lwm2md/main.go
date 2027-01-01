@@ -437,6 +437,7 @@ func main() {
 	cidLen := flag.Int("cid", 6, "DTLS Connection ID length (Leshan demo default 6); 0 disables")
 	blockSize := flag.Int("block-size", 512, "CoAP block-wise transfer size in bytes (power of two, 16 to 1024)")
 	maxPendingHandshakes := flag.Int("max-pending-handshakes", dtlscoap.DefaultMaxPendingHandshakes, "maximum unfinished DTLS handshakes per listener; at the limit the oldest is cancelled")
+	maxUnregisteredPeers := flag.Int("max-unregistered-peers", coap.DefaultMaxUnregisteredPeers, "maximum addresses or DTLS sessions without a registration per device-management CoAP listener; at the limit the longest idle one is closed")
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
 	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address; enabled with -fw-dir or explicit address")
 	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs); enabled with -fw-dir or explicit address")
@@ -460,6 +461,9 @@ func main() {
 	}
 	if *maxPendingHandshakes <= 0 {
 		log.Fatal("max-pending-handshakes must be positive")
+	}
+	if *maxUnregisteredPeers <= 0 {
+		log.Fatal("max-unregistered-peers must be positive")
 	}
 	if *eventLogMaxEvents <= 0 || *eventLogMaxBytes <= 0 {
 		log.Fatal("event-log-max-events and event-log-max-bytes must be positive")
@@ -675,7 +679,7 @@ func main() {
 			}
 		}
 	}()
-	cb = newMetricsBinding(srv, coap.WithMaxPendingHandshakes(*maxPendingHandshakes))
+	cb = newMetricsBinding(srv, coap.WithMaxPendingHandshakes(*maxPendingHandshakes), coap.WithMaxUnregisteredPeers(*maxUnregisteredPeers))
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		configureDaemonOSCORE(cb, durable)
 	}
