@@ -266,6 +266,8 @@ The Ver column says where the requirement applies. Δ1.2 flags a 1.2.x change; 1
 | COAP-05 | A notification larger than one block is completed with Block2 requests without Observe, on a token other than the observation's. | RFC 7959 §2.6 | all |
 | COAP-06 | A malformed message is rejected or ignored without affecting later messages of the peer. | RFC 7252 §4.2, §4.3 | all |
 | COAP-07 | A request in a single datagram that arrives again within EXCHANGE_LIFETIME is processed once, CON and NON. A repeated CON gets the original reply. A request that was dropped before it was processed is not a duplicate when it is sent again. | RFC 7252 §4.5 | all |
+| COAP-08 | At most one request to a device is outstanding (NSTART = 1), with or without queue mode. | RFC 7252 §4.7 | all |
+| COAP-09 | A separate response completes its request, also when it arrives before the ACK of the request, and every copy of it is acknowledged. Open: a response whose ACK is lost does not complete the request (#1008). | RFC 7252 §5.2.2 | all |
 
 ### 3.2 Registration interface (/rd)
 
