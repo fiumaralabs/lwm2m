@@ -2,7 +2,6 @@ package coap
 
 import (
 	"fmt"
-	"net"
 	"reflect"
 	"runtime"
 	"strings"
@@ -197,13 +196,7 @@ func TestLeanGoroutines(t *testing.T) {
 	const n = 1000
 	for i := range n {
 		ep := fmt.Sprint("dev-", i)
-		c, err := net.Dial("udp", h.addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		d := &rawPeer{t: t, ep: ep, conn: c, mid: 1000}
-		d.register(ep)
-		_ = c.Close()
+		h.newPeer(t, ep).register(ep) // its socket stays open, so no two devices share an address
 		if i == 9 {
 			few = runtime.NumGoroutine()
 		}
@@ -211,8 +204,8 @@ func TestLeanGoroutines(t *testing.T) {
 	if got := runtime.NumGoroutine(); got > few+3 { // a worker may start for a follow-up action that is late
 		t.Errorf("%d goroutines with %d devices, %d with 10", got, n, few)
 	}
-	if got := h.openPeers(); got < n*9/10 { // ports can be used again
-		t.Errorf("%d peers, want about %d", got, n)
+	if got := h.openPeers(); got != n {
+		t.Errorf("%d peers, want %d", got, n)
 	}
 }
 
