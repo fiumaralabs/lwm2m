@@ -11,6 +11,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"net"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -215,7 +216,9 @@ func records(d []byte, cidLen int) []record {
 // udpProxy forwards datagrams between one client and the server. rebind
 // swaps the server-facing socket, which looks like a NAT rebinding to the
 // server; the old socket is closed, so nothing reaches the client through
-// the old mapping.
+// the old mapping. Ports are reused quickly, so datagrams meant for a socket
+// of another test can arrive here: only those of the server, and of device if
+// it is set, are forwarded.
 type udpProxy struct {
 	t      *testing.T
 	front  *net.UDPConn
@@ -224,8 +227,10 @@ type udpProxy struct {
 	mu     sync.Mutex
 	up     *net.UDPConn
 	client *net.UDPAddr
+	device netip.AddrPort // the only client; any if not set
 	log    []datagram
 	tamper func(d datagram) []byte // nil result drops the datagram
+	faults *injector               // applied after tamper; see inject
 }
 
 func newProxy(t *testing.T, server string) *udpProxy {
@@ -292,28 +297,35 @@ func (p *udpProxy) fromClient() {
 			return
 		}
 		p.mu.Lock()
+		if p.device.IsValid() && from.AddrPort() != p.device {
+			p.mu.Unlock()
+			continue
+		}
 		p.client = from
 		up := p.up
 		p.mu.Unlock()
-		if out := p.pass(datagram{up: true, data: buf[:n]}); out != nil {
-			_, _ = up.WriteToUDP(out, p.server)
-		}
+		p.forward(datagram{up: true, data: buf[:n]}, func(b []byte) { _, _ = up.WriteToUDP(b, p.server) })
 	}
 }
 
 func (p *udpProxy) fromServer(up *net.UDPConn) {
 	buf := make([]byte, 65536)
 	for {
-		n, _, err := up.ReadFromUDP(buf)
+		n, from, err := up.ReadFromUDP(buf)
 		if err != nil {
 			return
+		}
+		if from.Port != p.server.Port || !from.IP.Equal(p.server.IP) {
+			continue
 		}
 		p.mu.Lock()
 		client := p.client
 		p.mu.Unlock()
-		if out := p.pass(datagram{data: buf[:n]}); out != nil && client != nil {
-			_, _ = p.front.WriteToUDP(out, client)
-		}
+		p.forward(datagram{data: buf[:n]}, func(b []byte) {
+			if client != nil {
+				_, _ = p.front.WriteToUDP(b, client)
+			}
+		})
 	}
 }
 

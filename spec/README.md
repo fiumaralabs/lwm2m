@@ -131,6 +131,7 @@ Requirement IDs are defined in standards.md §3.
 | COAP-04 dedup of blocks | M0 | bw-1..4 | – | repeated final Block1 block gets the same 2.01 |
 | COAP-05 large notification | M4 | – | observe/cancel | three-block notification, single and composite; reordered, replaced, smaller blocks, ETag change, flood (`large_notification_test.go`) |
 | COAP-06 malformed message | M0 | – | – | peer stays usable |
+| COAP-07 dedup of single datagrams | M0 | – | – | repeated Register, Update and Send, late, while handled, after a full queue, 20% loss and duplication (`udp_dedup_test.go`) |
 
 ### 5.2 Registration
 | Req | Phase | Interop | Leshan area | Own test needed |

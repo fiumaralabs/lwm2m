@@ -117,8 +117,8 @@ jobs:
       # repetitions exceed Go's 10m package deadline without a test hanging.
       - run: go test -race -count=20 -timeout=45m ./server
       - run: go test -race -count=20 ./bootstrap ./fota ./transport/mqtt ./leshanapi
-      # CoAP also has repeated real-network timing tests.
-      - run: go test -race -count=20 -timeout=20m ./transport/coap
+      # CoAP also has repeated real-network timing and packet loss tests.
+      - run: go test -race -count=20 -timeout=45m ./transport/coap
 
   consumer:
     # Builds a throwaway module that requires this commit, importing every

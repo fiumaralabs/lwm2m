@@ -4,7 +4,7 @@ Where the project stands and what is left to make it a feature-complete, product
 
 ## Where we are
 
-- **Spec coverage:** 279 requirement rows in `spec/`: 273 from OMA LwM2M 1.0.2, 1.1.1 and 1.2.2 (Core and Transport) and 6 from RFC 7252 and RFC 7959. 272 are proven by tests (`// Proves:`, enforced by `TestSpecCoverage`), 4 are informative (no implementable behaviour, reason in `spec/coverage-informative.txt`), 3 are not supported (reason in `spec/coverage-unsupported.txt`) and none are pending. The 3 are all raw public keys (RPK): optional for a 1.2 Server, required by 1.1.1, and a known gap for the Bootstrap-Server, where 1.1 and 1.2 require it. Every proving test was audited with mutation checks.
+- **Spec coverage:** 280 requirement rows in `spec/`: 273 from OMA LwM2M 1.0.2, 1.1.1 and 1.2.2 (Core and Transport) and 7 from RFC 7252 and RFC 7959. 273 are proven by tests (`// Proves:`, enforced by `TestSpecCoverage`), 4 are informative (no implementable behaviour, reason in `spec/coverage-informative.txt`), 3 are not supported (reason in `spec/coverage-unsupported.txt`) and none are pending. The 3 are all raw public keys (RPK): optional for a 1.2 Server, required by 1.1.1, and a known gap for the Bootstrap-Server, where 1.1 and 1.2 require it. Every proving test was audited with mutation checks.
 - **Interop:**
   - The Zephyr LwM2M interop suite passes 66/66, unchanged, against `lwm2md`.
   - Anjay 3.15, Anjay Lite and Wakaama pass in CI (`interop/peers`).
