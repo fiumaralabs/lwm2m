@@ -22,6 +22,7 @@ type Devices struct {
 	db                      *sql.DB
 	deviceCreateHook        func(string) error
 	credentialCommitBarrier store.CredentialCommitBarrier
+	replaySlots             chan struct{} // See DB.SetMaxConns.
 }
 
 var _ store.Devices = (*Devices)(nil)
@@ -83,35 +84,53 @@ func (s *Devices) List(tenant string, f store.DeviceFilter, cursor string, limit
 			return nil, "", store.ErrDeviceCursor
 		}
 	}
-	rows, err := s.db.Query("SELECT payload FROM devices WHERE tenant=$1 AND endpoint>$2 ORDER BY endpoint", tenant, c.After)
+	out := make([]store.Device, 0)
+	for after := c.After; ; {
+		// StatusOf can look up the registration, which takes another connection.
+		// Read a batch and release this one first.
+		batch, err := s.listBatch(tenant, after)
+		if err != nil {
+			return nil, "", err
+		}
+		for _, d := range batch {
+			if (!strings.Contains(d.Endpoint, f.Q) && !strings.Contains(d.Name, f.Q)) || (f.Status != "" && (f.StatusOf == nil || f.StatusOf(d) != f.Status)) {
+				continue
+			}
+			if len(out) == limit {
+				c = deviceCursor{Tenant: &tenant, Q: &f.Q, Status: &f.Status, After: out[len(out)-1].Endpoint}
+				b, _ := json.Marshal(c)
+				return out, base64.RawURLEncoding.EncodeToString(b), nil
+			}
+			out = append(out, d)
+		}
+		if len(batch) < deviceListBatch {
+			return out, "", nil
+		}
+		after = batch[len(batch)-1].Endpoint
+	}
+}
+
+const deviceListBatch = 501 // The largest page, and one to see whether more follow.
+
+func (s *Devices) listBatch(tenant, after string) ([]store.Device, error) {
+	rows, err := s.db.Query("SELECT payload FROM devices WHERE tenant=$1 AND endpoint>$2 ORDER BY endpoint LIMIT $3", tenant, after, deviceListBatch)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	defer rows.Close()
-	out := make([]store.Device, 0)
+	var out []store.Device
 	for rows.Next() {
 		var payload []byte
 		var d store.Device
 		if err := rows.Scan(&payload); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		if err := json.Unmarshal(payload, &d); err != nil {
-			return nil, "", err
-		}
-		if (!strings.Contains(d.Endpoint, f.Q) && !strings.Contains(d.Name, f.Q)) || (f.Status != "" && (f.StatusOf == nil || f.StatusOf(d) != f.Status)) {
-			continue
-		}
-		if len(out) == limit {
-			c = deviceCursor{Tenant: &tenant, Q: &f.Q, Status: &f.Status, After: out[len(out)-1].Endpoint}
-			b, _ := json.Marshal(c)
-			return out, base64.RawURLEncoding.EncodeToString(b), nil
+			return nil, err
 		}
 		out = append(out, d)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, "", err
-	}
-	return out, "", nil
+	return out, rows.Err()
 }
 
 func (s *Devices) Delete(tenant, endpoint string) error {
@@ -183,6 +202,8 @@ func (s *Devices) CreateDeviceWithSecurityAndBootstrap(ctx context.Context, tena
 func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprint string, d store.Device, security *server.SecurityInfo, config json.RawMessage) (store.DeviceCreateOutcome, bool, error) {
 	var out store.DeviceCreateOutcome
 	var inserted, committed bool
+	d = newDevice(d)
+	writeDeviceReplay := renderDeviceReplay(ctx, tenant, d)
 	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
@@ -225,11 +246,6 @@ func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprin
 			if exists {
 				return store.ErrCredentialExists
 			}
-			now := time.Now().UTC()
-			d.CreatedAt, d.UpdatedAt, d.LastSeenAt = now, now, nil
-			if d.Labels == nil {
-				d.Labels = map[string]string{}
-			}
 			payload, err = json.Marshal(d)
 			if err != nil {
 				return err
@@ -264,7 +280,7 @@ func (s *Devices) createWithSecurity(ctx context.Context, tenant, id, fingerprin
 			out = newDeviceCreateOutcome(tenant, id, fingerprint, "committed", "")
 			out.Endpoint = d.Endpoint
 			committed = true
-			if err := writeDeviceReplay(ctx, tx, tenant, d); err != nil {
+			if err := writeDeviceReplay(tx); err != nil {
 				return err
 			}
 		}

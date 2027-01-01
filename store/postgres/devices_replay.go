@@ -22,7 +22,24 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	data, _ := json.Marshal([]string{tenant, key})
 	hash := sha256.Sum256(data)
 	lockID := int64(binary.BigEndian.Uint64(hash[:8]))
-	tx, err := s.db.BeginTx(context.WithoutCancel(ctx), nil)
+	// This connection stays in use while run needs others, so leave half of the
+	// pool to them.
+	slots := s.replaySlots
+	if cap(slots) == 0 {
+		return 0, nil, nil, errors.New("postgres: device create replay needs a pool of at least 2 connections")
+	}
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return 0, nil, nil, ctx.Err()
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -87,10 +104,26 @@ func writeReplay(ctx context.Context, tx *sql.Tx, tenant, key string, status int
 	return err
 }
 
-func writeDeviceReplay(ctx context.Context, tx *sql.Tx, tenant string, d store.Device) error {
-	if replay := store.DeviceCreateReplayFrom(ctx); replay != nil {
-		status, header, body := replay.Render(d)
+// renderDeviceReplay renders the replay response of d, if ctx asks for one, and
+// returns a function that stores it. Call it before the transaction starts:
+// rendering can look up the registration, which takes another connection.
+func renderDeviceReplay(ctx context.Context, tenant string, d store.Device) func(*sql.Tx) error {
+	replay := store.DeviceCreateReplayFrom(ctx)
+	if replay == nil {
+		return func(*sql.Tx) error { return nil }
+	}
+	status, header, body := replay.Render(d)
+	return func(tx *sql.Tx) error {
 		return writeReplay(ctx, tx, tenant, replay.Key, status, header, body)
 	}
-	return nil
+}
+
+// newDevice returns d as a create stores it.
+func newDevice(d store.Device) store.Device {
+	now := time.Now().UTC()
+	d.CreatedAt, d.UpdatedAt, d.LastSeenAt = now, now, nil
+	if d.Labels == nil {
+		d.Labels = map[string]string{}
+	}
+	return d
 }

@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `event-log-max-events`, `event-log-max-bytes` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `event-log-max-events`, `event-log-max-bytes`, `postgres-max-conns` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -57,6 +57,14 @@ The Bootstrap-Server and the firmware server have their own limit, which is not 
 `store` selects `memory` (the default), `sqlite:<path>`, or `postgres:<dsn>` for device metadata and operations. PostgreSQL connection strings can contain credentials; protect the configuration file and avoid exposing the DSN in logs or shell history.
 
 Registrations default to memory even when a durable device store is selected. Use `-registration-store=sqlite` with `-store=sqlite:<path>`, or `-registration-store=postgres` with `-store=postgres:<dsn>`, to retain registrations across daemon restarts. The registration store is selected by flag only; it is not a JSON configuration key. Admission requires the matching durable registration store.
+
+### PostgreSQL connections
+
+`postgres-max-conns` limits the connections that `lwm2md` opens to PostgreSQL for everything except admission. It defaults to `20` and must be at least `2`. It is also available as `-postgres-max-conns`.
+
+- **At the limit**, further work waits for a free connection instead of failing. Device lookups and registrations have no time limit of their own on this wait, so in a large burst a device may send its request again before it gets an answer.
+- **Leave room on the server.** The sum of `postgres-max-conns`, `admission-postgres-max-conns` (when admission is on) and the connections of other clients must stay below PostgreSQL's `max_connections`, which is 100 by default with 3 reserved for superusers. Otherwise PostgreSQL refuses connections with `too many clients already`, and devices get 5.03.
+- **Do not put `pool_max_conns` in the DSN.** `lwm2md` does not read it, and PostgreSQL refuses it as an unknown parameter.
 
 ### In-memory event log
 
@@ -99,7 +107,7 @@ Only enable `mqtt-trust-broker-acl` if the broker authenticates each publisher a
 
 Admission is off by default. `admission-url` enables it and requires `store` to be `sqlite:<path>` with `-registration-store=sqlite`, or `postgres:<dsn>` with `-registration-store=postgres`. The URL must be HTTPS with the path `/v1/admission-decisions`. `admission-timeout` defaults to `5s` and must be positive and no more than `30s`. `admission-request-key-ref` and `admission-response-key-ref` must name distinct environment variables containing the respective signing keys; do not put key values in the JSON configuration. These names also work as flags with a leading `-`.
 
-With PostgreSQL, admission uses its own connection pool. `admission-postgres-max-conns` limits it to `10` connections by default and must be at least `1`; it has no effect with SQLite. When all of them are in use, further work waits for a free connection. The limit covers admission only: the other stores share a separate pool without a limit, so leave room for both under the server's `max_connections`.
+With PostgreSQL, admission uses its own connection pool. `admission-postgres-max-conns` limits it to `10` connections by default and must be at least `1`; it has no effect with SQLite. When all of them are in use, further work waits for a free connection. The limit covers admission only: the other stores share a separate pool, limited by [`postgres-max-conns`](#postgresql-connections).
 
 Admission has two fixed time limits, with SQLite and PostgreSQL. Both include the wait for a connection. A Register gives up after 30 s and is answered with 5.03, so the device can retry. Recording an uplink receipt gives up after 5 s; the server logs the failure, and a Send can then be answered with 5.03. Missing receipts are reported as [gaps](API.md#uplink-receipt-gaps).
 

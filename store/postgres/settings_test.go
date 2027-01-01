@@ -54,6 +54,28 @@ func testDSN(t *testing.T) string {
 	return dsn + " search_path=" + schema
 }
 
+// freshDBs returns a function that opens an empty database and closes the
+// previous one, for contracts whose sequential subtests each need their own.
+// Keeping them all open can take every connection of the server.
+func freshDBs(t *testing.T) func() *postgres.DB {
+	var open *postgres.DB
+	closeOpen := func() {
+		if open != nil {
+			open.Close()
+		}
+	}
+	t.Cleanup(closeOpen)
+	return func() *postgres.DB {
+		closeOpen()
+		db, err := postgres.OpenDB(testDSN(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = db
+		return db
+	}
+}
+
 func TestSettingsContract(t *testing.T) {
 	dsn := testDSN(t)
 	storetest.Settings(t, func(t *testing.T) store.Settings {

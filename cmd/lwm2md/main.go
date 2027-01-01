@@ -414,6 +414,7 @@ func main() {
 	jobInterval := flag.Duration("job-tick-interval", time.Second, "fleet job runner tick interval")
 	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory, sqlite:<path> or postgres:<dsn>")
+	postgresMaxConns := flag.Int("postgres-max-conns", postgres.DefaultMaxConns, "maximum PostgreSQL connections for all stores except admission (at least 2)")
 	eventLogMaxEvents := flag.Int("event-log-max-events", memory.DefaultMaxEvents, "maximum events per tenant in the in-memory event log; the oldest are dropped first")
 	eventLogMaxBytes := flag.Int("event-log-max-bytes", memory.DefaultMaxEventBytes, "approximate maximum bytes per tenant in the in-memory event log; the oldest events are dropped first")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
@@ -467,6 +468,9 @@ func main() {
 	}
 	if *eventLogMaxEvents <= 0 || *eventLogMaxBytes <= 0 {
 		log.Fatal("event-log-max-events and event-log-max-bytes must be positive")
+	}
+	if *postgresMaxConns < 2 {
+		log.Fatal("postgres-max-conns must be at least 2")
 	}
 	if *jobRecoveryInterval <= 0 {
 		log.Fatal("job-claim-recovery-interval must be positive")
@@ -525,6 +529,7 @@ func main() {
 			log.Fatal("cannot open PostgreSQL store")
 		}
 		defer db.Close()
+		db.SetMaxConns(*postgresMaxConns)
 		devices = &postgresDevices{Devices: db.Devices(), db: db}
 	} else if *storeFlag != "memory" {
 		log.Fatal("invalid -store: expected memory, sqlite:<path> or postgres:<dsn>")

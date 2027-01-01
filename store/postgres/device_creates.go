@@ -73,6 +73,8 @@ func checkDeviceCreateReplay(o store.DeviceCreateOutcome, fingerprint string) er
 func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, fingerprint string, d store.Device) (store.DeviceCreateOutcome, bool, error) {
 	var out store.DeviceCreateOutcome
 	var inserted, committed bool
+	d = newDevice(d)
+	writeDeviceReplay := renderDeviceReplay(ctx, tenant, d)
 	err := s.withDeviceCreate(ctx, func(tx *sql.Tx) error {
 		existing, err := readDeviceCreate(ctx, tx, tenant, id)
 		if err == nil {
@@ -90,11 +92,6 @@ func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, finge
 		if exists {
 			out = newDeviceCreateOutcome(tenant, id, fingerprint, "not-created", "endpoint-conflict")
 		} else {
-			now := time.Now().UTC()
-			d.CreatedAt, d.UpdatedAt, d.LastSeenAt = now, now, nil
-			if d.Labels == nil {
-				d.Labels = map[string]string{}
-			}
 			payload, err = json.Marshal(d)
 			if err != nil {
 				return err
@@ -105,7 +102,7 @@ func (s *Devices) CreateDeviceWithOutcome(ctx context.Context, tenant, id, finge
 			out = newDeviceCreateOutcome(tenant, id, fingerprint, "committed", "")
 			out.Endpoint = d.Endpoint
 			committed = true
-			if err := writeDeviceReplay(ctx, tx, tenant, d); err != nil {
+			if err := writeDeviceReplay(tx); err != nil {
 				return err
 			}
 		}
