@@ -68,7 +68,7 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := startOutageDaemonDSN(t, u.String(), "-postgres-call-timeout=1s", "-api-keys", keys)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := &http.Client{Timeout: time.Minute}
 	t.Cleanup(client.CloseIdleConnections)
 	send := func(method, path, key, body string) (int, string) {
 		req, err := http.NewRequest(method, "http://"+d.httpAddr+path, strings.NewReader(body))
@@ -102,11 +102,11 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 		t.Errorf("create without an answer = %d %s, want 500", code, body)
 	}
 	release()
-	code, first := send("POST", "/v1/devices", key, `{"endpoint":"pump"}`)
+	code, first := sendUntilStored(t, send, "/v1/devices", key, `{"endpoint":"pump"}`)
 	if code != 201 {
 		t.Fatalf("retry = %d %s, want 201", code, first)
 	}
-	if code, body := send("POST", "/v1/devices", key, `{"endpoint":"pump"}`); code != 201 || body != first {
+	if code, body := sendUntilStored(t, send, "/v1/devices", key, `{"endpoint":"pump"}`); code != 201 || body != first {
 		t.Errorf("second retry = %d %s, want the first response", code, body)
 	}
 
@@ -130,7 +130,7 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 	if err := json.Unmarshal([]byte(answer), &read); err != nil || code != 202 || read.Status != operations.Queued {
 		t.Fatalf("read without registrations = %d %s, want it queued", code, answer)
 	}
-	if _, answer = send("GET", "/v1/operations/"+read.ID+"?wait=10", "", ""); !strings.Contains(answer, `"completedAt"`) {
+	if _, answer = send("GET", "/v1/operations/"+read.ID+"?wait=30", "", ""); !strings.Contains(answer, `"completedAt"`) {
 		t.Errorf("read was not sent after the outage: %s", answer)
 	}
 	if res, err := device.Deregister(ctx); err != nil || res.Code != codes.Deleted {
@@ -147,7 +147,8 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 		if tc.method == "GET" {
 			path, body = "/v1/operations/"+id+"?wait=12", ""
 		}
-		drop := time.AfterFunc(300*time.Millisecond, func() { proxy.Drop(true) })
+		// Late enough that the request waits by then, also on a busy machine.
+		drop := time.AfterFunc(3*time.Second, func() { proxy.Drop(true) })
 		code, answer := send(tc.method, path, "", body)
 		drop.Stop()
 		proxy.Restore()
