@@ -41,7 +41,9 @@ func TestRegisterAllParameters(t *testing.T) {
 // The connection recorded at Register is used for later requests.
 func TestReadAfterRegister(t *testing.T) {
 	h := newHarness(t)
-	h.registered("urn:dev:read")
+	c := h.device(testclient.Config{Endpoint: "urn:dev:read"})
+	r, err := c.RegisterRaw(h.ctx, []string{"ep=urn:dev:read", "lt=600", "lwm2m=1.1", "b=U", "Q", "sms=4412345678"}, []byte(c.ObjectLinks()), true)
+	mustCode(t, r, err, "2.01")
 	resp, err := h.srv.Read(h.ctx, "urn:dev:read", p("/3/0/0"), server.ReadOptions{})
 	mustResp(t, resp, err, "2.05")
 }
