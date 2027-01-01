@@ -32,6 +32,7 @@ type fileConfig struct {
 	JobTickInterval         *string `json:"job-tick-interval"`
 	Store                   *string `json:"store"`
 	PostgresMaxConns        *int    `json:"postgres-max-conns"`
+	PostgresCallTimeout     *string `json:"postgres-call-timeout"`
 	EventLogMaxEvents       *int    `json:"event-log-max-events"`
 	EventLogMaxBytes        *int    `json:"event-log-max-bytes"`
 	AdmissionURL            *string `json:"admission-url"`
@@ -110,6 +111,7 @@ func applyConfig(fs *flag.FlagSet, path string) error {
 	}{
 		{"job-tick-interval", cfg.JobTickInterval},
 		{"admission-timeout", cfg.AdmissionTimeout},
+		{"postgres-call-timeout", cfg.PostgresCallTimeout},
 	} {
 		if field.value != nil && !explicit[field.name] {
 			if _, err := time.ParseDuration(*field.value); err != nil {

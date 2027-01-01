@@ -8,7 +8,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 )
 
-func insertRegistration(ctx context.Context, tx *sql.Tx, r *server.Registration, payload []byte) ([]byte, error) {
+func insertRegistration(ctx context.Context, tx *poolTx, r *server.Registration, payload []byte) ([]byte, error) {
 	if _, err := tx.ExecContext(ctx, "LOCK TABLE registrations IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return nil, err
 	}
@@ -27,7 +27,7 @@ func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registr
 	if err != nil {
 		return nil, err
 	}
-	old, err := insertRegistration(ctx, tx, r, payload)
+	old, err := insertRegistration(ctx, &poolTx{tx, &limit{timeout: s.db.timeout}}, r, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -43,8 +43,11 @@ func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registr
 // PublishCommitted attaches a live peer only if the registration still exists.
 // If that cannot be read, the peer stays detached until the next Update.
 func (s *Registrations) PublishCommitted(r *server.Registration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		logUnavailable(unavailable("registration publish", err))
+		return
+	}
+	defer s.unlock()
 	if s.live[r.ID].registration == r {
 		return // AddChecked attached it already.
 	}

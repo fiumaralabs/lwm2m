@@ -33,7 +33,7 @@ func TestPostgresRemainingStoresRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal("connect to PostgreSQL")
 	}
-	schema := fmt.Sprintf("remaining_%d", time.Now().UnixNano())
+	schema := "remaining_" + strings.ToLower(rand.Text())
 	if _, err := conn.Exec(context.Background(), "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}

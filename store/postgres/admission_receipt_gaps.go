@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -43,7 +42,7 @@ func (s *AdmissionStore) addPendingGaps(in map[string]admission.ReceiptGap) {
 	}
 }
 
-func writePendingGaps(ctx context.Context, tx *sql.Tx, pending *map[string]admission.ReceiptGap) error {
+func writePendingGaps(ctx context.Context, tx *poolTx, pending *map[string]admission.ReceiptGap) error {
 	if pending == nil {
 		return nil
 	}

@@ -2,13 +2,12 @@ package postgres_test
 
 import (
 	"context"
-	"fmt"
+	"crypto/rand"
 	"net/url"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/store/postgres"
@@ -31,7 +30,7 @@ func testDSN(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schema := fmt.Sprintf("test_%d", time.Now().UnixNano())
+	schema := "test_" + strings.ToLower(rand.Text()) // the clock can repeat in parallel tests
 	if _, err = conn.Exec(ctx, "CREATE SCHEMA "+pgx.Identifier{schema}.Sanitize()); err != nil {
 		t.Fatal(err)
 	}

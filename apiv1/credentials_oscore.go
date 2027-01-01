@@ -77,7 +77,12 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 		if !exists {
 			return false
 		}
-		if info, ok := o.Server.Security().ByEndpoint(ep); ok && info.PSKIdentity != "" {
+		info, ok, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get credential")
+			return true
+		}
+		if ok && info.PSKIdentity != "" {
 			deviceJSON(w, 200, mixedCredentialView(info, c, ""))
 		} else {
 			deviceJSON(w, 200, oscoreView(c))
@@ -123,7 +128,11 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			WriteProblem(w, 400, "invalid_credential", "Invalid OSCORE parameters")
 			return true
 		}
-		_, hasPSK := o.Server.Security().ByEndpoint(ep)
+		_, hasPSK, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get credential")
+			return true
+		}
 		if input.PSK != nil && len(input.RPK) == 0 && len(input.X509) == 0 {
 			writer, ok := o.Devices.(interface {
 				PutCredentialSet(string, string, server.SecurityInfo, oscore.Params) (bool, error)

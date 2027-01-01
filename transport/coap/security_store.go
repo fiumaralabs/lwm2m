@@ -35,7 +35,11 @@ func (s *RevokingSecurityStore) ByPSKIdentityChecked(identity string) (server.Se
 func (s *RevokingSecurityStore) Put(info server.SecurityInfo) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	old, ok := s.SecurityStore.ByEndpoint(info.Endpoint)
+	// Without the old identity its sessions could not be closed.
+	old, ok, err := s.ByEndpointChecked(info.Endpoint)
+	if err != nil {
+		return err
+	}
 	if err := s.SecurityStore.Put(info); err != nil {
 		return err
 	}
