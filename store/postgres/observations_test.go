@@ -17,14 +17,8 @@ func TestObservationsContract(t *testing.T) {
 	if os.Getenv("LWM2M_POSTGRES_TEST_DSN") == "" {
 		t.Skip("LWM2M_POSTGRES_TEST_DSN is unset")
 	}
-	storetest.Observations(t, func() store.Observations {
-		db, err := postgres.OpenDB(testDSN(t))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = db.Close() })
-		return db.Observations()
-	})
+	fresh := freshDBs(t)
+	storetest.Observations(t, func() store.Observations { return fresh().Observations() })
 }
 
 func TestObservationsReopen(t *testing.T) {

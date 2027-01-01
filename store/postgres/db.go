@@ -8,13 +8,18 @@ import (
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
+// DefaultMaxConns is the connection limit of a pool opened with OpenDB. It
+// leaves most of PostgreSQL's default of 100 connections free.
+const DefaultMaxConns = 20
+
 // DB owns the connection pool shared by the PostgreSQL stores.
 type DB struct {
 	db      *sql.DB
 	devices *Devices
 }
 
-// OpenDB connects and applies pending migrations.
+// OpenDB connects and applies pending migrations. The pool is limited to
+// DefaultMaxConns connections; SetMaxConns changes that.
 func OpenDB(dsn string) (*DB, error) {
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -24,13 +29,22 @@ func OpenDB(dsn string) (*DB, error) {
 		db.Close()
 		return nil, err
 	}
-	return &DB{db: db, devices: &Devices{db: db}}, nil
+	d := &DB{db: db, devices: &Devices{db: db}}
+	d.SetMaxConns(DefaultMaxConns)
+	return d, nil
 }
 
-// SetMaxConns caps the shared pool at n connections; n must be positive. Callers
-// beyond the cap wait for a free connection. The pool keeps connections open
-// between bursts and closes those that stay idle for five minutes.
+// SetMaxConns caps the shared pool at n connections; n must be positive. Call it
+// before using the stores. Callers beyond the cap wait for a free connection, or
+// until their context ends if the method takes one. ReplayDeviceCreate needs two
+// connections and fails with a cap of 1. The pool keeps connections open between
+// bursts and closes those that stay idle for five minutes.
+//
+// Code in this package must not wait for a second connection while it holds one
+// (an open transaction or unread rows): when every holder does that, none of them
+// continues. ReplayDeviceCreate has to, so it takes one of replaySlots first.
 func (d *DB) SetMaxConns(n int) {
+	d.devices.replaySlots = make(chan struct{}, n/2)
 	d.db.SetMaxOpenConns(n)
 	d.db.SetMaxIdleConns(n)
 	d.db.SetConnMaxIdleTime(5 * time.Minute)
