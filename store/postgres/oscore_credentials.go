@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"hash"
@@ -19,7 +18,7 @@ import (
 
 // OSCORECredentials persists unencrypted credentials. Protect the database and backups.
 type OSCORECredentials struct {
-	db      *sql.DB
+	db      *pool
 	devices *Devices
 }
 

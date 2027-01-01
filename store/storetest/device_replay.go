@@ -50,6 +50,25 @@ func DeviceReplay(t *testing.T, devices store.Devices, events store.Events) {
 	if err != nil || s != 201 || string(b) != "other" {
 		t.Fatalf("tenant: %d %s %v", s, b, err)
 	}
+	// A server error is not an outcome: the retry has to run again. What it then
+	// returns is kept, including a refusal.
+	for _, first := range []int{500, 503} {
+		for _, final := range []int{201, 409} {
+			key, calls := fmt.Sprint("failed-", first, final), 0
+			for i, want := range []int{first, first, final, final} {
+				s, _, b, err := replay.ReplayDeviceCreate(context.Background(), "a", key, func() (int, http.Header, []byte) {
+					calls++
+					return want, http.Header{}, []byte(fmt.Sprint(want))
+				})
+				if err != nil || s != want || string(b) != fmt.Sprint(want) {
+					t.Errorf("%s, call %d: %d %s %v, want %d", key, i, s, b, err, want)
+				}
+			}
+			if calls != 3 {
+				t.Errorf("%s: create ran %d times, want 3", key, calls)
+			}
+		}
+	}
 	const n = 20
 	var wg sync.WaitGroup
 	errs := make(chan error, n)

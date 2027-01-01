@@ -103,17 +103,24 @@ func (q *queues) end(id, next string) {
 
 // Awake reports whether a queue-mode client is currently reachable.
 func (s *Server) Awake(ep string) bool {
-	reg, ok := s.store.ByEndpoint(ep)
-	if !ok {
-		return false
+	awake, _ := s.AwakeChecked(ep)
+	return awake
+}
+
+// AwakeChecked is Awake for callers that must tell an unreachable client from a
+// registration store that fails (see CheckedStore).
+func (s *Server) AwakeChecked(ep string) (bool, error) {
+	reg, ok, err := s.registrations().ByEndpointChecked(ep)
+	if err != nil || !ok {
+		return false, err
 	}
 	if !reg.QueueMode {
-		return true
+		return true, nil
 	}
 	cq := s.queues.get(reg.ID)
 	cq.mu.Lock()
 	defer cq.mu.Unlock()
-	return !s.cfg.Now().After(cq.awakeUntil)
+	return !s.cfg.Now().After(cq.awakeUntil), nil
 }
 
 // run executes fn for reg. For queue-mode clients it waits until the client

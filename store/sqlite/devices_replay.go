@@ -25,7 +25,8 @@ var deviceReplays = struct {
 	pending map[deviceReplayKey]chan struct{}
 }{pending: make(map[deviceReplayKey]chan struct{})}
 
-// ReplayDeviceCreate serializes same-key requests across SQLite handles in-process.
+// ReplayDeviceCreate serializes same-key requests across SQLite handles
+// in-process. It retains the first response below 500.
 func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, run func() (int, http.Header, []byte)) (int, http.Header, []byte, error) {
 	k := deviceReplayKey{tenant, key}
 	for {
@@ -74,6 +75,9 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, nil, err
+	}
+	if status >= http.StatusInternalServerError {
+		return status, header, body, nil // Not an outcome: a retry runs again.
 	}
 	headerData, err = json.Marshal(header)
 	if err != nil {

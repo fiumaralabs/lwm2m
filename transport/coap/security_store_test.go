@@ -1,6 +1,7 @@
 package coap
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 
@@ -36,5 +37,28 @@ func TestRevokingSecurityStoreMutations(t *testing.T) {
 	}
 	if !reflect.DeepEqual(revoked, []string{"old", "new"}) {
 		t.Fatalf("revoked: %v", revoked)
+	}
+}
+
+type unreadableSecurity struct{ server.SecurityStore }
+
+func (unreadableSecurity) ByEndpointChecked(string) (server.SecurityInfo, bool, error) {
+	return server.SecurityInfo{}, false, errors.New("store down")
+}
+
+func (unreadableSecurity) ByPSKIdentityChecked(string) (server.SecurityInfo, bool, error) {
+	return server.SecurityInfo{}, false, errors.New("store down")
+}
+
+// A Put that cannot tell which identity it replaces must not go through: the
+// sessions of that identity would stay open.
+func TestRevokingSecurityStorePutNeedsOldIdentity(t *testing.T) {
+	inner := server.NewMemorySecurityStore()
+	s := NewRevokingSecurityStore(unreadableSecurity{inner}, func(string) {})
+	if err := s.Put(server.SecurityInfo{Endpoint: "device", PSKIdentity: "new", PSKKey: []byte("0123456789abcdef")}); err == nil {
+		t.Error("Put succeeded without knowing the old identity")
+	}
+	if _, ok := inner.ByEndpoint("device"); ok {
+		t.Error("credential stored")
 	}
 }
