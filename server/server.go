@@ -57,6 +57,11 @@ type Config struct {
 	// Authorize, if set, decides whether an authenticated endpoint may
 	// register; false answers 4.03 (REG-06).
 	Authorize func(ep string, id Identity) bool
+	// MaxConcurrentAdmissions bounds the Registers that are in Authorize or in
+	// the Store at the same time. Further ones wait up to 60 s for their turn
+	// and then get 5.03. Updates and De-registers do not count and do not wait.
+	// Zero selects 64.
+	MaxConcurrentAdmissions int
 	// Profiles resolves pre-configured Profile IDs ("oma:..", "v:..") to
 	// object lists (PROF-04). Dynamic IDs are learned automatically.
 	Profiles map[string][]link.Object
@@ -89,7 +94,9 @@ type Server struct {
 	sweepLogged time.Time // last failed expiry sweep logged
 
 	mu                sync.Mutex
-	registrationLocks [64]sync.Mutex
+	registrationLocks endpointLocks // serialize the registration changes of an endpoint
+	admissions        chan struct{} // one element per Register in Authorize or the store
+	admissionWait     time.Duration // maxAdmissionWait; tests shorten it
 	replayMu          sync.Mutex
 	replays           replayCache
 	replayTimer       *time.Timer
@@ -115,6 +122,9 @@ type Server struct {
 func New(cfg Config) *Server {
 	if cfg.AsyncLimit <= 0 {
 		cfg.AsyncLimit = 128
+	}
+	if cfg.MaxConcurrentAdmissions <= 0 {
+		cfg.MaxConcurrentAdmissions = DefaultMaxConcurrentAdmissions
 	}
 	if cfg.Store == nil {
 		cfg.Store = NewMemoryStore()
@@ -145,6 +155,9 @@ func New(cfg Config) *Server {
 		obs:         newObservations(),
 		profiles:    newProfileCache(cfg.Profiles),
 		uplinkClock: cfg.UplinkClockFloor.Round(0),
+
+		admissions:    make(chan struct{}, cfg.MaxConcurrentAdmissions),
+		admissionWait: maxAdmissionWait,
 	}
 	s.queues = newQueues(s)
 	s.asyncCtx, s.asyncCancel = context.WithCancel(context.Background())

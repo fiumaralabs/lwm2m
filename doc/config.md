@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `event-log-max-events`, `event-log-max-bytes`, `postgres-max-conns` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `max-concurrent-admissions`, `event-log-max-events`, `event-log-max-bytes`, `postgres-max-conns` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -49,6 +49,13 @@ At the limit, the oldest unfinished handshake is cancelled to admit a new one, a
 - **At the limit** the longest idle peer without a registration is closed to admit a new address, so a device can still register while someone floods the server from forged addresses. A peer whose request is being handled, or that has a request from the server in flight, is not closed. If none can be closed, the new address gets no answer; its device sends the request again. The log says at most once a minute that the limit is reached.
 - **Below the limit** a peer without a registration is closed after 16 to 20 s of silence. This time is not shorter, because a closed peer's message IDs are forgotten, and a repeated request is then handled again.
 - **Memory:** a peer on plain UDP holds about 21 KB and two goroutines, so a flood can take about 2 GB at the default limit. A DTLS session holds more, but takes valid credentials. Lower the limit on a small server: it only has to hold the devices that are registering at the same moment.
+
+`max-concurrent-admissions` limits the Registers that are handled by the admission service or the registration store at the same time, over all bindings together. It defaults to 64 and must be positive. It is also available as `-max-concurrent-admissions`. It also applies without an admission service and to devices that are already admitted.
+
+- **At the limit** further Registers wait for their turn. One that has waited 60 s since it arrived is answered with 5.03, so the device can retry. Updates, De-registers, Sends and notifications of other devices do not wait.
+- **Choosing a value:** keep it below the number of simultaneous calls that the admission service accepts. New devices register at most at this limit divided by the time of one decision: with 64 and a service that answers in 1 s, 64 per second. If more than 60 s of Registers queue up (3840 in this example), the later ones get 5.03. Raise the limit if the service is slow but can take more calls.
+- **Restart of a large fleet:** devices that are already admitted wait for their turn too. If so many reconnect at the same moment that the store needs more than 60 s for them, the last ones get 5.03 and have to retry. A higher limit can help if no admission service has to be protected.
+- **The number of waiting Registers has no limit of its own**, only the 60 s. Each one is a connected device with a request in progress.
 
 The Bootstrap-Server and the firmware server have their own limit, which is not a setting of `lwm2md`: 10,000 addresses per plain UDP listener. Their clients never register, so all of them count. At the limit an address that has been silent for a second is closed to admit a new one, unless a request to it is in flight, as during a bootstrap session. A firmware download continues with its next block. Their DTLS sessions are not limited, because they take valid credentials; they are closed after 16 to 20 s of silence.
 
@@ -109,6 +116,6 @@ Admission is off by default. `admission-url` enables it and requires `store` to 
 
 With PostgreSQL, admission uses its own connection pool. `admission-postgres-max-conns` limits it to `10` connections by default and must be at least `1`; it has no effect with SQLite. When all of them are in use, further work waits for a free connection. The limit covers admission only: the other stores share a separate pool, limited by [`postgres-max-conns`](#postgresql-connections).
 
-Admission has two fixed time limits, with SQLite and PostgreSQL. Both include the wait for a connection. A Register gives up after 30 s and is answered with 5.03, so the device can retry. Recording an uplink receipt gives up after 5 s; the server logs the failure, and a Send can then be answered with 5.03. Missing receipts are reported as [gaps](API.md#uplink-receipt-gaps).
+Admission has two fixed time limits, with SQLite and PostgreSQL. Both include the wait for a connection. A Register gives up after 30 s and is answered with 5.03, so the device can retry. The time it waited for its turn before that (`max-concurrent-admissions`) does not count. Recording an uplink receipt gives up after 5 s; the server logs the failure, and a Send can then be answered with 5.03. Missing receipts are reported as [gaps](API.md#uplink-receipt-gaps).
 
 When enabled, Register asks the policy service about each new authenticated identity and rejects it unless the service allows it. Admitted devices and authenticated registrations restored at startup are not asked again and are never disconnected by this setting. See [Appendix D of the API document](API.md#appendix-d-admission-hook).
