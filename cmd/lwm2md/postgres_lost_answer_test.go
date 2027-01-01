@@ -22,11 +22,18 @@ import (
 
 // slowCommits makes the COMMIT of a new operation take longer than the call
 // timeout of the test. It succeeds although the client gives up, as with a
-// synchronous standby that lags.
+// synchronous standby that lags. One cancel request can interrupt it twice,
+// because PostgreSQL signals both the process and its group, so the handler
+// waits for the second signal. In the handler's RETURN that would undo the
+// COMMIT.
 const slowCommits = `
 CREATE FUNCTION slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-	PERFORM pg_sleep(2);
+	BEGIN
+		PERFORM pg_sleep(2);
+	EXCEPTION WHEN query_canceled THEN
+		PERFORM pg_sleep(0.2);
+	END;
 	RETURN NULL;
 EXCEPTION WHEN query_canceled THEN
 	RETURN NULL;
@@ -95,11 +102,63 @@ func startLostAnswerDaemon(t *testing.T) lostAnswerDaemon {
 
 const pumpOperations = "/v1/devices/pump/operations"
 
+// executed counts the Executes with these arguments, so that a late one of
+// another operation is not counted.
+func (d lostAnswerDaemon) executed(arguments string) (n int) {
+	for _, r := range d.device.Executed() {
+		if string(r.Body) == arguments {
+			n++
+		}
+	}
+	return n
+}
+
+// A create that PostgreSQL rolls back is not stored. The retry creates the
+// operation, and the device executes it once (#1059).
+func TestPostgresRolledBackCreate(t *testing.T) {
+	d := startLostAnswerDaemon(t)
+	db, err := sql.Open("pgx", d.dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`
+CREATE SEQUENCE commits;
+CREATE FUNCTION first_commit_fails() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	IF nextval('commits') = 1 THEN
+		RAISE EXCEPTION 'rolled back';
+	END IF;
+	RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER first_commit_fails AFTER INSERT ON operations
+	DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION first_commit_fails();`); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"type":"execute","path":"/3/0/4","arguments":"1"}`
+	if code, _ := d.send("POST", pumpOperations, "rolled back", body); code != 500 {
+		t.Errorf("create that is rolled back = %d, want 500", code)
+	}
+	code, o := d.send("POST", pumpOperations, "rolled back", body)
+	if code != 202 {
+		t.Fatalf("retry = %d, want 202", code)
+	}
+	if _, got := d.send("GET", "/v1/operations/"+o.ID+"?wait=10", "", ""); got.Status != operations.Succeeded {
+		t.Errorf("status = %s, want succeeded", got.Status)
+	}
+	if _, again := d.send("POST", pumpOperations, "rolled back", body); again.ID != o.ID {
+		t.Errorf("second retry returned %s, want %s", again.ID, o.ID)
+	}
+	if got := d.executed("1"); got != 1 {
+		t.Errorf("executed %d times, want 1", got)
+	}
+}
+
 // A create that PostgreSQL commits but answers too late is delivered or
 // expires as usual, and a retry finds it (#1031).
 func TestPostgresLostCreateAnswer(t *testing.T) {
 	d := startLostAnswerDaemon(t)
-	device, send := d.device, d.send
+	send := d.send
 	db, err := sql.Open("pgx", d.dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +167,7 @@ func TestPostgresLostCreateAnswer(t *testing.T) {
 	if _, err := db.Exec(slowCommits); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
+	for i, tc := range []struct {
 		name, options string
 		want          operations.Status
 		executed      int
@@ -118,8 +177,8 @@ func TestPostgresLostCreateAnswer(t *testing.T) {
 		{"zero TTL", `,"ttlSeconds":0`, operations.Expired, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before := len(device.Executed())
-			body := `{"type":"execute","path":"/3/0/4"` + tc.options + `}`
+			arguments := fmt.Sprint(i)
+			body := `{"type":"execute","path":"/3/0/4","arguments":"` + arguments + `"` + tc.options + `}`
 			if code, _ := send("POST", pumpOperations, tc.name, body); code != 500 {
 				t.Errorf("create without an answer = %d, want 500", code)
 			}
@@ -133,7 +192,7 @@ func TestPostgresLostCreateAnswer(t *testing.T) {
 			if _, again := send("POST", pumpOperations, tc.name, body); again.ID != o.ID {
 				t.Errorf("second retry returned %s, want %s", again.ID, o.ID)
 			}
-			if got := len(device.Executed()) - before; got != tc.executed {
+			if got := d.executed(arguments); got != tc.executed {
 				t.Errorf("executed %d times, want %d", got, tc.executed)
 			}
 		})

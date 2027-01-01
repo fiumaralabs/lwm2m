@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -92,17 +93,20 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 		return res.StatusCode, string(b)
 	}
 
-	// A create that timed out can be retried with the same key.
+	// A create that timed out can be retried with the same key. The key is
+	// random because its advisory lock covers the whole database, not only this
+	// schema: another run of this test would hold it for longer than the limit.
+	key := rand.Text()
 	release := lockTable(t, dsn, "devices")
-	if code, body := send("POST", "/v1/devices", "key", `{"endpoint":"pump"}`); code != 500 {
+	if code, body := send("POST", "/v1/devices", key, `{"endpoint":"pump"}`); code != 500 {
 		t.Errorf("create without an answer = %d %s, want 500", code, body)
 	}
 	release()
-	code, first := send("POST", "/v1/devices", "key", `{"endpoint":"pump"}`)
+	code, first := send("POST", "/v1/devices", key, `{"endpoint":"pump"}`)
 	if code != 201 {
 		t.Fatalf("retry = %d %s, want 201", code, first)
 	}
-	if code, body := send("POST", "/v1/devices", "key", `{"endpoint":"pump"}`); code != 201 || body != first {
+	if code, body := send("POST", "/v1/devices", key, `{"endpoint":"pump"}`); code != 201 || body != first {
 		t.Errorf("second retry = %d %s, want the first response", code, body)
 	}
 
