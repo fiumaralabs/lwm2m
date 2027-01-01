@@ -2,11 +2,13 @@ package coapudp
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -170,6 +172,8 @@ func TestListenerStateless(t *testing.T) {
 			{"Block1", datagram(t, message.Confirmable, codes.PUT, 7, "", block1), "Acknowledgement 130"},
 			{"Block1 NON", datagram(t, message.NonConfirmable, codes.PUT, 7, "", block1), ""},
 			{"OSCORE", datagram(t, message.Confirmable, codes.POST, 7, "", oscore), "Acknowledgement 130"},
+			{"OSCORE NON", datagram(t, message.NonConfirmable, codes.POST, 7, "", oscore), ""},
+			{"OSCORE notification", datagram(t, message.Confirmable, codes.Content, 7, "", oscore), ""},
 		} {
 			out, got := r.raw(1, tc.in), ""
 			if out != nil {
@@ -225,11 +229,90 @@ func TestListenerDuplicate(t *testing.T) {
 func TestListenerNON(t *testing.T) {
 	inRig(t, nil, func(r *rig) {
 		a := r.raw(1, datagram(t, message.NonConfirmable, codes.GET, 5, ""))
-		b := r.raw(1, datagram(t, message.NonConfirmable, codes.GET, 6, ""))
-		if len(a) < 7 || len(b) < 7 || a[0]>>4&3 != 1 || string(a[4:7]) != "tok" || bytes.Equal(a[2:4], b[2:4]) {
+		b := r.raw(1, datagram(t, message.NonConfirmable, codes.GET, 50, ""))
+		if len(a) < 7 || len(b) < 7 || a[0]>>4&3 != 1 || string(a[4:7]) != "tok" ||
+			binary.BigEndian.Uint16(b[2:]) != binary.BigEndian.Uint16(a[2:])+1 {
 			t.Errorf("replies %x and %x", a, b)
 		}
 	})
+}
+
+// The follow-up actions of a request come after its reply (GEN-10).
+func TestListenerReplyFirst(t *testing.T) {
+	inRig(t, nil, func(r *rig) {
+		replies := -1
+		r.after = func() { r.mu.Lock(); replies = len(r.sent[at(1)]); r.mu.Unlock() }
+		r.con(1, codes.GET, 1, "")
+		if replies != 1 {
+			t.Errorf("%d replies sent before the follow-up actions, want 1", replies)
+		}
+	})
+}
+
+// A Register counts as one from any peer. What else a peer sends depends on
+// whether it is registered.
+func TestListenerClasses(t *testing.T) {
+	inRig(t, nil, func(r *rig) {
+		r.con(1, codes.POST, 1, "dev")
+		r.block = make(chan struct{})
+		defer close(r.block)
+		for i, tc := range []struct {
+			peer int
+			code codes.Code
+			want [classes]int
+		}{
+			{1, codes.GET, [classes]int{established: 1}},
+			{2, codes.GET, [classes]int{established: 1, fresh: 1}},
+			{3, codes.POST, [classes]int{established: 1, fresh: 1, admission: 1}},
+		} {
+			r.con(tc.peer, tc.code, 2, "x")
+			r.queue.mu.Lock()
+			if r.queue.running != tc.want {
+				t.Errorf("step %d: running %v, want %v", i, r.queue.running, tc.want)
+			}
+			r.queue.mu.Unlock()
+		}
+		r.con(1, codes.POST, 3, "dev") // waits behind the GET of its peer
+		r.queue.mu.Lock()
+		defer r.queue.mu.Unlock()
+		if r.queue.waiting[admission] != 1 {
+			t.Errorf("waiting %v, want a Register of the registered peer", r.queue.waiting)
+		}
+	})
+}
+
+// A request never runs on a peer that was dropped: a Register would succeed on
+// one that is not in the table.
+func TestListenerNotOnDroppedPeer(t *testing.T) {
+	var gone atomic.Int64
+	r := newRig(t, func(c *Config) {
+		c.MaxUnregistered = 2
+		c.Serve = func(p *Peer, _ *message.Message, _ time.Time) (message.Message, func()) {
+			if p.Gone() {
+				gone.Add(1)
+			}
+			return message.Message{Code: codes.NotFound}, func() {}
+		}
+	})
+	r.send = func(*socket, []byte, route, []byte) error { return nil }
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 5000 {
+				q := newTask(datagram(t, message.Confirmable, codes.GET, i*8+g, ""))
+				if err := q.decode(); err != nil {
+					t.Error(err)
+					return
+				}
+				r.request(nil, q, at(i%3))
+			}
+		})
+	}
+	wg.Wait()
+	r.end()
+	if n := gone.Load(); n != 0 {
+		t.Errorf("%d requests were handled on a dropped peer", n)
+	}
 }
 
 // A request that does not fit leaves nothing behind, so a retransmission is
