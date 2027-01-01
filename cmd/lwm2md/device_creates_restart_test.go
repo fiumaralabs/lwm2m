@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -25,12 +24,7 @@ func TestSQLiteDeviceCreateProcessRestart(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_restart sha256:%x devices:write,devices:read", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
+	addr := freeTCPAddr(t)
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {

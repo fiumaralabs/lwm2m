@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -32,18 +31,8 @@ func TestSQLiteObservationsRestartAndNotification(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_test sha256:%x admin,devices:read,devices:write,operations:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coapAddr := udp.LocalAddr().String()
-	udp.Close()
+	addr := freeTCPAddr(t)
+	coapAddr := freeUDPAddr(t)
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {
