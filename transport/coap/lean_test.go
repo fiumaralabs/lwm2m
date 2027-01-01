@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/coapudp"
 	"github.com/fiumaralabs/lwm2m/server"
@@ -170,6 +171,22 @@ func TestLeanRefusals(t *testing.T) {
 	d.register("raw")
 	if _, err := h.srv.Read(h.ctx, "raw", p("/3/0/0"), server.ReadOptions{}); err == nil || !strings.Contains(err.Error(), "lean UDP transport") {
 		t.Errorf("Read: %v, want an error that names the transport", err)
+	}
+}
+
+// A Register that waited 60 s in the transport's queue gets 5.03 and has no
+// effect, although the core has a free slot.
+func TestLeanRegisterTooLate(t *testing.T) {
+	h := onTransport(t, UDPLean)
+	p := &coapudp.Peer{}
+	p.Value = &leanPeer{p: p, addr: &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}, id: server.Identity{Mode: server.ModeNoSec, Addr: "127.0.0.1:1"}}
+	m := uriRequest(codes.POST, []string{"rd"}, "ep=late", "lt=300", "lwm2m=1.1")
+	m.Payload = []byte("</3/0>")
+	if r, _ := h.b.serveLean(p, m, time.Now().Add(-61*time.Second)); r.Code != codes.ServiceUnavailable {
+		t.Errorf("after 61 s: %v, want 5.03", r.Code)
+	}
+	if _, ok := h.srv.Store().ByEndpoint("late"); ok {
+		t.Error("registered")
 	}
 }
 
