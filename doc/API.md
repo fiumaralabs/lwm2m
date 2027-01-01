@@ -28,7 +28,7 @@ Every `/v1` response includes `X-Request-Id`. A supplied ID is echoed if it cont
 | LwM2M paths | In request and response bodies, never in URLs: `"/3/0/1"`. A gateway end device is addressed with a separate `prefix` field (§14). |
 | Pagination | `?limit=` (default 50, max 500) and `?cursor=`. Responses are `{"items": [...], "nextCursor": "..."}`; no `nextCursor` means the last page. |
 | Filtering | `?selector=` uses label selectors: `env=prod,region in (eu,us),!beta`. List endpoints also take the specific filters listed with them. |
-| Idempotency | Every `POST` accepts an `Idempotency-Key` header. A retry with the same key within 24 h returns the first response and creates nothing. Device-create retries require `credentials:write` when the original or retry body supplies inline credentials; unclassifiable bodies and older replay records are treated as requiring that scope. |
+| Idempotency | Every `POST` accepts an `Idempotency-Key` header. A retry with the same key within 24 h returns the first response and creates nothing. A 5xx response is not kept: the retry runs again. The keys of operation creates are in memory: after a server restart a retry creates another operation. Device-create retries require `credentials:write` when the original or retry body supplies inline credentials; unclassifiable bodies and older replay records are treated as requiring that scope. |
 | Concurrency | Mutable resources carry an `ETag`. `PUT`, `PATCH` and `DELETE` accept `If-Match`; a mismatch is 412. |
 | Partial updates | `PATCH` uses JSON Merge Patch (RFC 7396), `Content-Type: application/merge-patch+json`. |
 | Errors | `application/problem+json` (RFC 9457), see below. |
@@ -280,7 +280,7 @@ POST /v1/devices/urn:imei:350000000000001/operations?wait=30
 {"type": "read", "paths": ["/3/0"]}
 ```
 
-`?wait=N` (0 to 60 seconds) holds the response until the operation ends or N seconds pass. If it ends in time the reply is **200** with the finished operation; otherwise **202** with its current state and a `Location` header. Without `wait`, the reply is always 202.
+`?wait=N` (0 to 60 seconds) holds the response until the operation ends or N seconds pass. If it ends in time the reply is **200** with the finished operation; otherwise **202** with its current state and a `Location` header. Without `wait`, the reply is always 202. If the store fails during the wait, the reply has the operation's last known state; `GET` the operation again to follow it.
 
 `requestId`, when present, is the creating `/v1` request's `X-Request-Id`; older or non-HTTP operations may omit it.
 
@@ -315,7 +315,7 @@ POST /v1/devices/urn:imei:350000000000001/operations?wait=30
 | `sent` | no | On the wire, awaiting the response |
 | `succeeded` | yes | The device answered 2.xx |
 | `failed` | yes | The device answered 4.xx or 5.xx (`result.code`), or the request could not be encoded (`error.code: "encode"`) |
-| `timeout` | yes | No answer within the exchange lifetime, retransmissions included |
+| `timeout` | yes | No answer within the exchange lifetime, retransmissions included. Also when the server restarted before the result was stored, or the store did not confirm in time that the operation was about to be sent. After a restart the device may have executed the operation, so repeating an Execute or Create is not safe: check the device first |
 | `expired` | yes | `ttlSeconds` ran out before delivery |
 | `dropped` | yes | The registration it was queued for ended and `whenOffline` is `reject` (ErrQueueDropped) |
 | `cancelled` | yes | Cancelled through the API before it was sent |

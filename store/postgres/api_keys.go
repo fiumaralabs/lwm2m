@@ -9,7 +9,7 @@ import (
 )
 
 // APIKeys persists key hashes and metadata on the shared database.
-type APIKeys struct{ db *sql.DB }
+type APIKeys struct{ db *pool }
 
 func (s *APIKeys) Get(id string) (store.APIKey, error) {
 	var body []byte

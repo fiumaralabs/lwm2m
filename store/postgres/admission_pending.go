@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -38,7 +37,7 @@ func samePendingRequest(old, body []byte, oldDigest string) bool {
 // lockExchange serializes SavePending and CommitAdmitted for one exchange until
 // tx ends. A row lock cannot do this: the pending row may not exist yet. It must
 // be the first statement, so that later reads see what the previous holder did.
-func lockExchange(ctx context.Context, tx *sql.Tx, id string) error {
+func lockExchange(ctx context.Context, tx *poolTx, id string) error {
 	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "admission-exchange:"+id)
 	return err
 }

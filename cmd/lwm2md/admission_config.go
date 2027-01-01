@@ -16,7 +16,8 @@ type admissionSettings struct {
 	URL                           string
 	Timeout                       time.Duration
 	RequestKeyRef, ResponseKeyRef string
-	PostgresMaxConns              int // with -store=postgres
+	PostgresMaxConns              int           // with -store=postgres
+	PostgresCallTimeout           time.Duration // with -store=postgres; 0 keeps the default
 }
 
 // defaultAdmissionPostgresMaxConns leaves most of PostgreSQL's default of 100
@@ -78,6 +79,9 @@ func buildAdmissionHook(cfg admissionSettings, store string) (*admissionHook, er
 			return nil, fmt.Errorf("cannot open PostgreSQL admission store")
 		}
 		db.SetMaxConns(cfg.PostgresMaxConns)
+		if cfg.PostgresCallTimeout > 0 {
+			db.SetCallTimeout(cfg.PostgresCallTimeout)
+		}
 		hook.postgres = &postgresAdmission{postgres.NewAdmissionStore(db), db}
 	} else if hook.bindings, err = admission.OpenSQLiteBindingStore(source); err != nil {
 		return nil, fmt.Errorf("admission binding store: %w", err)

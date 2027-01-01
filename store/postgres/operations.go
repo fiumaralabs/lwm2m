@@ -16,7 +16,7 @@ import (
 )
 
 // Operations shares the owning DB's connection pool.
-type Operations struct{ db *sql.DB }
+type Operations struct{ db *pool }
 
 var _ operations.Operations = (*Operations)(nil)
 var _ operations.Recoverer = (*Operations)(nil)

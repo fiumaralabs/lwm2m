@@ -1,14 +1,13 @@
 package postgres
 
 import (
-	"database/sql"
 	"encoding/json"
 
 	"github.com/fiumaralabs/lwm2m/apiv1"
 )
 
 // Audit shares its owning Devices store's connection and lifetime.
-type Audit struct{ db *sql.DB }
+type Audit struct{ db *pool }
 
 var _ apiv1.AuditStore = (*Audit)(nil)
 

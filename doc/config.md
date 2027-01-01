@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `max-concurrent-admissions`, `event-log-max-events`, `event-log-max-bytes`, `postgres-max-conns` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `max-concurrent-admissions`, `event-log-max-events`, `event-log-max-bytes`, `postgres-max-conns` and `admission-postgres-max-conns`. Durations such as `postgres-call-timeout` are strings (`"10s"`). Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -80,9 +80,16 @@ Registrations default to memory even when a durable device store is selected. Us
 
 `postgres-max-conns` limits the connections that `lwm2md` opens to PostgreSQL for everything except admission. It defaults to `20` and must be at least `2`. It is also available as `-postgres-max-conns`.
 
-- **At the limit**, further work waits for a free connection instead of failing. Device lookups and registrations have no time limit of their own on this wait, so in a large burst a device may send its request again before it gets an answer.
+- **At the limit**, further work waits for a free connection, at most for `postgres-call-timeout`. In a large burst a device may send its request again before it gets an answer.
 - **Leave room on the server.** The sum of `postgres-max-conns`, `admission-postgres-max-conns` (when admission is on) and the connections of other clients must stay below PostgreSQL's `max_connections`, which is 100 by default with 3 reserved for superusers. Otherwise PostgreSQL refuses connections with `too many clients already`, and devices get 5.03.
 - **Do not put `pool_max_conns` in the DSN.** `lwm2md` does not read it, and PostgreSQL refuses it as an unknown parameter.
+
+`postgres-call-timeout` limits how long `lwm2md` waits for PostgreSQL, for all stores including admission. It defaults to `10s` and must be at least `1s`. It is also available as `-postgres-call-timeout`; in the JSON file it is a string such as `"10s"`.
+
+- **What it covers:** each step of a store call, which is the wait for a free connection together with the first answer, and then every further statement or row. Work that makes progress can take longer in total. Statements that carry firmware content get one second more per MiB. Migrations at startup have no limit.
+- **When it is reached**, the call fails and its connection is closed. A DTLS handshake fails, a Register, Update or De-register gets 5.03, and an API request gets a 5xx, so the client can retry, also with the same `Idempotency-Key`. Registrations in PostgreSQL are written one at a time, and one that has waited this long for its turn also gets 5.03. One request can make several calls, so its answer can take a few times this limit.
+- **Lost connections** (a failover, or a firewall that forgets them) are replaced without a restart. A connection that was idle for more than a second is checked before it is used, for at most a fifth of the limit. TCP keepalive closes a lost idle connection after about 30 s on both sides. Connections are also replaced after 30 minutes, or 5 minutes without use.
+- **Choosing a value:** raise it if single statements on a large database take longer, for example the first `events` read after the retention was shortened. Lower it to let devices retry sooner.
 
 ### In-memory event log
 
