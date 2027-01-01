@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -181,12 +180,7 @@ func TestDaemonReceiptRunCrashAndCleanShutdown(t *testing.T) {
 		t.Fatalf("build: %v %s", err, out)
 	}
 	start := func() *exec.Cmd {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		addr := l.Addr().String()
-		l.Close()
+		addr := freeTCPAddr(t)
 		c := exec.Command(bin, "-store=sqlite:"+path, "-registration-store=sqlite", "-http="+addr, "-coap=127.0.0.1:0", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=", "-admission-url=https://example.com/v1/admission-decisions", "-admission-request-key-ref=TEST_REQUEST", "-admission-response-key-ref=TEST_RESPONSE")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)

@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 - Go API, for transport bindings: `Server.ObservationIdentity` returns the identity of the client that an observation was started on, and `Identity.SameSecurity` reports whether a peer may notify for that client (#998).
+- A limit on peers without a registration, per CoAP listener on UDP and DTLS: 100,000 by default, `-max-unregistered-peers` in `lwm2md`, `coap.WithMaxUnregisteredPeers` in Go. Before, requests from many (forged) addresses could take memory without limit. At the limit the longest idle one is closed to admit a new one; registered devices do not count and are never closed for it. The Bootstrap-Server and the firmware server keep at most 10,000 addresses per plain UDP listener (`MaxPeers` in Go). See `doc/config.md` (#997).
+- Go API, for transport bindings: a `server.Peer` that implements `RegistrationPeer` is told when `Server.Registered` changes for it (#997).
 
 ### Changed
 - All Go modules are updated. pgx now parses PostgreSQL URLs as libpq does: a `+` in a query value is a plus sign, not a space. Write a space as `%20`. In a `key=value` DSN a backslash must be doubled. `sslmode=verify-ca` without a root certificate now also checks the host name.
@@ -18,6 +20,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Plain UDP, with and without OSCORE: a notification that is the first message from a new source address (the device's NAT mapping changed) is still delivered after the go-coap upgrade (#995).
 - A notification is accepted only with the security of its observation: from the same DTLS or TLS identity, protected with the same OSCORE context, or NoSec for a NoSec observation. Before, whoever knew the token of an observation could notify over another transport or DTLS session. Over UDP, DTLS, SMS, NIDD and LoRaWAN such a notification now gets a Reset; an unprotected one that may be a forgery of an OSCORE device's is dropped without a Reset, and TCP and WebSockets, which have no Reset, drop it too. A device that renews its X.509 certificate must register again before it notifies: the new certificate is another identity, and a notification with it gets a Reset, which ends the observation at the device (#998).
 - A device registered with OSCORE, over plain UDP or DTLS, stays reachable while it is silent. Its connection was closed after about 16 s without traffic, and requests to it then failed with `EOF` until it sent something (#1005).
+- When two endpoints are registered on one connection, it stays open until both registrations have ended, not only the first. A device whose Register waits longer than 16 s for a slow store is no longer disconnected meanwhile (#997).
+- The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits
 - A notification larger than one block (CoAP over UDP and DTLS) is acknowledged before the other blocks are fetched, because a device may not answer requests until its notification is acknowledged. If fetching or storing it then fails, that value is lost and the failure is logged. A newer notification, or the end of the observation, ends the fetch, so a value that changes faster than it can be fetched arrives only once it settles. Notifications that fit in one block are still acknowledged only after they are stored.

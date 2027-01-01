@@ -49,6 +49,12 @@ type FileServer struct {
 	// Non-positive values select the default of 8192. Set it before ListenDTLS.
 	MaxPendingHandshakes int
 
+	// MaxPeers is how many addresses a plain UDP listener keeps a connection
+	// for. At the limit an idle one is closed to admit a new one; its download
+	// goes on with its next request, because blocks are served without state.
+	// Non-positive values select the default of 10,000. Set it before ListenUDP.
+	MaxPeers int
+
 	mu      sync.Mutex
 	meter   *deliveryMeter
 	files   map[string]file
@@ -113,7 +119,7 @@ func (f *FileServer) ListenUDP(addr string) (net.Addr, error) {
 	if err != nil {
 		return nil, err
 	}
-	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), options.WithMaxConnections(0))
+	srv := udp.NewServer(options.WithMux(f.router()), options.WithBlockwise(false, blockwise.SZX1024, time.Minute), dtlscoap.MaxPeers(f.MaxPeers))
 	f.track(srv.Stop, l.Close)
 	go func() { _ = srv.Serve(l) }()
 	return l.LocalAddr(), nil

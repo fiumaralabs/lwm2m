@@ -31,7 +31,7 @@ For example:
 }
 ```
 
-Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `event-log-max-events`, `event-log-max-bytes` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
+Keys match the flag names without the leading `-`. Omitted keys retain their built-in defaults. Explicit command-line flags override file values, even when the flag value equals the default. In the command above, `-http :8088` overrides the file's `http` value. Use JSON strings for addresses and paths, booleans for switches, and integers for `cid`, `block-size`, `max-pending-handshakes`, `max-unregistered-peers`, `event-log-max-events`, `event-log-max-bytes` and `admission-postgres-max-conns`. Unknown keys, incorrect types, unreadable files, and extra JSON values stop startup with an error. Run `lwm2md -h` for flag descriptions and defaults.
 
 For SQLite and PostgreSQL store configuration and backup guidance, see [Self-hosting `lwm2md`](SELF-HOSTING.md).
 
@@ -42,6 +42,15 @@ The `api-keys` setting is a path to a separate key file, not the keys themselves
 `max-pending-handshakes` limits the DTLS handshakes that can be unfinished at the same time. It applies to each DTLS listener separately (device management, bootstrap and firmware), defaults to 8192 and must be positive. It is also available as `-max-pending-handshakes`. Connections that have finished their handshake do not count and are not limited.
 
 At the limit, the oldest unfinished handshake is cancelled to admit a new one, and that device has to try again. This matters when a large fleet reconnects at once, for example after a server restart. If a handshake takes 10 s on a slow link, 8192 admits about 800 devices per second. Raise the limit if devices keep failing to reconnect and the output shows `too many pending handshakes`. The limit also bounds the memory that a flood of handshakes from forged addresses can take: about 55 KB each, so about 450 MB per listener at the default limit. `lwm2md` has three DTLS listeners (device management, bootstrap and, when enabled, firmware), so the worst case is about 1.4 GB in total. Lower the limit on a small server. A handshake that does not finish within 30 s is always dropped.
+
+`max-unregistered-peers` limits the peers without a registration: source addresses over plain UDP, and sessions with a finished handshake over DTLS. It applies to each device-management CoAP listener separately (`coap` and `coaps`), defaults to 100000 and must be positive. It is also available as `-max-unregistered-peers`.
+
+- **Registered devices do not count and are never closed for it**, with or without OSCORE, however long they are silent. There is no limit on them.
+- **At the limit** the longest idle peer without a registration is closed to admit a new address, so a device can still register while someone floods the server from forged addresses. A peer whose request is being handled, or that has a request from the server in flight, is not closed. If none can be closed, the new address gets no answer; its device sends the request again. The log says at most once a minute that the limit is reached.
+- **Below the limit** a peer without a registration is closed after 16 to 20 s of silence. This time is not shorter, because a closed peer's message IDs are forgotten, and a repeated request is then handled again.
+- **Memory:** a peer on plain UDP holds about 21 KB and two goroutines, so a flood can take about 2 GB at the default limit. A DTLS session holds more, but takes valid credentials. Lower the limit on a small server: it only has to hold the devices that are registering at the same moment.
+
+The Bootstrap-Server and the firmware server have their own limit, which is not a setting of `lwm2md`: 10,000 addresses per plain UDP listener. Their clients never register, so all of them count. At the limit an address that has been silent for a second is closed to admit a new one, unless a request to it is in flight, as during a bootstrap session. A firmware download continues with its next block. Their DTLS sessions are not limited, because they take valid credentials; they are closed after 16 to 20 s of silence.
 
 ## Stores
 

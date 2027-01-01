@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -36,18 +35,8 @@ func TestDaemonJobRunnerAcceptance(t *testing.T) {
 			if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_acceptance sha256:%x jobs:write,devices:read,devices:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 				t.Fatal(err)
 			}
-			tcp, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			httpAddr := tcp.Addr().String()
-			_ = tcp.Close()
-			udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			coapAddr := udp.LocalAddr().String()
-			_ = udp.Close()
+			httpAddr := freeTCPAddr(t)
+			coapAddr := freeUDPAddr(t)
 			logPath := filepath.Join(dir, "daemon.log")
 			logFile, err := os.Create(logPath)
 			if err != nil {
