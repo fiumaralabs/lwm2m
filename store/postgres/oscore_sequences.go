@@ -8,7 +8,7 @@ import (
 )
 
 // OSCORESequences reserves durable, disjoint ranges of OSCORE sequence numbers.
-type OSCORESequences struct{ db *sql.DB }
+type OSCORESequences struct{ db *pool }
 
 // OSCORESequences returns a sequence store using the shared connection pool.
 func (d *DB) OSCORESequences() oscore.SequenceStore { return &OSCORESequences{db: d.db} }

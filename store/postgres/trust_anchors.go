@@ -34,12 +34,12 @@ func encodeAnchor(v any) ([]byte, error) {
 	return b.Bytes(), err
 }
 func decodeAnchor(b []byte, v any) error { return gob.NewDecoder(bytes.NewReader(b)).Decode(v) }
-func lockAnchors(tx *sql.Tx) error {
+func lockAnchors(tx *poolTx) error {
 	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(1852652072, 36)`)
 	return err
 }
 
-func (s *TrustAnchors) create(tx *sql.Tx, tenant string, a apiv1.TrustAnchor) error {
+func (s *TrustAnchors) create(tx *poolTx, tenant string, a apiv1.TrustAnchor) error {
 	if err := lockAnchors(tx); err != nil {
 		return err
 	}
@@ -205,8 +205,6 @@ func (s *TrustAnchors) CreateResult(tenant, key string, r apiv1.TrustAnchorResul
 			r.Anchor = nil
 			if errors.Is(err, apiv1.ErrTrustAnchorDuplicate) {
 				r.Problem = &apiv1.Problem{Status: 409, Code: "duplicate_trust_anchor", Detail: "Certificate already exists"}
-			} else if errors.Is(err, apiv1.ErrTrustAnchorLimit) {
-				r = capacity("Trust anchor capacity reached")
 			} else {
 				return capacity("Trust anchor capacity reached")
 			}

@@ -130,7 +130,8 @@ func (s *memoryTrustAnchorStore) CreateResult(tenant, key string, result TrustAn
 			if errors.Is(err, ErrTrustAnchorDuplicate) {
 				result.Problem = &Problem{Status: 409, Code: "duplicate_trust_anchor", Detail: "Certificate already exists"}
 			} else {
-				result.Problem = &Problem{Status: 503, Code: "capacity_exceeded", Detail: "Trust anchor capacity reached"}
+				// Not kept, so that a retry can succeed once there is room.
+				return TrustAnchorResult{Problem: &Problem{Status: 503, Code: "capacity_exceeded", Detail: "Trust anchor capacity reached"}}
 			}
 		}
 	}

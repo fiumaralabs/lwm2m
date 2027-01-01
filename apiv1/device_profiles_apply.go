@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/internal/id"
+	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store"
 )
 
@@ -87,7 +88,11 @@ func (o Options) applyDeviceProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		for _, d := range batch {
 			if d.Profile == key && o.Server != nil && tenant == o.ServerTenant {
-				reg, ok := o.Server.Store().ByEndpoint(d.Endpoint)
+				reg, ok, err := server.Checked(o.Server.Store()).ByEndpointChecked(d.Endpoint)
+				if err != nil {
+					WriteProblem(w, 500, "internal_error", "Unable to look up registrations")
+					return
+				}
 				if ok && !reg.Expired(time.Now()) {
 					endpoints = append(endpoints, d.Endpoint)
 				}
