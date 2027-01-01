@@ -9,7 +9,7 @@ import (
 
 // ESTConfigs shares the DB connection pool. Database failures panic because
 // ESTConfigStore cannot return errors.
-type ESTConfigs struct{ db *sql.DB }
+type ESTConfigs struct{ db *pool }
 
 var _ apiv1.ESTConfigStore = (*ESTConfigs)(nil)
 

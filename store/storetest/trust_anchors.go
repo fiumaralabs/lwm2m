@@ -67,4 +67,24 @@ func TrustAnchors(t *testing.T, s apiv1.TrustAnchorStore, reopen func() apiv1.Tr
 	if got := s.CreateResult("one", "key", apiv1.TrustAnchorResult{}); !reflect.DeepEqual(got, replay) {
 		t.Fatalf("replayed result: %+v", got)
 	}
+	TrustAnchorRetry(t, s)
+}
+
+// TrustAnchorRetry checks that a create refused with a server error can be
+// retried with the same key. s must be full, with anchor "b" of tenant "two".
+func TrustAnchorRetry(t *testing.T, s apiv1.TrustAnchorStore) {
+	t.Helper()
+	c := apiv1.TrustAnchor{ID: "retry", Certificates: []apiv1.TrustAnchorCertificate{{Fingerprint: "retry"}}}
+	if got := s.CreateResult("one", "full", apiv1.TrustAnchorResult{Anchor: &c}); got.Problem == nil || got.Problem.Status != 503 {
+		t.Fatalf("create in a full store: %+v", got)
+	}
+	if got, ok := s.Replay("one", "full"); ok {
+		t.Errorf("kept a server error: %+v", got.Problem)
+	}
+	if !s.Delete("two", "b") {
+		t.Fatal("cannot make room")
+	}
+	if got := s.CreateResult("one", "full", apiv1.TrustAnchorResult{Anchor: &c}); got.Problem != nil || got.Anchor == nil || got.Anchor.ID != c.ID {
+		t.Errorf("retry with room: %+v", got.Problem)
+	}
 }

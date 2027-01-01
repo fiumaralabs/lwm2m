@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"database/sql"
 	"encoding/json"
 	"strings"
 
@@ -10,7 +9,7 @@ import (
 )
 
 // State shares its owning DB's connection pool.
-type State struct{ db *sql.DB }
+type State struct{ db *pool }
 
 var _ store.State = (*State)(nil)
 

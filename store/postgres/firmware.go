@@ -12,7 +12,7 @@ import (
 )
 
 // Firmware shares the database and lifetime of its owning DB.
-type Firmware struct{ db *sql.DB }
+type Firmware struct{ db *pool }
 type firmwareRecord struct {
 	apiv1.Firmware
 	Labels map[string]string `json:"labels"`
@@ -160,7 +160,7 @@ func (s *Firmware) FirmwareStorageBytes(tenant string) int64 {
 	return n
 }
 func (s *Firmware) PutFirmwareContent(tenant, id string, data []byte) (bool, bool) {
-	tx, err := s.db.Begin()
+	tx, err := s.db.withTransfer(int64(len(data))).Begin()
 	if err != nil {
 		panic(fmt.Errorf("firmware content: %w", err))
 	}
@@ -214,7 +214,7 @@ func (s *Firmware) ReadFirmwareRange(tenant, id string, offset, length int64) ([
 }
 func (s *Firmware) GetFirmwareContent(tenant, id string) ([]byte, bool) {
 	var data []byte
-	err := s.db.QueryRow(`SELECT content FROM firmware_content WHERE tenant=$1 AND id=$2`, tenant, id).Scan(&data)
+	err := s.db.withTransfer(s.FirmwareContentLimit()).QueryRow(`SELECT content FROM firmware_content WHERE tenant=$1 AND id=$2`, tenant, id).Scan(&data)
 	if err == sql.ErrNoRows {
 		return nil, false
 	}
