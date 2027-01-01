@@ -265,7 +265,7 @@ func (t *task) decode() error {
 		if !errors.Is(err, message.ErrOptionsTooSmall) {
 			return err
 		}
-		t.options = make(message.Options, 0, 2*cap(t.options))
+		t.options = make(message.Options, 0, max(16, 2*cap(t.options)))
 	}
 }
 
