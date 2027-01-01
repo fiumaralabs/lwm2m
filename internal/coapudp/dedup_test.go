@@ -123,6 +123,31 @@ func TestDedupReusedID(t *testing.T) {
 	d.check(t)
 }
 
+// The bitmaps forget an ID up to 31 s before its reply expires. A new message
+// with that ID then gets its own reply, not the old one.
+func TestDedupReusedIDInBitmaps(t *testing.T) {
+	var d dedup
+	at := 100*periodLength - 1 // the end of a period
+	for i := range maxIDs + 1 {
+		d.handle(uint16(i), at, nil)
+	}
+	if d.maps == nil {
+		t.Fatal("no bitmaps, so this test shows nothing")
+	}
+	d.handle(5000, at, []byte("old"))
+	now := at + 7*periodLength + 1
+	if now.since(at) >= int32(lifetime) || len(d.replies) != 1 {
+		t.Fatal("the old reply has expired, so this test shows nothing")
+	}
+	if !d.handle(5000, now, []byte("new")) {
+		t.Fatal("the ID is not forgotten yet")
+	}
+	if _, _, r := d.find(5000, now); string(r) != "new" {
+		t.Errorf("reply %q, want that of the second message", r)
+	}
+	d.check(t)
+}
+
 // Random traffic at several rates, compared with a list of every message: a
 // copy within 216 s never has a second effect, and a new message is not taken
 // for a copy once an ID has not been used for 248 s. The peer's memory stays
