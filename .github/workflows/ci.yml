@@ -118,7 +118,8 @@ jobs:
       - run: go test -race -count=20 -timeout=45m ./server
       - run: go test -race -count=20 ./bootstrap ./fota ./transport/mqtt ./leshanapi
       # CoAP also has repeated real-network timing and packet loss tests.
-      - run: go test -race -count=20 -timeout=45m ./transport/coap
+      # TestSilentDeviceTimesOut takes up to 93 s each time and runs above.
+      - run: go test -race -count=20 -timeout=45m -skip '^TestSilentDeviceTimesOut$' ./transport/coap
 
   consumer:
     # Builds a throwaway module that requires this commit, importing every

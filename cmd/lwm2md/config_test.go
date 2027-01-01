@@ -57,6 +57,7 @@ func TestConfigPrecedence(t *testing.T) {
 		{name: "event log caps", contents: `{"event-log-max-events":5,"event-log-max-bytes":1000}`, args: []string{"-event-log-max-bytes=2000"}, want: map[string]string{"event-log-max-events": "5", "event-log-max-bytes": "2000"}},
 		{name: "pending handshakes", contents: `{"max-pending-handshakes":100}`, want: map[string]string{"max-pending-handshakes": "100"}},
 		{name: "unregistered peers", contents: `{"max-unregistered-peers":100}`, want: map[string]string{"max-unregistered-peers": "100"}},
+		{name: "concurrent admissions", contents: `{"max-concurrent-admissions":10}`, want: map[string]string{"max-concurrent-admissions": "10"}},
 		{name: "postgres connections", contents: `{"postgres-max-conns":30}`, want: map[string]string{"postgres-max-conns": "30"}},
 		{name: "postgres call timeout", contents: `{"postgres-call-timeout":"3s"}`, want: map[string]string{"postgres-call-timeout": "3s"}},
 		{name: "invalid postgres call timeout", contents: `{"postgres-call-timeout":"soon"}`, err: "postgres-call-timeout"},
@@ -87,6 +88,7 @@ func TestConfigPrecedence(t *testing.T) {
 			fs.Int("block-size", 512, "")
 			fs.Int("max-pending-handshakes", 8192, "")
 			fs.Int("max-unregistered-peers", 100000, "")
+			fs.Int("max-concurrent-admissions", 64, "")
 			fs.Int("postgres-max-conns", 20, "")
 			fs.Duration("postgres-call-timeout", 10*time.Second, "")
 			fs.Int("event-log-max-events", 100000, "")

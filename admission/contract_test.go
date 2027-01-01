@@ -63,13 +63,23 @@ func TestQualifyingPaths(t *testing.T) {
 	}
 }
 
-// The hook is absent today. Replace this guard with a real default-off and
-// no-outbound-call test when admission configuration is introduced.
+// The server core has no admission hook; the one of lwm2md is a Store. Replace
+// this guard with a real default-off and no-outbound-call test when admission
+// configuration is introduced. MaxConcurrentAdmissions only limits how many
+// Registers are in Authorize and the Store, and by default there is no Authorize
+// and the Store is in memory.
 func TestDefaultConfigHasNoAdmissionHook(t *testing.T) {
 	typ := reflect.TypeOf(server.Config{})
 	for i := 0; i < typ.NumField(); i++ {
-		if strings.Contains(strings.ToLower(typ.Field(i).Name), "admission") {
-			t.Errorf("admission configuration %s added: test actual defaults and outbound calls", typ.Field(i).Name)
+		name := typ.Field(i).Name
+		if name != "MaxConcurrentAdmissions" && strings.Contains(strings.ToLower(name), "admission") {
+			t.Errorf("admission configuration %s added: test actual defaults and outbound calls", name)
 		}
+	}
+	s := server.New(server.Config{})
+	defer s.Close()
+	cfg := s.Config()
+	if _, memory := cfg.Store.(*server.MemoryStore); !memory || cfg.Authorize != nil || cfg.MaxConcurrentAdmissions != 64 {
+		t.Errorf("defaults: store %T, Authorize set %v, limit %d; want in memory, not set, 64", cfg.Store, cfg.Authorize != nil, cfg.MaxConcurrentAdmissions)
 	}
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"regexp"
 	"slices"
 	"strconv"
@@ -20,15 +19,6 @@ import (
 )
 
 var versionRE = regexp.MustCompile(`^1\.([012])(\.\d+)?$`)
-
-// registrationLock serializes registration changes for an endpoint.
-func (s *Server) registrationLock(endpoint string) func() {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(endpoint))
-	mu := &s.registrationLocks[h.Sum32()%uint32(len(s.registrationLocks))]
-	mu.Lock()
-	return mu.Unlock
-}
 
 // replayLookup verifies the cached location still names a live registration.
 func (s *Server) replayLookup(key [32]byte, id Identity) (*Registration, error) {
@@ -224,7 +214,8 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	if code != 0 {
 		return replyCode(code)
 	}
-	unlock := s.registrationLock(ep)
+	arrived := time.Now()
+	unlock := s.registrationLocks.lock(ep)
 	defer unlock()
 	// Recheck credentials after waiting for the endpoint lock.
 	if _, code := s.authenticateEndpoint(ep, id); code != 0 {
@@ -238,6 +229,18 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		}
 		if cached != nil {
 			return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", cached.ID}}}
+		}
+	}
+	// Wait with the endpoint's lock held: its retransmits then queue for the lock
+	// and get the answer above, instead of taking a slot each.
+	waited, ok := s.acquireAdmission(arrived)
+	if !ok {
+		return replyCode(codes.ServiceUnavailable)
+	}
+	defer s.releaseAdmission()
+	if waited { // the credentials may have changed meanwhile
+		if _, code := s.authenticateEndpoint(ep, id); code != 0 {
+			return replyCode(code)
 		}
 	}
 	if s.cfg.Authorize != nil && !s.cfg.Authorize(ep, id) {
@@ -442,7 +445,7 @@ func sameClient(reg *Registration, peer Identity) bool {
 }
 
 func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
-	unlock := s.registrationLock(reg.Endpoint)
+	unlock := s.registrationLocks.lock(reg.Endpoint)
 	defer unlock()
 	peer := peerConn.Identity()
 	if !sameClient(reg, peer) {
@@ -529,7 +532,7 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 }
 
 func (s *Server) deregister(reg *Registration, peer Identity) reply {
-	unlock := s.registrationLock(reg.Endpoint)
+	unlock := s.registrationLocks.lock(reg.Endpoint)
 	defer unlock()
 	if !sameClient(reg, peer) {
 		// int-105: a NoSec registration with no credentials on file can be
