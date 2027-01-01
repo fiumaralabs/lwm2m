@@ -21,6 +21,14 @@ func limitedPool(t *testing.T, timeout time.Duration) *pool {
 	return p
 }
 
+func TestDefaultCallTimeout(t *testing.T) {
+	p := openPool("postgres://127.0.0.1:1/unused") // Does not connect.
+	defer p.Close()
+	if p.timeout != 10*time.Second {
+		t.Errorf("default limit = %v, want the documented 10 s", p.timeout)
+	}
+}
+
 // The limit is for one step, so long work that makes progress is not cut off.
 func TestPoolLimitAllowsProgress(t *testing.T) {
 	p := limitedPool(t, time.Second)

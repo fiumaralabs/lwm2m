@@ -50,6 +50,7 @@ func lockTable(t *testing.T, dsn, table string) (release func()) {
 
 // What API clients get when PostgreSQL does not answer in time (#1031).
 func TestPostgresTimeoutAPIAnswers(t *testing.T) {
+	t.Parallel()
 	dsn := admissionPostgresDSN(t)
 	u, err := url.Parse(dsn)
 	if err != nil || u.Hostname() == "" {
@@ -61,12 +62,11 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 	}
 	proxy := dropproxy.New(t, net.JoinHostPort(u.Hostname(), port))
 	u.Host = proxy.Addr().String()
-	t.Setenv("LWM2M_POSTGRES_TEST_DSN", u.String())
 	keys := filepath.Join(t.TempDir(), "keys")
 	if err := os.WriteFile(keys, fmt.Appendf(nil, "key_outage sha256:%x devices:read,devices:write,operations:write", sha256.Sum256([]byte(outageToken))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d := startOutageDaemon(t, "-postgres-call-timeout=1s", "-api-keys", keys)
+	d := startOutageDaemonDSN(t, u.String(), "-postgres-call-timeout=1s", "-api-keys", keys)
 	client := &http.Client{Timeout: 15 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)
 	send := func(method, path, key, body string) (int, string) {
@@ -143,7 +143,7 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 		if tc.method == "GET" {
 			path, body = "/v1/operations/"+id+"?wait=12", ""
 		}
-		drop := time.AfterFunc(time.Second, func() { proxy.Drop(true) })
+		drop := time.AfterFunc(300*time.Millisecond, func() { proxy.Drop(true) })
 		code, answer := send(tc.method, path, "", body)
 		drop.Stop()
 		proxy.Restore()
@@ -166,6 +166,7 @@ func TestPostgresTimeoutAPIAnswers(t *testing.T) {
 // -postgres-call-timeout also applies to the admission store, which has its
 // own connections.
 func TestPostgresCallTimeoutAdmission(t *testing.T) {
+	t.Parallel()
 	dsn := admissionPostgresDSN(t)
 	db, err := postgres.OpenDB(dsn)
 	if err != nil {
@@ -177,9 +178,8 @@ func TestPostgresCallTimeoutAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LWM2M_POSTGRES_TEST_DSN", dsn)
 	coaps := freeUDPAddr(t)
-	startOutageDaemon(t, "-postgres-call-timeout=1s", "-coaps="+coaps,
+	startOutageDaemonDSN(t, dsn, "-postgres-call-timeout=1s", "-coaps="+coaps,
 		"-admission-url=https://127.0.0.1:1/v1/admission-decisions", "-admission-request-key-ref=UNSET_REQUEST_KEY", "-admission-response-key-ref=UNSET_RESPONSE_KEY")
 	c := testclient.New(testclient.Config{Endpoint: "secure"})
 	defer c.Close()

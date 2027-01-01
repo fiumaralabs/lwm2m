@@ -26,7 +26,7 @@ import (
 const slowCommits = `
 CREATE FUNCTION slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-	PERFORM pg_sleep(3);
+	PERFORM pg_sleep(2);
 	RETURN NULL;
 EXCEPTION WHEN query_canceled THEN
 	RETURN NULL;
@@ -44,13 +44,13 @@ type lostAnswerDaemon struct {
 // registered device "pump".
 func startLostAnswerDaemon(t *testing.T) lostAnswerDaemon {
 	t.Helper()
+	t.Parallel()
 	dsn := admissionPostgresDSN(t)
-	t.Setenv("LWM2M_POSTGRES_TEST_DSN", dsn)
 	keys := filepath.Join(t.TempDir(), "keys")
 	if err := os.WriteFile(keys, fmt.Appendf(nil, "key_outage sha256:%x devices:read,devices:write,operations:write", sha256.Sum256([]byte(outageToken))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d := startOutageDaemon(t, "-postgres-call-timeout=1s", "-api-keys", keys)
+	d := startOutageDaemonDSN(t, dsn, "-postgres-call-timeout=1s", "-api-keys", keys)
 	client := &http.Client{Timeout: 20 * time.Second}
 	t.Cleanup(client.CloseIdleConnections)
 	send := func(method, path, key, body string) (int, operations.Operation) {
@@ -158,7 +158,7 @@ func TestPostgresResultAfterOutage(t *testing.T) {
 		t.Fatalf("create = %d", code)
 	}
 	<-locked
-	time.Sleep(3 * time.Second) // Longer than one call may take.
+	time.Sleep(1500 * time.Millisecond) // Longer than one call may take.
 	release()
 	if _, got := d.send("GET", "/v1/operations/"+o.ID+"?wait=10", "", ""); got.Status != operations.Succeeded {
 		t.Errorf("status after the outage = %q, want succeeded", got.Status)

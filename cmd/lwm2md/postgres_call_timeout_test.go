@@ -24,6 +24,7 @@ import (
 // When PostgreSQL stops answering, a handshake and a Register must fail in time
 // for the device to retry, and succeed once it answers again (#1031).
 func TestPostgresSilentOutageFailsFast(t *testing.T) {
+	t.Parallel()
 	const longest = 6 * time.Second // The default limit would take 10 s.
 	dsn := admissionPostgresDSN(t)
 	u, err := url.Parse(dsn)
@@ -46,9 +47,8 @@ func TestPostgresSilentOutageFailsFast(t *testing.T) {
 	}
 	proxy := dropproxy.New(t, net.JoinHostPort(u.Hostname(), port))
 	u.Host = proxy.Addr().String()
-	t.Setenv("LWM2M_POSTGRES_TEST_DSN", u.String())
 	coaps := freeUDPAddr(t)
-	d := startOutageDaemon(t, "-postgres-call-timeout=1s", "-coaps="+coaps)
+	d := startOutageDaemonDSN(t, u.String(), "-postgres-call-timeout=1s", "-coaps="+coaps)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -121,12 +121,13 @@ func TestPostgresSilentOutageFailsFast(t *testing.T) {
 
 // Ten idempotent creates without a body took all replay slots (#1030).
 func TestPostgresStalledCreatesDoNotBlockOthers(t *testing.T) {
-	t.Setenv("LWM2M_POSTGRES_TEST_DSN", admissionPostgresDSN(t))
+	t.Parallel()
+	dsn := admissionPostgresDSN(t)
 	keys := filepath.Join(t.TempDir(), "keys")
 	if err := os.WriteFile(keys, fmt.Appendf(nil, "key_outage sha256:%x devices:write", sha256.Sum256([]byte(outageToken))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	d := startOutageDaemon(t, "-api-keys", keys)
+	d := startOutageDaemonDSN(t, dsn, "-api-keys", keys)
 	create := func(key, headers, body string) *bufio.Reader {
 		t.Helper()
 		conn, err := net.Dial("tcp", d.httpAddr)
