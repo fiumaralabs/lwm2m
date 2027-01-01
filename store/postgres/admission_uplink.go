@@ -43,7 +43,7 @@ func (u *admissionUplinkState) lock(ctx context.Context) error {
 // lockUplinkStream serializes receipt writers across processes. Identity values
 // are allocated before commit, so without it a lower ID could become visible
 // after a reader's cursor has passed it.
-func lockUplinkStream(ctx context.Context, tx *sql.Tx) error {
+func lockUplinkStream(ctx context.Context, tx *poolTx) error {
 	_, err := tx.ExecContext(ctx, `SELECT 1 FROM admission_uplink_stream WHERE id=1 FOR UPDATE`)
 	return err
 }
@@ -57,7 +57,7 @@ func (s *AdmissionStore) HasUplink(ctx context.Context, tenant, identity, exchan
 }
 
 func hasUplink(ctx context.Context, q interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
+	QueryRowContext(context.Context, string, ...any) *poolRow
 }, tenant, identity, exchange, kind string, at time.Time) (bool, error) {
 	var found bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM admission_uplink_receipts WHERE tenant_id=$1 AND identity_id=$2 AND exchange_key=$3 AND COALESCE(first_accepted_at,accepted_at)>$4 AND kind=$5)`, tenant, identity, exchange, at.Add(-admission.ReceiptDedupWindow).UnixNano(), kind).Scan(&found)
@@ -191,7 +191,7 @@ func (s *AdmissionStore) recordUplink(ctx context.Context, tenant, identity, exc
 
 // upgradeUplink replaces the newest live acceptance with a completed receipt.
 // It keeps the receipt ID, takes a new feed position and remembers the old one.
-func upgradeUplink(ctx context.Context, tx *sql.Tx, tenant, identity, exchange string, at, firstAccepted time.Time, payloadBytes int) (bool, error) {
+func upgradeUplink(ctx context.Context, tx *poolTx, tenant, identity, exchange string, at, firstAccepted time.Time, payloadBytes int) (bool, error) {
 	var accepted, first sql.NullInt64 // NULL keeps the original acceptance time
 	if !firstAccepted.IsZero() {
 		accepted = sql.NullInt64{Int64: at.UnixNano(), Valid: true}

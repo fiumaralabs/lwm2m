@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
 )
@@ -19,8 +20,8 @@ import (
 // The Checked methods return storage errors. The plain server.Store methods
 // cannot, so they log the error and report nothing found or nothing changed.
 type Registrations struct {
-	db   *sql.DB
-	mu   sync.Mutex
+	db   *pool
+	mu   chan struct{} // Holds a value while locked; see lock.
 	live map[string]liveRegistration
 
 	reconcileMu sync.Mutex
@@ -51,8 +52,22 @@ var (
 
 // Registrations returns a registration store using the shared pool.
 func (d *DB) Registrations() server.Store {
-	return &Registrations{db: d.db, live: make(map[string]liveRegistration)}
+	return &Registrations{db: d.db, mu: make(chan struct{}, 1), live: make(map[string]liveRegistration)}
 }
+
+// lock waits at most for the call timeout: the holder can be waiting for
+// PostgreSQL, with many callers queued behind it.
+func (s *Registrations) lock() error {
+	timer := time.NewTimer(s.db.timeout)
+	defer timer.Stop()
+	select {
+	case s.mu <- struct{}{}:
+		return nil
+	case <-timer.C:
+		return errCallTimeout
+	}
+}
+func (s *Registrations) unlock() { <-s.mu }
 
 // unavailable marks a storage error as temporary for the server; nil stays nil.
 // pgx leaves the password out of its connection errors.
@@ -121,8 +136,10 @@ func (s *Registrations) AddChecked(r *server.Registration) (*server.Registration
 	return old, unavailable("registration add", err)
 }
 func (s *Registrations) add(r *server.Registration) (*server.Registration, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		return nil, err
+	}
+	defer s.unlock()
 	payload, token, err := encodeRegistration(r)
 	if err != nil {
 		return nil, err
@@ -154,8 +171,10 @@ func (s *Registrations) add(r *server.Registration) (*server.Registration, error
 	return old, nil
 }
 func (s *Registrations) lookup(query, value string, byEndpoint bool) (*server.Registration, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		return nil, false, unavailable("registration lookup", err)
+	}
+	defer s.unlock()
 	var payload []byte
 	err := s.db.QueryRow(query, value).Scan(&payload)
 	if err == sql.ErrNoRows {
@@ -212,8 +231,10 @@ func (s *Registrations) UpdateChecked(r *server.Registration) (bool, error) {
 	return ok, unavailable("registration update", err)
 }
 func (s *Registrations) update(r *server.Registration) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		return false, err
+	}
+	defer s.unlock()
 	payload, token, err := encodeRegistration(r)
 	if err != nil {
 		return false, err
@@ -239,8 +260,10 @@ func (s *Registrations) Remove(id string) (*server.Registration, bool) {
 	return r, ok
 }
 func (s *Registrations) RemoveChecked(id string) (*server.Registration, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		return nil, false, unavailable("registration remove", err)
+	}
+	defer s.unlock()
 	var payload []byte
 	err := s.db.QueryRow("DELETE FROM registrations WHERE id=$1 RETURNING payload", id).Scan(&payload)
 	if err == sql.ErrNoRows {
@@ -267,8 +290,10 @@ func (s *Registrations) AllChecked() ([]*server.Registration, error) {
 	return out, unavailable("registration list", err)
 }
 func (s *Registrations) all() ([]*server.Registration, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.lock(); err != nil {
+		return nil, err
+	}
+	defer s.unlock()
 	rows, err := s.db.Query("SELECT payload FROM registrations")
 	if err != nil {
 		return nil, err

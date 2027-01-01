@@ -10,7 +10,7 @@ import (
 )
 
 // WebhookDeliveries shares the owning DB's connection pool.
-type WebhookDeliveries struct{ db *sql.DB }
+type WebhookDeliveries struct{ db *pool }
 
 var _ store.WebhookDeliveries = (*WebhookDeliveries)(nil)
 

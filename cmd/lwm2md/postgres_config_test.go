@@ -25,6 +25,7 @@ func TestPostgresStoreConfiguration(t *testing.T) {
 		{"connection", []string{"-store=postgres:postgres://user:secret@127.0.0.1:1/db"}, "cannot open PostgreSQL store"},
 		{"admission", []string{"-store=postgres:postgres://user:secret@127.0.0.1:1/db", "-admission-url=https://example.com/v1/admission-decisions", "-admission-request-key-ref=REQUEST", "-admission-response-key-ref=RESPONSE"}, "cannot open PostgreSQL admission store"},
 		{"max-conns", []string{"-postgres-max-conns=1"}, "postgres-max-conns must be at least 2"},
+		{"call-timeout", []string{"-postgres-call-timeout=0"}, "postgres-call-timeout must be at least 1s"},
 		{"backup", []string{"backup", "-store=postgres:postgres://user:secret@127.0.0.1:1/db", "-out=unused"}, "backup -store requires a SQLite database path"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
