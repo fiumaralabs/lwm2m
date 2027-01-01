@@ -57,6 +57,11 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tenant := TenantFrom(r.Context())
+	if r.Method == http.MethodPut {
+		if _, ok := readBody(w, r); !ok {
+			return
+		}
+	}
 	unlock := bootstrapLifecycle.lock(tenant)
 	defer unlock()
 	if _, err := o.Devices.Get(tenant, ep); err != nil {

@@ -14,6 +14,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - At most 8192 DTLS or TLS handshakes can be unfinished per listener; at the limit the oldest is cancelled. v0.1.0 had no limit. In `lwm2md`, set it with `-max-pending-handshakes`.
 - A device connected over CoAP on UDP or DTLS uses one goroutine less (#1003).
 - Go API: `postgres.OpenDB` and `postgres.Open` limit their pool to 20 connections (`postgres.DefaultMaxConns`); `DB.SetMaxConns` changes it. `Devices.ReplayDeviceCreate` needs at least 2 (#984).
+- Go API: calls to the PostgreSQL stores fail when a step takes longer than 10 s (`postgres.DefaultCallTimeout`); `DB.SetCallTimeout` changes it. The error matches `context.DeadlineExceeded` where the method returns the cause (#1031).
+- The body of a device create with an `Idempotency-Key` and of a credential write is limited to 1 MiB (413 `payload_too_large`) and must arrive within 30 s (#1030).
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
@@ -23,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A device registered with OSCORE, over plain UDP or DTLS, stays reachable while it is silent. Its connection was closed after about 16 s without traffic, and requests to it then failed with `EOF` until it sent something (#1005).
 - When two endpoints are registered on one connection, it stays open until both registrations have ended, not only the first. A device whose Register waits longer than 16 s for a slow store is no longer disconnected meanwhile (#997).
 - `lwm2md` opens at most 20 PostgreSQL connections for its stores, besides those for admission; set it with `-postgres-max-conns`. Further work waits for a free connection. Before there was no limit, so when many devices registered at once PostgreSQL refused connections (`too many clients already`) and some devices got 5.03 (#984).
+- When PostgreSQL connections died silently (a failover, or a firewall that drops them), credential lookups and registrations waited for many minutes. Every wait for PostgreSQL now ends after 10 s, set with `-postgres-call-timeout`; the device or API client gets an error and can retry, and lost connections are replaced (#1031).
+- Device creates with an `Idempotency-Key` that never sent their body blocked those of all tenants. The body is now read before the store is used. Credential writes no longer lock the tenant's devices while they wait for their body (#1030).
+- A device create with an `Idempotency-Key` answers 500 when the store fails, not an empty 200 (#1032).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

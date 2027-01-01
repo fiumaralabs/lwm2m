@@ -28,18 +28,17 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	if cap(slots) == 0 {
 		return 0, nil, nil, errors.New("postgres: device create replay needs a pool of at least 2 connections")
 	}
+	timer := time.NewTimer(s.db.timeout)
+	defer timer.Stop()
 	select {
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-ctx.Done():
 		return 0, nil, nil, ctx.Err()
+	case <-timer.C:
+		return 0, nil, nil, errCallTimeout
 	}
-	conn, err := s.db.Conn(ctx)
-	if err != nil {
-		return 0, nil, nil, err
-	}
-	defer conn.Close()
-	tx, err := conn.BeginTx(context.WithoutCancel(ctx), nil)
+	tx, err := s.db.beginDetached(ctx)
 	if err != nil {
 		return 0, nil, nil, err
 	}
@@ -78,7 +77,7 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	return status, header.Clone(), append([]byte(nil), body...), nil
 }
 
-func readReplay(ctx context.Context, tx *sql.Tx, tenant, key string) (int, http.Header, []byte, error) {
+func readReplay(ctx context.Context, tx *poolTx, tenant, key string) (int, http.Header, []byte, error) {
 	var status int
 	var encoded, body []byte
 	err := tx.QueryRowContext(ctx, `SELECT status,header,body FROM device_replays WHERE tenant=$1 AND key=$2 AND expires>$3`, tenant, key, time.Now().UnixNano()).Scan(&status, &encoded, &body)
@@ -92,7 +91,7 @@ func readReplay(ctx context.Context, tx *sql.Tx, tenant, key string) (int, http.
 	return status, header, body, nil
 }
 
-func writeReplay(ctx context.Context, tx *sql.Tx, tenant, key string, status int, header http.Header, body []byte) error {
+func writeReplay(ctx context.Context, tx *poolTx, tenant, key string, status int, header http.Header, body []byte) error {
 	encoded, err := json.Marshal(header)
 	if err != nil {
 		return err
@@ -107,13 +106,13 @@ func writeReplay(ctx context.Context, tx *sql.Tx, tenant, key string, status int
 // renderDeviceReplay renders the replay response of d, if ctx asks for one, and
 // returns a function that stores it. Call it before the transaction starts:
 // rendering can look up the registration, which takes another connection.
-func renderDeviceReplay(ctx context.Context, tenant string, d store.Device) func(*sql.Tx) error {
+func renderDeviceReplay(ctx context.Context, tenant string, d store.Device) func(*poolTx) error {
 	replay := store.DeviceCreateReplayFrom(ctx)
 	if replay == nil {
-		return func(*sql.Tx) error { return nil }
+		return func(*poolTx) error { return nil }
 	}
 	status, header, body := replay.Render(d)
-	return func(tx *sql.Tx) error {
+	return func(tx *poolTx) error {
 		return writeReplay(ctx, tx, tenant, replay.Key, status, header, body)
 	}
 }

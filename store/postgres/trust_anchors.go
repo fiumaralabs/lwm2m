@@ -34,12 +34,12 @@ func encodeAnchor(v any) ([]byte, error) {
 	return b.Bytes(), err
 }
 func decodeAnchor(b []byte, v any) error { return gob.NewDecoder(bytes.NewReader(b)).Decode(v) }
-func lockAnchors(tx *sql.Tx) error {
+func lockAnchors(tx *poolTx) error {
 	_, err := tx.Exec(`SELECT pg_advisory_xact_lock(1852652072, 36)`)
 	return err
 }
 
-func (s *TrustAnchors) create(tx *sql.Tx, tenant string, a apiv1.TrustAnchor) error {
+func (s *TrustAnchors) create(tx *poolTx, tenant string, a apiv1.TrustAnchor) error {
 	if err := lockAnchors(tx); err != nil {
 		return err
 	}

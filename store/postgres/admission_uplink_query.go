@@ -55,11 +55,8 @@ func (s *AdmissionStore) PruneUplinkReceipts(ctx context.Context, tenant string,
 	if err = lockUplinkStream(ctx, tx); err != nil {
 		return 0, 0, err
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM admission_uplink_receipts WHERE tenant_id=$1 AND id<$2`, tenant, before)
+	deleted, err = deleteInBatches(ctx, tx, `DELETE FROM admission_uplink_receipts WHERE ctid = ANY(ARRAY(SELECT ctid FROM admission_uplink_receipts WHERE tenant_id=$1 AND id<$2 LIMIT $3))`, tenant, before)
 	if err != nil {
-		return 0, 0, err
-	}
-	if deleted, err = result.RowsAffected(); err != nil {
 		return 0, 0, err
 	}
 	var allocated int64
