@@ -315,7 +315,7 @@ POST /v1/devices/urn:imei:350000000000001/operations?wait=30
 | `sent` | no | On the wire, awaiting the response |
 | `succeeded` | yes | The device answered 2.xx |
 | `failed` | yes | The device answered 4.xx or 5.xx (`result.code`), or the request could not be encoded (`error.code: "encode"`) |
-| `timeout` | yes | No answer within the exchange lifetime, retransmissions included. Also when the server restarted before the result was stored, or the store did not confirm in time that the operation was about to be sent |
+| `timeout` | yes | No answer within the exchange lifetime, retransmissions included. Also when the server restarted before the result was stored, or the store did not confirm in time that the operation was about to be sent. After a restart the device may have executed the operation, so repeating an Execute or Create is not safe: check the device first |
 | `expired` | yes | `ttlSeconds` ran out before delivery |
 | `dropped` | yes | The registration it was queued for ended and `whenOffline` is `reject` (ErrQueueDropped) |
 | `cancelled` | yes | Cancelled through the API before it was sent |

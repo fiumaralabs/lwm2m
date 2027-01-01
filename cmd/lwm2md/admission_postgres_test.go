@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -45,7 +46,7 @@ func admissionPostgresDSN(t *testing.T) string {
 	if err != nil {
 		t.Fatal("open PostgreSQL")
 	}
-	schema := fmt.Sprintf("admission_%d", time.Now().UnixNano())
+	schema := "admission_" + strings.ToLower(rand.Text()) // the clock can repeat in parallel tests
 	if _, err := conn.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}

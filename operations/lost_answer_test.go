@@ -12,6 +12,7 @@ import (
 	"github.com/fiumaralabs/lwm2m"
 	"github.com/fiumaralabs/lwm2m/operations"
 	"github.com/fiumaralabs/lwm2m/server"
+	"github.com/fiumaralabs/lwm2m/store"
 	"github.com/fiumaralabs/lwm2m/testclient"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
@@ -22,8 +23,18 @@ var errNoAnswer = errors.New("store: no answer")
 // the store, so it can lose the answer of a change that was made.
 type lossyStore struct {
 	operations.Operations
-	create func(commit func() error) error
-	update func(c operations.Change, commit func() error) error
+	create  func(commit func() error) error
+	update  func(c operations.Change, commit func() error) error
+	pending func() error
+}
+
+func (s *lossyStore) Pending(ctx context.Context, tenant, device string) ([]operations.Operation, error) {
+	if s.pending != nil {
+		if err := s.pending(); err != nil {
+			return nil, err
+		}
+	}
+	return s.Operations.Pending(ctx, tenant, device)
 }
 
 func (s *lossyStore) Create(ctx context.Context, tenant string, o operations.Operation) error {
@@ -252,6 +263,54 @@ func TestLostClaimAnswer(t *testing.T) {
 	h.stored(t, h.submit(t, "read", `{"paths":["/1/0/1"]}`), operations.Succeeded)
 	if len(c.Requests()) != 1 {
 		t.Errorf("%d requests, want 1", len(c.Requests()))
+	}
+}
+
+// A retry with the same ID that waits while the answer to queued -> sent is
+// lost then finds the operation stored. It must still end.
+func TestRetryAfterLostClaimAnswer(t *testing.T) {
+	h, st := lossySetup(t, operations.ExecutorOptions{})
+	claimed, retried := make(chan struct{}), make(chan struct{})
+	st.create = func(commit func() error) error {
+		if err := commit(); err != nil {
+			return err
+		}
+		return errNoAnswer
+	}
+	st.update = func(c operations.Change, commit func() error) error {
+		err := commit()
+		if c.Status == operations.Sent {
+			close(claimed)
+			return errNoAnswer
+		}
+		return err
+	}
+	st.pending = func() error {
+		select {
+		case <-claimed:
+			<-retried // The retry comes before the executor looks again.
+		default:
+		}
+		return nil
+	}
+	c := h.register(t)
+	o := readOperation(nil, "queue")
+	if _, err := h.e.Submit(h.ctx, "t", o); !errors.Is(err, errNoAnswer) {
+		t.Fatalf("submit = %v, want the store's error", err)
+	}
+	select {
+	case <-claimed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stored operation was not found")
+	}
+	_, err := h.e.Submit(h.ctx, "t", o)
+	close(retried)
+	if !errors.Is(err, store.ErrExists) {
+		t.Errorf("retry = %v, want %v", err, store.ErrExists)
+	}
+	h.stored(t, o, operations.Timeout)
+	if len(c.Requests()) != 0 {
+		t.Errorf("%d requests, want 0", len(c.Requests()))
 	}
 }
 

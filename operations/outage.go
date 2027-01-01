@@ -13,7 +13,38 @@ const (
 	maxRetryDelay    = 2 * time.Second
 	maxUnsurePoll    = time.Minute
 	unsureCreateTime = time.Hour
+	outageLogEvery   = 30 * time.Second
 )
+
+// logLimit lets one line through per outageLogEvery.
+type logLimit struct{ next time.Time }
+
+func (l *logLimit) allow(now time.Time) bool {
+	if now.Before(l.next) {
+		return false
+	}
+	l.next = now.Add(outageLogEvery)
+	return true
+}
+
+// waitingLocked notes a result that the store did not take, and logs all of
+// them together: with many waiting, a line per attempt would fill the disk.
+func (e *Executor) waitingLocked(o Operation, err error) {
+	now, key := e.now(), [2]string{o.Tenant, o.ID}
+	if _, ok := e.waiting[key]; !ok {
+		e.waiting[key] = now
+	}
+	if !e.waitingLog.allow(now) {
+		return
+	}
+	oldest := now
+	for _, since := range e.waiting {
+		if since.Before(oldest) {
+			oldest = since
+		}
+	}
+	e.logger.Error("operation results wait for the store", "results", len(e.waiting), "oldest", now.Sub(oldest).Round(time.Second), "error", err)
+}
 
 // unsureOperation is an operation with a change that the store did not
 // confirm. The change can have been made, or be made later.
@@ -28,6 +59,11 @@ type unsureOperation struct {
 }
 
 func (e *Executor) unsureLocked(k deviceKey, id string, u *unsureOperation) {
+	// A retried create fails for an operation that is already stored. That must
+	// not hide that it can be stored as sent: nothing else would end it.
+	if old := e.unsure[k][id]; old != nil && old.claimed {
+		return
+	}
 	if e.unsure[k] == nil {
 		e.unsure[k] = make(map[string]*unsureOperation)
 	}
@@ -113,12 +149,13 @@ func (e *Executor) finish(k deviceKey, o Operation, c Change) {
 		if delay > retryDelay && errors.Is(err, ErrTransition) {
 			err = nil // An earlier attempt was stored without an answer.
 		}
-		if err != nil {
-			e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
-		}
 		if err == nil || errors.Is(err, ErrTransition) {
+			if err != nil {
+				e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
+			}
 			e.mu.Lock()
 			defer e.mu.Unlock()
+			delete(e.waiting, [2]string{o.Tenant, o.ID})
 			if err == nil {
 				e.report(o, c)
 			}
@@ -126,6 +163,7 @@ func (e *Executor) finish(k deviceKey, o Operation, c Change) {
 			return
 		}
 		e.mu.Lock()
+		e.waitingLocked(o, err)
 		e.retryLocked(k) // The device's next operation does not wait for this one.
 		e.mu.Unlock()
 		select {
@@ -180,6 +218,9 @@ func (e *Executor) retry(k deviceKey, delay time.Duration) {
 	delete(e.retries, k)
 	if err != nil {
 		e.retryAfterLocked(k, min(2*delay, maxRetryDelay))
+		if !e.closed && e.retryLog.allow(e.now()) {
+			e.logger.Error("store still fails", "devices", len(e.retries), "error", err)
+		}
 		return
 	}
 	_ = e.kickLocked(k)
@@ -195,9 +236,6 @@ func (e *Executor) probe(k deviceKey) error {
 	pending, err := e.st.Pending(e.ctx, k.tenant, k.device)
 	if err == nil && len(pending) > 0 {
 		_, _, err = server.Checked(e.srv.Store()).ByEndpointChecked(k.device)
-	}
-	if err != nil && e.ctx.Err() == nil {
-		e.logger.Error("store still fails", "tenant", k.tenant, "device", k.device, "error", err)
 	}
 	return err
 }

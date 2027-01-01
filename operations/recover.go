@@ -49,6 +49,12 @@ func (e *Executor) Close() error {
 	}
 	e.mu.Unlock()
 	e.wg.Wait()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if n := len(e.waiting); n > 0 {
+		e.logger.Error("operation results lost at shutdown: the store did not take them; the operations end as timeout after a restart", "results", n)
+		clear(e.waiting)
+	}
 	return nil
 }
 

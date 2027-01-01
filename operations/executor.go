@@ -57,6 +57,9 @@ type Executor struct {
 	retries            map[deviceKey]*retry
 	probes             chan struct{} // limits the store calls of retries
 	unsure             map[deviceKey]map[string]*unsureOperation
+	waiting            map[[2]string]time.Time // results the store has not taken, since when
+	waitingLog         logLimit
+	retryLog           logLimit
 	ctx                context.Context
 	cancel             context.CancelFunc
 	closed             bool
@@ -120,7 +123,7 @@ func NewExecutor(srv *server.Server, st Operations, opts ExecutorOptions) *Execu
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
+	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), waiting: make(map[[2]string]time.Time), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
 }
 
 var ErrNotRegistered = server.ErrNotRegistered
