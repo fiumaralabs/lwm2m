@@ -205,8 +205,6 @@ func (s *TrustAnchors) CreateResult(tenant, key string, r apiv1.TrustAnchorResul
 			r.Anchor = nil
 			if errors.Is(err, apiv1.ErrTrustAnchorDuplicate) {
 				r.Problem = &apiv1.Problem{Status: 409, Code: "duplicate_trust_anchor", Detail: "Certificate already exists"}
-			} else if errors.Is(err, apiv1.ErrTrustAnchorLimit) {
-				r = capacity("Trust anchor capacity reached")
 			} else {
 				return capacity("Trust anchor capacity reached")
 			}

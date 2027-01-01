@@ -353,7 +353,11 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 			continue
 		}
 		if o.WhenOffline == "reject" {
-			r, ok := e.srv.Store().ByEndpoint(o.Device)
+			r, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
+			if err != nil {
+				e.retryLookupLocked(k, err)
+				return
+			}
 			if !ok || r.ID != e.sessions[[2]string{k.tenant, o.ID}] {
 				if err := e.update(context.Background(), o, Queued, Change{Status: Dropped, At: e.now(), Error: &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}}); err == nil {
 					e.stopTimer(k.tenant, o.ID)
@@ -366,7 +370,15 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 		}
 		live = append(live, o)
 	}
-	if e.devices[k] || !e.srv.Awake(k.device) || len(live) == 0 {
+	if e.devices[k] || len(live) == 0 {
+		return
+	}
+	awake, err := e.srv.AwakeChecked(k.device)
+	if err != nil {
+		e.retryLookupLocked(k, err)
+		return
+	}
+	if !awake {
 		return
 	}
 	for _, o := range live {
@@ -741,23 +753,30 @@ func (e *Executor) dropRegistration(r *server.Registration) {
 }
 
 // Wait returns a terminal operation or its current stored state with ctx.Err().
+// When the store fails it returns that error with the state it read last, which
+// is empty if it read none.
 // Cancelling a wait never cancels the operation or its delivery.
 func (e *Executor) Wait(ctx context.Context, tenant, id string) (Operation, error) {
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
+	var last Operation
 	for {
 		if _, err := e.expire(tenant, id); err != nil {
-			return Operation{}, err
+			return last, err
 		}
 		o, err := e.st.Get(context.Background(), tenant, id)
-		if err != nil || o.Status != Queued && o.Status != Sent {
-			return o, err
+		if err != nil {
+			return last, err
 		}
+		if o.Status != Queued && o.Status != Sent {
+			return o, nil
+		}
+		last = o
 		select {
 		case <-ctx.Done():
 			o, err = e.st.Get(context.Background(), tenant, id)
 			if err != nil {
-				return o, err
+				return last, err
 			}
 			return o, ctx.Err()
 		case <-tick.C:

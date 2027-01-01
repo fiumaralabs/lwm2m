@@ -25,6 +25,8 @@ type operationReply struct {
 	status int
 	at     time.Time
 	done   chan struct{}
+	failed bool   // Not an outcome, so a retry runs again.
+	id     string // The operation of a create; a retry must not add another.
 }
 
 func (w *operationReply) Header() http.Header         { return w.header }
@@ -51,14 +53,31 @@ func (o Options) operationHandler() http.Handler {
 			}
 		}
 		reply, exists := replies[k]
-		if !exists {
-			reply = &operationReply{header: make(http.Header), at: time.Now(), done: make(chan struct{})}
+		if !exists || reply.failed {
+			next := &operationReply{header: make(http.Header), at: time.Now(), done: make(chan struct{})}
+			if exists {
+				next.id = reply.id
+			}
+			reply, exists = next, false
 			replies[k] = reply
 		}
 		mu.Unlock()
 		if !exists {
-			o.serveOperations(reply, r)
-			close(reply.done)
+			func() {
+				finished := false
+				defer func() {
+					if !finished { // A store panicked. Others may wait for this reply.
+						reply.header, reply.body = make(http.Header), bytes.Buffer{}
+						WriteProblem(reply, 500, "internal_error", "Cannot process operation")
+					}
+					mu.Lock()
+					reply.failed = reply.status >= 500
+					mu.Unlock()
+					close(reply.done)
+				}()
+				o.serveOperations(reply, r)
+				finished = true
+			}()
 		}
 		select {
 		case <-r.Context().Done():
@@ -107,7 +126,7 @@ func (o Options) serveOperations(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err = o.Devices.Get(tenant, ep); err != nil {
-			if !errors.Is(err, store.ErrDeviceNotFound) && r.Method == "GET" && r.URL.Query().Get("selector") != "" {
+			if !errors.Is(err, store.ErrDeviceNotFound) {
 				operationError(w, err)
 			} else {
 				WriteProblem(w, 404, "device_not_found", "Device not found")
@@ -174,7 +193,21 @@ func (o Options) serveOperations(w http.ResponseWriter, r *http.Request) {
 			op.WhenOffline = input.WhenOffline
 		}
 		op.Prefix, op.Format, op.Accept = input.Prefix, input.Format, input.Accept
-		op, err = o.submitOperation(r.Context(), tenant, op)
+		err = store.ErrNotFound
+		if reply, ok := w.(*operationReply); ok {
+			if reply.id == "" {
+				reply.id = op.ID
+			} else { // An attempt that failed can have created it.
+				op.ID = reply.id
+				var created operations.Operation
+				if created, err = o.Operations.Get(r.Context(), tenant, op.ID); err == nil {
+					op = created
+				}
+			}
+		}
+		if errors.Is(err, store.ErrNotFound) {
+			op, err = o.submitOperation(r.Context(), tenant, op)
+		}
 		if errors.Is(err, errOperationLimit) {
 			w.Header().Set("Retry-After", "60")
 			WriteProblem(w, 429, "limit_exceeded", "Operation limit exceeded")
@@ -230,10 +263,14 @@ func (o Options) serveOperations(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 405, "method_not_allowed", "Expected GET or DELETE")
 	}
 }
+
+// waitOperation returns op as last known: when the store fails during the wait,
+// that is how the wait saw it last, or else op itself.
 func (o Options) waitOperation(r *http.Request, op operations.Operation, seconds int) operations.Operation {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(seconds)*time.Second)
 	defer cancel()
-	if got, err := o.Executor.Wait(ctx, TenantFrom(r.Context()), op.ID); err == nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+	// The error does not tell a store timeout from the end of the wait.
+	if got, _ := o.Executor.Wait(ctx, TenantFrom(r.Context()), op.ID); got.ID != "" {
 		return got
 	}
 	return op

@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Go API, for transport bindings: `Server.ObservationIdentity` returns the identity of the client that an observation was started on, and `Identity.SameSecurity` reports whether a peer may notify for that client (#998).
 - A limit on peers without a registration, per CoAP listener on UDP and DTLS: 100,000 by default, `-max-unregistered-peers` in `lwm2md`, `coap.WithMaxUnregisteredPeers` in Go. Before, requests from many (forged) addresses could take memory without limit. At the limit the longest idle one is closed to admit a new one; registered devices do not count and are never closed for it. The Bootstrap-Server and the firmware server keep at most 10,000 addresses per plain UDP listener (`MaxPeers` in Go). See `doc/config.md` (#997).
 - A setting for how many Registers can be in the admission service, `Authorize` or the registration store at the same time: `-max-concurrent-admissions` in `lwm2md`, `Config.MaxConcurrentAdmissions` in Go. The default is 64, which was the fixed limit before. Further Registers wait, and get 5.03 after 60 s; before, they waited without a limit. See `doc/config.md` (#1010).
+- Go API: `Server.AwakeChecked` is `Awake` with the error of a registration store that fails (#1031).
 - Go API, for transport bindings: a `server.Peer` that implements `RegistrationPeer` is told when `Server.Registered` changes for it (#997).
 
 ### Changed
@@ -30,6 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - When PostgreSQL connections died silently (a failover, or a firewall that drops them), credential lookups and registrations waited for many minutes. Every wait for PostgreSQL now ends after 10 s, set with `-postgres-call-timeout`; the device or API client gets an error and can retry, and lost connections are replaced (#1031).
 - Device creates with an `Idempotency-Key` that never sent their body blocked those of all tenants. The body is now read before the store is used. Credential writes no longer lock the tenant's devices while they wait for their body (#1030).
 - A device create with an `Idempotency-Key` answers 500 when the store fails, not an empty 200 (#1032).
+- A 5xx answer to a create with an `Idempotency-Key` is no longer kept for 24 h, so a retry with the same key runs again and can succeed. This applies to devices, operations and trust anchors, with every store. A retried operation create never adds a second operation (#1031).
+- `?wait=N` on an operation returns the operation as last known when the store fails during the wait (#1031).
+- An operation for a connected device is sent once the registration store answers again. After a failed lookup it stayed `queued` until the device's next message, or was dropped with `whenOffline: reject` (#1031).
+- Creating or listing a device's operations answers 500, not 404 `device_not_found`, when the store cannot look up the device (#1031).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

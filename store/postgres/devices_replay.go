@@ -15,7 +15,8 @@ import (
 
 func (*Devices) AtomicDeviceReplaySupported() {}
 
-// ReplayDeviceCreate serializes a tenant/key across PostgreSQL connections and processes.
+// ReplayDeviceCreate serializes a tenant/key across PostgreSQL connections and
+// processes. It retains the first response below 500.
 func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, run func() (int, http.Header, []byte)) (int, http.Header, []byte, error) {
 	// The transaction holds only an advisory lock, not the device transaction.
 	// JSON encodes the pair unambiguously before hashing.
@@ -67,6 +68,9 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, nil, nil, err
+	}
+	if status >= http.StatusInternalServerError {
+		return status, header, body, nil // Not an outcome: a retry runs again.
 	}
 	if err = writeReplay(persistCtx, tx, tenant, key, status, header, body); err != nil {
 		return 0, nil, nil, err

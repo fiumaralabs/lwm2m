@@ -140,9 +140,19 @@ func (e *Executor) update(ctx context.Context, o Operation, from Status, c Chang
 }
 
 // One delayed retry per device prevents hot loops during store outages.
-func (e *Executor) retryLocked(k deviceKey) {
+func (e *Executor) retryLocked(k deviceKey) { e.retryAfterLocked(k, 50*time.Millisecond) }
+
+// retryLookupLocked handles a failed registration lookup: the device can be
+// connected, so nothing else may come to send its operations. The delay leaves
+// the executor to others, because a lookup that times out holds e.mu.
+func (e *Executor) retryLookupLocked(k deviceKey, err error) {
+	e.logger.Error("registration lookup failed", "tenant", k.tenant, "device", k.device, "error", err)
+	e.retryAfterLocked(k, time.Second)
+}
+
+func (e *Executor) retryAfterLocked(k deviceKey, delay time.Duration) {
 	if e.closed || e.retries[k] != nil {
 		return
 	}
-	e.retries[k] = time.AfterFunc(50*time.Millisecond, func() { e.mu.Lock(); defer e.mu.Unlock(); delete(e.retries, k); e.kickLocked(k) })
+	e.retries[k] = time.AfterFunc(delay, func() { e.mu.Lock(); defer e.mu.Unlock(); delete(e.retries, k); e.kickLocked(k) })
 }
