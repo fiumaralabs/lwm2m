@@ -1,7 +1,7 @@
 # Design: lean UDP transport for plain CoAP
 
 Status: approved for building ([#976](https://github.com/fiumaralabs/lwm2m/issues/976), decisions in [§8](#8-decisions)). The transport itself is not implemented yet. Phase 1, the tests, is merged; phase 2 starts from this text.
-Code references are to `546bb8d`, go-coap v3.10.0 and pion/dtls v4.0.4, unless a line says otherwise. What is said about #1006 to #1029 refers to `ec450d8`. The benchmarks ran on `640c091`, one commit earlier.
+Code references are to `546bb8d`, go-coap v3.10.0 and pion/dtls v4.0.4, unless a line says otherwise. What is said about #1006 to #1034 refers to `b14717e`. The benchmarks ran on `640c091`, one commit earlier.
 
 ## Recommendation
 
@@ -34,7 +34,8 @@ What this does not do: it gives **DTLS fleets nothing**. DTLS load has not been 
 | #1006, #1009, #1021 (issues #1005, #998, #997) | The current path has the rules this design asked for: OSCORE devices count as registered, a token is valid only with the security of its observation, and peers without a registration are capped |
 | #1018 (issue #1010) | One registration lock per endpoint, and at most 64 Registers at once in the admission service or the store. The worker shares follow that limit (§2.5) |
 | #1029 | At most 20 PostgreSQL connections, so that many store calls run at once, whatever the number of workers (§2.5) |
-| #1013 to #1017 | The phase 1 tests. They found #1008, #1010, #1011 and #1012. §4.3 lists which of them gate phase 2 |
+| #1013 to #1017, #1034 | The phase 1 tests. They found #1008, #1010, #1011 and #1012. §4.3 lists which of them gate phase 2 |
+| [Review of #1035](https://github.com/fiumaralabs/lwm2m/pull/1035#issuecomment-8283557995) | At most one worker per endpoint name, so that Registers for one name cannot stop the others (§2.5) |
 
 ## 1. What the current path does
 
@@ -143,7 +144,7 @@ Messages use go-coap's `message.Message` and its UDP coder, which the OSCORE lay
 
 - **Key:** remote address and port, plus the local address when the socket is bound to a wildcard, plus the interface for link-local addresses. `udpKey` does the same today. IPv4-mapped IPv6 addresses are normalised once, on read.
 - **Shards:** 64 maps, each with its own mutex, chosen by a hash of the key. The prototype used the port number, which is uneven when ports are not random.
-- **Lock order:** shard, then peer. Never call the core, a store or a socket with either held. The prototype calls `Registered` under the shard lock.
+- **Lock order:** shard, then peer, then the work queue (§2.5). Never call the core, a store or a socket with either held. The prototype calls `Registered` under the shard lock.
 - **Peer contents:** address, cached identity, dedup entries, message ID counter, pending exchanges, inbound queue. Exchange state is allocated on the first downlink, so a device that only sends Updates stays small.
 - **Identity:** `server.Peer` values are compared by the core, so a peer is one pointer for its lifetime.
 
@@ -201,6 +202,7 @@ The alternative, core on the reader, is what the prototype measured. The hand-of
 |---|---|---|
 | Messages queued per peer | 16 | Drop the datagram |
 | Messages queued in total | 8,192, of which new traffic may use 4,096, and Registers 2,048 of those | Drop the datagram |
+| Registers per endpoint name; Updates and De-registers per location | 1 on a worker and 4 waiting | Drop the datagram, see below |
 | Workers | 256, of which new traffic may use 192, and Registers 64 of those | Queue |
 | Stored replies per peer | 32, and 4 KiB | Drop the oldest finished reply, keep its message ID (§2.6) |
 | Memory for dedup, all peers | 256 MiB, of which unregistered peers may use 64 MiB | Drop stored replies; if the message IDs alone do not fit, the datagram (§2.6) |
@@ -221,9 +223,25 @@ A protected request has an encrypted path. From an unregistered peer it counts a
 
 **The admission limit (#1018).** The core lets `-max-concurrent-admissions` Registers, 64 by default and over all bindings together, into `Authorize` and the store. Others wait inside `HandleUplink`, which on the lean path would hold a worker for up to 60 s. So:
 
-- **The workers for Registers are as many as that setting**, not a constant. With N for the setting, the pool has N + 192 workers and new traffic may use N + 128; the table shows N = 64. Otherwise raising the setting would have no effect on the lean path. Registers then wait in the queue. One holds a worker while it waits only if other bindings have taken the slots, or if another request for the same endpoint is being handled. Many Registers for one endpoint can therefore delay other Registers, but not established traffic.
-- **The 60 s count from the datagram's arrival.** The core counts from the call, so time in the queue would come on top, and the 5.03 could come after the 93 s in which a device gives up. So phase 2 needs a small core change: the adapter sets `Message.Received` for Registers too, and the core counts from that and answers 5.03 at once when the time has passed.
+- **The workers for Registers are as many as that setting**, not a constant. With N for the setting, the pool has N + 192 workers and new traffic may use N + 128; the table shows N = 64. Otherwise raising the setting would have no effect on the lean path. Registers then wait in the queue. One holds a worker while it waits only if other bindings have taken the slots, or if another request for the same endpoint is being handled; the next rule keeps that to one worker per name.
+- **The 60 s count from the datagram's arrival.** The core counts from the call, so time in the queue would come on top, and the 5.03 could come after the 93 s in which a device gives up. So phase 2 needs a small core change: the adapter sets `Message.Received` for Registers too, and the core counts from that. The clock is `time.Now`, which `acquireAdmission` uses, not `Config.Now`, which notifications keep. The core checks the time after the replay lookup, so that a repeated Register still gets its 2.01, and before it takes a free slot. If the 60 s have passed, it answers 5.03 and the Register has no effect.
 - **The lock is per endpoint.** A Register waits only for a Register, Update or De-register of the same endpoint, and the other way round. Before #1018, 64 shared locks would have let slow Registers block established workers too, whatever the classes.
+
+**One endpoint name, one worker.** Registers for one name run one at a time anyway, because of that lock. If each waited for it on a worker, 64 of them would stop all other devices from registering. In the review's model of a plain queue (1,000 Registers/s for one name from many addresses, 5 ms per commit), 0 of 20 other devices registered before the flood ended [probe]. So they wait in the queue, without a worker:
+
+- **A line per name.** The reader takes the name from `ep`, without a store. A Register joins the line of its name when it is the first message in its peer's queue. The first in line gets the name's **turn** together with a worker, and keeps both until it is done. Names with a Register waiting take turns, so a busy name goes to the back after each one. A line exists only while it is in use. A Register without `ep` needs no line: the core refuses it before the lock.
+- **At most 4 wait per name** [estimate], counted from arrival. A device has one Register outstanding; the rest is room for a restart or a new address.
+- **The excess is dropped without an answer**, and counted on `/metrics`. A 5.03 would end the exchange, so that a retransmission gets the same 5.03, and it would need an entry and a stored reply for each message of a flood, sent to addresses that may be forged. After a drop the device sends the same message again, up to 4 times within 45 s, and that is treated as new.
+- **Duplicates come first (§2.6).** A copy of a Register that waits or runs is found by its message ID and takes no second place.
+- **Order: turn, worker, endpoint lock, admission slot.** Each is taken only by a Register that has the ones before it, so there is no deadlock, and a name has at most one slot. If another binding holds the lock or the slots, one worker per name waits, not more.
+
+One name therefore takes at most 1 of the 64 workers and 4 of the 2,048 places. Another device waits for a free worker as if the busy name were one ordinary device. In the same model with this rule, all 20 registered within 7 ms, also when the busy name's commit took 3 s [probe, `b14717e`, macOS]. With `-max-concurrent-admissions 1` there is one worker, and each other Register can have one of the busy name before it.
+
+What remains: during such a flood the device with that name may not get a place. On NoSec the sender could replace its registration anyway. A flood over many names is not stopped by this rule: at 5 ms per commit it takes about 12,800 Registers/s to keep 64 workers busy.
+
+**Updates and De-registers** wait for the same lock, before the core checks who sent them. While a Register for an endpoint hung, 128 Updates for its location from other addresses all waited [probe]; on the lean path they would hold all workers of the other new traffic. So they follow the same rule in their own class, from any peer, with the location as the name.
+
+**Protected requests from unregistered peers** (phase 4) use the key ID in the OSCORE option as the name, which the reader can see. The excess must be dropped before decryption: after it the sequence number is used, and a retransmission would be a replay.
 
 **After a restart every device is new traffic.** Registrations come back from SQLite or PostgreSQL, but `Registered` is false for each peer until its first Register or Update has been stored. That is why other new traffic has a limit of its own: an Update from a returning device needs no admission, and must not queue behind Registers that wait for it. A spoofed Update can use the same workers, but only for the lookup that finds no registration.
 
@@ -263,17 +281,17 @@ A second effect remains possible in three cases, all as today: after a restart, 
 
 An entry is the message ID, its expiry, and a state: in progress, finished with a stored reply, or finished without one. **An entry in progress does not expire**, however long its handler runs; if the 247 s have passed by then, it goes when the handler is done. A peer has at most 17 of them (16 queued, one running), and they are kept apart from the bitmaps described below, which forget by age.
 
-**A new message.** Under the peer's lock, in this order:
+**A message arrives.** The reader first reserves memory for an entry, before it takes the peer's lock. Then, under that lock, in this order:
 
-1. Reserve a place in the peer's queue, a place in the total queue, and memory for the entry.
-2. If any of these fails: release the others, **record nothing** and drop the datagram. A retransmission is then a new message.
+1. Look up the message ID. A duplicate is answered as below, also if there was no memory. It gives the memory back and counts towards no limit.
+2. Reserve a place in the peer's queue, one in the total queue, and for a Register, Update or De-register one in its line (§2.5). If any of these or the memory fails: release the others, **record nothing** and drop the datagram. A retransmission is then a new message.
 3. Otherwise add the entry as "in progress" and queue the message, in the same critical section. Nothing after this point can drop it.
 
 **A notification: reserve, then note, then acknowledge.** `NoteNotification` leaves a trace in the core. If a large notification were noted and then dropped on a full queue, its retransmission would be "not newer": acknowledged, ignored, and the value lost. So step 3 only marks it and keeps its place. Then, without the lock:
 
 1. Call `NoteNotification`.
 2. Small: queue it in its place. The worker stores it, and the ACK follows.
-3. Large: acknowledge it, mark it finished, and give back its place in the peer's queue. If it is the newest, its transfer keeps the place in the total queue until a worker has delivered the whole (§2.8). It cannot keep one of the peer's 16, because a device may have more observations than that (`TestLargeNotificationsOfManyObservations` has 20).
+3. Large: acknowledge it, mark it finished, and give back its place in the peer's queue. If it is the newest, its transfer keeps a place until a worker has delivered the whole (§2.8). That must not be one of the 8,192: 50,000 devices with one large notification per minute and 10 s per transfer would need about 8,300 [estimate], and Updates would be dropped while workers are idle. **Transfers need a limit of their own before phase 4 starts** (§6). It cannot keep one of the peer's 16, because a device may have more observations than that (`TestLargeNotificationsOfManyObservations` has 20).
 
 **A duplicate:**
 
@@ -285,6 +303,8 @@ An entry is the message ID, its expiry, and a state: in progress, finished with 
 | Finished, reply dropped, was a request | None, and a counter. An Empty ACK would promise a separate response that never comes |
 
 **A repeated NON request also gets the stored reply**, as with go-coap. This is deliberate: RFC 7252 §4.5 says a server SHOULD ignore it silently, but the first reply may have been lost, and both paths should behave the same. The tests accept either.
+
+**No reply to a repeated CON request whose reply was dropped** is deliberate too. RFC 7252 §4.5 says each copy SHOULD be acknowledged, but the original answer is gone, and by then the device has normally moved on.
 
 If a notification could not be stored, remove the entry and send nothing, so the retry is processed (`TestNotifyFailureDoesNotCacheACK`).
 
@@ -304,7 +324,7 @@ This runs **before** Block1 reassembly. CON and NON have the same 247 s, as in g
 
 This assumes about 100 bytes per small reply, including overhead. At 10,000 devices with one Update per 60 s, the memory gate's load, it is about 5 MB.
 
-**When the memory is full, stored replies go first**, the oldest before the others. A message is refused only if the IDs alone do not fit. Unregistered peers follow the same rule within their 64 MiB. A reader reserves memory before it takes the peer's lock, and frees replies one shard at a time, so it never holds the locks of two peers.
+**When the memory is full, stored replies go first**, the oldest within a shard before the others. A message is refused only if the IDs alone do not fit. Unregistered peers follow the same rule within their 64 MiB. A reader reserves memory before it takes the peer's lock, and frees replies one shard at a time, so it never holds the locks of two peers.
 
 - **Why:** a refusal lasts. IDs expire after 216-247 s, but a device gives up after at most 93 s, so its Update is lost, not delayed. A dropped reply only costs something if the device still waits for it.
 - **How much it helps [estimate]:** at one message per 6 s, replies are about 90% of the memory. 256 MiB is full at about 13,000 messages/s with replies, and at about 135,000 with IDs alone.
@@ -372,6 +392,8 @@ Dropping the protected notification does not save the observation: when the devi
 | Notification with Block2 and more to follow (phase 3) | Acknowledged, logged, not delivered |
 | Request to a device with a body above one block (phase 3) | Fails before anything is sent |
 
+The daemon logs this at start too. A device whose Register needs Block1 cannot register on `lean` before phase 4: according to the review of #1035, Zephyr, Wakaama, Anjay and Leshan all treat the 4.02 as a failed registration [code].
+
 ### 2.9 Shutdown
 
 In this order:
@@ -422,7 +444,7 @@ More than 60 test files create a CoAP binding themselves. Instead of editing the
 - **Set the tag with `GOFLAGS=-tags=leanudp`, not `go test -tags`.** Many daemon tests build `lwm2md` with `go build`, and only the environment variable reaches that build.
 - An explicit `-tags` replaces the one in `GOFLAGS`, so the peers build needs `-tags interop,leanudp`.
 - One test asserts which transport `ListenUDP` uses under the tag, so a wrong setup cannot pass on go-coap unnoticed.
-- Tests of go-coap internals get `//go:build !leanudp` and a lean counterpart: `TestUDPAdmission` constructs `udpListener` directly, and `TestGoroutinesPerDevice` and `TestOSCOREPeerForgottenOnClose` close go-coap connections. The phase 1 tests use two things inside the transport, `openPeers` and `held.idle`, and those in `peerlimit_test.go` also look at go-coap connections (`transportConn`). The lean path needs its own version of these helpers.
+- Tests of go-coap internals get `//go:build !leanudp` and a lean counterpart: `TestUDPAdmission` constructs `udpListener` directly, and `TestGoroutinesPerDevice` and `TestOSCOREPeerForgottenOnClose` close go-coap connections. The phase 1 tests use two things inside the transport, `openPeers` and `held.idle`, and those in `peerlimit_test.go` and `idle_registered_test.go` also use go-coap connections (`transportConn`, `idleCheck`). The lean path needs its own version of these helpers.
 - There are no expected failures: a conformance test must pass on both paths.
 
 | CI job | Change | Runs |
@@ -437,8 +459,8 @@ The scope of `test-lean` grows with the plan:
 
 | Phase | Scope |
 |---|---|
-| 2 | `./internal/coapudp`, and a `-run` list: the [phase 2 gate](#phase-2-gate-tests) in `./transport/coap`, and the request-path tests in `./server` |
-| 3 | Those two packages whole, with a `-skip` list for block-wise and OSCORE. The refusals stay in |
+| 2 | `./internal/coapudp`, and a `-run` list: the [phase 2 gate](#phase-2-gate-tests) in `./transport/coap`, and the [request-path tests](#phase-2-gate-tests) in `./server` |
+| 3 | Those two packages whole, with a `-skip` list for block-wise and OSCORE. The refusals stay in. A second step without `-race` runs `TestMoreClientsThanDefaultConnectionLimit/udp` |
 | 4 and later | `./...`, no skip list. `test-lean` becomes a required check |
 
 The lean entries of the two interop workflows start in phase 4 as well: before that, the clients need features the lean path does not have yet.
@@ -457,16 +479,16 @@ What the interop suites cover: **25 of the 33 peers tests** use plain CoAP (7 Wa
 | Flood and overload | `TestLargeNotificationFlood`, `TestFullPeerQueueDoesNotBlockOthers`, UDP | Yes |
 | NAT rebind and unknown addresses, C4 (`udp_rebind_test.go`) | `TestNotificationAfterRebind`, `TestOSCORENotificationAfterRebind`, `TestUnknownAddressCannotNotify`, `TestReplySourceAddress` (Linux for 127.0.0.2), `TestLargeUDPDatagram` | Yes |
 | The admission table | `TestUDPAdmission` | Its table, not its code |
-| More than 4,096 devices | `TestMoreClientsThanDefaultConnectionLimit` | Yes, but skipped with `-race`, so CI does not run it |
+| More than 4,096 devices | `TestMoreClientsThanDefaultConnectionLimit` | Yes, but skipped with `-race`, so CI does not run it today. `test-lean` will, from phase 3 |
 | Cancelled requests | `TestCancelledRequestKeepsConnection` (DTLS, TCP, TLS), `TestSupersededTransferKeepsDTLSSession` | No plain UDP case |
 | Failed store: no ACK (older) | `TestNotifyFailureDoesNotCacheACK` | Yes |
 | Plain requests for an OSCORE endpoint (older) | `TestOSCOREErrors` (its last part), `TestOSCOREInvalidStoredContextRejectsPlainRegister`, `TestOSCOREFailedLookupAnswersUnavailable` | The last two from phase 2, the first from phase 4 |
 | Block-wise without loss (older) | `TestBlockwise`, `TestRequestTagOnBlockwise`, `TestBlock1Uses512ByteBlocks`, `TestBlock1NewTokenPerBlock`, `TestBlock1BodyCaps`, `TestBlock2ConfiguredSize` | Yes |
 | Separate responses, QM-07 (older) | `TestSeparateResponses` in `server` | Yes |
 
-**What phase 1 added** (#1013 to #1017), with the tests of the fixes (#1006, #1009, #1021). All are in `transport/coap` and pass on the current path, except the five [skipped ones](#skipped-tests). The fault tests use `udpProxy.inject`, which loses, duplicates and delays datagrams and prints its seed on failure.
+**What phase 1 added** (#1013 to #1017), with the tests of the fixes (#1006, #1009, #1021). All are in `transport/coap` and pass on the current path, except the four [skipped ones](#skipped-tests). The fault tests use `udpProxy.inject`, which loses, duplicates and delays datagrams and prints its seed on failure.
 
-Phase 2 has no requests to devices, so a test that reads from a device cannot gate it. Which ones do was checked by running them with such requests switched off on plain UDP [probe, `ec450d8`, macOS]; for `TestOneDeviceOnTwoServerAddresses` (Linux only) and `TestSilentDeviceTimesOut` it was read from the code.
+Phase 2 has no requests to devices, so a test that reads from a device cannot gate it. Which ones do was checked by running them with such requests switched off on plain UDP [probe, `ec450d8`, macOS]; for `TestOneDeviceOnTwoServerAddresses` (Linux only) and `TestSilentDeviceTimesOut` it was read from the code. The tests in `./server` were checked the same way on `b14717e`.
 
 #### Phase 2 gate: tests
 
@@ -478,6 +500,7 @@ These must pass on the lean path, with `-race` and on Linux, before phase 3 star
 | Messages and addresses (`udp_peers_test.go`, `udp_rebind_test.go`, `rfc_conformance_test.go`) | `TestPingGetsReset`, `TestMulticastRequestIsIgnored`, `TestLargeUDPDatagram`, `TestNoConnectionLimit`, `TestDTLSTokenTakesNoUDPConnection`; `TestBroadcastRequestIsIgnored`, without its skip | `TestFirstDatagramFromAddress`, `TestMalformedCONGetsReset`, `TestMalformedDatagramKeepsPeer`, `TestIdleUDPPeers`, `TestOneDeviceOnTwoServerAddresses`, `TestReplySourceAddress` |
 | Cap (`peerlimit_test.go`) | `TestPeerLimitCountsUnfinishedRegisters`, `TestPeerLimitTwoEndpointsOnOneAddress`, `TestPeerLimitAfterDeregister` | `TestRegisterFromManyAddresses`, `TestPeerLimitSparesBusyPeers`, `TestAddressSpray` (its NoSec part) |
 | Overload and shutdown (`udp_overload_test.go`) | `TestBusyDevicesDoNotSlowOthers` | `TestSlowLookupsDoNotBlockRegisteredDevices`, `TestSlowAdmissionDoesNotBlockRegisteredDevices`, `TestUDPShutdownUnderLoad` |
+| Request path in `./server` | `TestRegisterRejectsBadParameters`, `TestRegisterVersions`, `TestUpdate`, `TestNoSecAddressChange`, `TestRegisterForbidden`, `TestProfileIDs`, `TestSpecExampleFlow`, `TestRevokedPeerRegisterAndUpdateForbidden`, `TestImplicitDeregistration`, `TestRegisterBurstAndURNs`, `TestSend`, `TestRegisterContextAcrossMessageIDs`, `TestStoreOutageAnswersUnavailable`, `TestSecurityOutageAnswersUnavailable`, `TestRegisteredCountsRegistrations`, `TestReplacedSessionIsNotRegistered`, `TestUpdateMovesSession` | `TestRegisterAllParameters`, `TestReRegisterReplaces`, `TestLifetimeExpiry`, `TestDeregister` |
 | OSCORE endpoints refused | `TestPlainRequestsForOSCOREEndpoint`, `TestOSCOREInvalidStoredContextRejectsPlainRegister`, `TestOSCOREFailedLookupAnswersUnavailable` | |
 
 The first PR of phase 2 does the moves of the last column, as a tests-only change that passes on go-coap. The full tests then gate phase 3. Also in the phase 2 gate: the lean counterparts of `TestUDPAdmission` and `TestGoroutinesPerDevice`, and the phase 2 tests in the list "only for the lean path" below.
@@ -486,14 +509,13 @@ The first PR of phase 2 does the moves of the last column, as a tests-only chang
 
 | Phase | Tests |
 |---|---|
-| 3 | The full tests of the last column above, except the OSCORE part of `TestAddressSpray`. `TestSeparateResponseOrder`, `TestNotificationBeforeObserveResponse`, `TestSilentDeviceTimesOut`, `TestOneRequestInFlight`, `TestCancelledReadFreesDevice`, `TestNotificationsOverLossyNetwork`, `TestRebindDuringRequest/read` (its queued Write is block-wise, so it needs a small one), `TestRequestRetransmissionBacksOff`, `TestResetFailsRequest`, `TestFullPeerQueueDoesNotBlockOthers`, `TestNotifyFailureDoesNotCacheACK`, `TestNotificationAfterRebind`, `TestUnknownAddressCannotNotify`, `TestNotificationNeedsSecurityOfObservation`, `TestMoreClientsThanDefaultConnectionLimit` |
+| 3 | The full tests of the last column above, except the OSCORE part of `TestAddressSpray`. `TestSeparateResponseOrder`, `TestNotificationBeforeObserveResponse`, `TestSilentDeviceTimesOut`, `TestOneRequestInFlight`, `TestCancelledReadFreesDevice`, `TestNotificationsOverLossyNetwork`, `TestRebindDuringRequest/read` (its queued Write is block-wise, so it needs a small one), `TestRequestRetransmissionBacksOff`, `TestResetFailsRequest`, `TestFullPeerQueueDoesNotBlockOthers`, `TestNotifyFailureDoesNotCacheACK`, `TestNotificationAfterRebind`, `TestUnknownAddressCannotNotify`, `TestNotificationNeedsSecurityOfObservation`, `TestIdleDeviceReachableForLifetime` (NoSec), `TestMoreClientsThanDefaultConnectionLimit` |
 | 4 | `TestCompositeReadWithLongPathList`, `TestBlock1SmallerBlocks`, `TestReadETagChange`, `TestBlock1FromDeviceLosesEachBlock`, `TestBlock1ToDeviceLosesEachBlock`, `TestBlock2FromDeviceLosesEachBlock`, `TestRebindDuringRequest`, `TestRetransmittedFinalBlock1`, `TestAddressSprayWithBlock1`, the large notifications, and everything with OSCORE |
 
 #### Skipped tests
 
 | Test | Waits for | On the lean path |
 |---|---|---|
-| `TestSlowAdmissionDoesNotBlockRegisteredDevices` | Nothing: #1010 is fixed by #1018, and #1034 (open) removes the skip. Merge that before phase 2 | Phase 2 gate |
 | `TestBroadcastRequestIsIgnored` | #1012 | Phase 2 gate, on Linux |
 | `TestSeparateResponseWithoutACK`, `TestNotificationInsteadOfObserveResponse` | #1008 | Phase 3 gate |
 | `TestBlock1SmallerBlocksAfter413` | #1011 | Phase 4 gate |
@@ -506,6 +528,8 @@ The three open bugs do not hold up phase 2: the lean path has its own code there
 - **Leaks:** the goroutine count is the same at 1,000 and 50,000 peers. Peers, dedup entries and (phase 4) OSCORE entries return to zero after de-registration and expiry.
 - **Timers** (phase 3): the RFC times with a fake clock.
 - **Dedup limits**, with small limits and a fake clock: a dropped reply, the switch to bitmaps and full dedup memory never lead to a second effect. Full memory drops replies before it refuses a message, and a refused message is processed when it is sent again. A request whose handler runs for more than 247 s still has one effect.
+- **One busy name:** `TestBusyNameDoesNotDelayOtherRegisters`, the flood of the #1035 review over real sockets. For 4 s, 1,000 Registers/s for one name from different ports, with 5 ms per commit. In the last 2 s, 20 other devices register. All 20 get a 2.01 to their first transmission, the median within 100 ms and each within 2 s. The same bound holds when the busy name's commit hangs. These parts must also pass on go-coap. Only on the lean path: the busy name never has more than one worker and one slot, or more than 4 waiting; copies of a waiting Register take no place; a dropped one gets its 2.01 when sent again after the flood.
+- **One busy location:** 300 Updates for one location from other addresses, while a Register for that endpoint hangs, do not delay an Update of a device that returns after a restart beyond the same bound.
 - **All workers stuck:** readers still answer pings and duplicates.
 - **After a restart:** with 300 Registers stuck in admission, devices whose registration came from the store can send an Update.
 - **Admission limit:** a Register that waited 60 s, in the queue or in the core, gets 5.03. Raising `-max-concurrent-admissions` raises the number of Registers at once.
@@ -566,7 +590,7 @@ Every phase is several PRs of reviewable size, about 400 lines each. A phase sta
 | **Fixes to the current path** | #997, #998, #1005 and #1010, each in its own PR with its test | **Met**: #1021, #1009, #1006 and #1018 are merged |
 | **2. Request path** | Sockets, peers, dedup, workers, ping and Reset, shutdown, flag, `test-lean`, the refusals of §2.8. Register, Update, De-register, single-datagram Send | **ccx33: registrations/s at 50,000 clients at least Leshan 1.5.0's median.** Same goroutine count at 1k and 50k peers. The [phase 2 tests](#phase-2-gate-tests) pass |
 | **3. Downlink** | Exchanges, timers, Observe | The phase 3 tests of §4.3 pass. Read p99 as in the final gate |
-| **4. Block-wise and OSCORE** | §2.8, at least four PRs: Block1 to devices, Block2 from devices, large notifications, OSCORE | `test-lean` on `./...` clean; peers 33/33 and Zephyr 66/66 on **both** paths |
+| **4. Block-wise and OSCORE** | First, as a prerequisite: a limit of their own for large transfers (§2.6). Then §2.8, at least four PRs: Block1 to devices, Block2 from devices, large notifications, OSCORE | `test-lean` on `./...` clean; peers 33/33 and Zephyr 66/66 on **both** paths |
 | **5. Default** | Full benchmark, 24 h soak with loss, docs; then change the default | The final gate below |
 | **6. Clean-up** | Remove `udplistener.go` and the plain-UDP use of go-coap from `transport/coap` one release later | No open regressions |
 | **DTLS** | Measure PSK registrations, Updates and memory; then choose A or B | Separate design note |
@@ -656,12 +680,12 @@ The benchmark runs every server with default settings. Results measured with `-u
 | We own a CoAP message layer, and its bugs | Conformance and fault tests on both paths, fuzzing, three independent clients, go-coap as fallback |
 | A fix lands on one path only | Same tests on both paths on every PR, in full from phase 4 |
 | A blocked reader stalls thousands of devices | Readers only do lookups in memory and never do a blocking send; flood test |
-| Slow store calls use up the shared workers | Registers take no more workers than the admission limit, and registered devices have a share of their own (§2.5); test with more stuck calls than workers. A store that is slow for everyone still slows everyone |
+| Slow store calls use up the shared workers | Registers take no more workers than the admission limit, one endpoint name takes one, and registered devices have a share of their own (§2.5); test with more stuck calls than workers. A store that is slow for everyone still slows everyone |
 | A duplicate takes effect twice | IDs outlive replies, and no room means no processing (§2.6). Not covered: a restart, a new address, and a peer dropped at the cap |
 | `lean` is switched on before it supports OSCORE | OSCORE endpoints are refused from phase 2 (§2.8) |
 | Pooled buffers leak data between devices | Copy at the core boundary; race tests; overwrite returned buffers in tests |
 | Loopback numbers do not hold on real networks | Soak with loss and delay; no claim beyond the benchmark setup |
-| Spoofed source addresses fill the peer table | Cap on unregistered peers (#1021), which can always drop an idle one (§2.5). Plain CoAP has no address validation, as today |
+| Spoofed source addresses fill the peer table | Cap on unregistered peers (#1021), which drops idle ones (§2.5). Plain CoAP has no address validation, as today |
 | Someone who can read NoSec traffic copies a token and forges a notification | Unchanged from today: they can also forge the source address. OSCORE or DTLS prevents it |
 | Two transports to maintain | Limited to phases 2-6; go-coap stays for DTLS and TCP in any case |
 
@@ -679,4 +703,4 @@ Changed since:
 
 - The target of the stop rule and of the final gate was 78,000 registrations/s. It is now Leshan 1.5.0's median on the same VM on the same day, because the second VM was slower for every server.
 - After the design review: the local CPU gate of phase 2 is gone, because it had no measured baseline. The limits against our own paths use the lower of the go-coap path and v0.1.0. The stop rule also covers a benchmark that stays invalid.
-- After the second review (#1007) and phase 1: Registers have their own worker limit, which follows `-max-concurrent-admissions`, and returning devices no longer share it. Full dedup memory drops replies before messages. The benchmark gates and the stop rule are unchanged.
+- After the second review (#1007) and phase 1: Registers have their own worker limit, which follows `-max-concurrent-admissions`, and returning devices no longer share it. Full dedup memory drops replies before messages. One endpoint name holds at most one worker (review of #1035). The benchmark gates and the stop rule are unchanged.
