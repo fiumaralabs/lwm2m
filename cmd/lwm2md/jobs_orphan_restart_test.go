@@ -7,7 +7,6 @@ import (
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -107,18 +106,8 @@ func TestDaemonRecoversKilledJobDispatch(t *testing.T) {
 	// Keep the initialized connection open across both daemon runs. Opening a
 	// second store while the daemon writes can race SQLite migrations.
 	defer db.Close()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coapAddr := udp.LocalAddr().String()
-	_ = udp.Close()
+	addr := freeTCPAddr(t)
+	coapAddr := freeUDPAddr(t)
 	marker := filepath.Join(dir, "claimed")
 	start := func(pause bool) *exec.Cmd {
 		t.Helper()

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -34,18 +33,8 @@ func TestOnlineBackupRestore(t *testing.T) {
 	if e := os.WriteFile(keys, []byte(fmt.Sprintf("key_backup sha256:%x admin,devices:read,devices:write,operations:write", sha256.Sum256([]byte(token)))), 0600); e != nil {
 		t.Fatal(e)
 	}
-	tcp, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
-	addr := tcp.Addr().String()
-	tcp.Close()
-	udp, e := net.ListenPacket("udp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
-	coap := udp.LocalAddr().String()
-	udp.Close()
+	addr := freeTCPAddr(t)
+	coap := freeUDPAddr(t)
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	start := func(path string) *exec.Cmd {

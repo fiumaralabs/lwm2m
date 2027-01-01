@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -44,18 +43,8 @@ func TestDaemonFirmwareCoAPBlock2(t *testing.T) {
 	}
 	for _, mode := range []string{"memory", "sqlite"} {
 		t.Run(mode, func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			httpAddr := ln.Addr().String()
-			ln.Close()
-			pl, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			coapAddr := pl.LocalAddr().String()
-			pl.Close()
+			httpAddr := freeTCPAddr(t)
+			coapAddr := freeUDPAddr(t)
 			store := "memory"
 			fwdir := fwdir
 			if mode == "memory" {

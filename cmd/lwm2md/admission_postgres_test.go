@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -159,18 +158,8 @@ func TestAdmissionPostgresDaemon(t *testing.T) {
 		return n
 	}
 
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpAddr := tcp.Addr().String()
-	tcp.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coapsAddr := udp.LocalAddr().String()
-	udp.Close()
+	httpAddr := freeTCPAddr(t)
+	coapsAddr := freeUDPAddr(t)
 	httpClient := &http.Client{Timeout: time.Second}
 	defer httpClient.CloseIdleConnections()
 

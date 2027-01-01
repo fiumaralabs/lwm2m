@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -77,12 +76,7 @@ func TestDaemonAdvertisedInfo(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := ln.Addr().String()
-			ln.Close()
+			addr := freeTCPAddr(t)
 			args := []string{"-http=" + addr, "-api-keys=" + keys, "-bs-coap=", "-bs-coaps=", "-bs-http="}
 			args = append(args, tc.args...)
 			cmd := exec.Command(bin, args...)

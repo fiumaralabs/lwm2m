@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -38,23 +37,6 @@ func TestMigrateInstallation(t *testing.T) {
 	}
 	if err := os.WriteFile(filepath.Join(target, "keys"), copiedKeys, 0600); err != nil {
 		t.Fatal(err)
-	}
-	address := func(network string) string {
-		t.Helper()
-		if network == "tcp" {
-			l, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer l.Close()
-			return l.Addr().String()
-		}
-		l, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer l.Close()
-		return l.LocalAddr().String()
 	}
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
@@ -108,9 +90,9 @@ func TestMigrateInstallation(t *testing.T) {
 		}
 		return b
 	}
-	oldHTTP, newHTTP := address("tcp"), address("tcp")
-	oldCoAP, newCoAP := address("udp"), address("udp")
-	oldCoAPS, newCoAPS := address("udp"), address("udp")
+	oldHTTP, newHTTP := freeTCPAddr(t), freeTCPAddr(t)
+	oldCoAP, newCoAP := freeUDPAddr(t), freeUDPAddr(t)
+	oldCoAPS, newCoAPS := freeUDPAddr(t), freeUDPAddr(t)
 	if oldHTTP == newHTTP || oldCoAP == newCoAP || oldCoAPS == newCoAPS || oldCoAP == oldCoAPS || newCoAP == newCoAPS {
 		t.Fatal("duplicate ephemeral listener addresses")
 	}
