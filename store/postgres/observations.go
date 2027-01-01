@@ -8,7 +8,7 @@ import (
 )
 
 // Observations shares its owning DB's connection pool.
-type Observations struct{ db *sql.DB }
+type Observations struct{ db *pool }
 
 var _ store.Observations = (*Observations)(nil)
 

@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/fiumaralabs/lwm2m/store"
 )
 
 type credential struct {
@@ -43,10 +45,23 @@ func authenticate(keys Keys, validator *JWTValidator, next http.Handler) http.Ha
 			token := headers[0][7:]
 			parts := strings.SplitN(strings.TrimPrefix(token, "lwm_"), "_", 2)
 			if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+				unavailable := func(err error) bool { // Not a wrong key: the client can retry.
+					if err == nil || errors.Is(err, store.ErrAPIKeyNotFound) {
+						return false
+					}
+					WriteProblem(w, 503, "unavailable", "Cannot check credentials")
+					return true
+				}
 				key, err := state.Get(parts[0])
+				if unavailable(err) {
+					return
+				}
 				hash := sha256.Sum256([]byte(token))
 				if subtle.ConstantTimeCompare(hash[:], key.Hash[:]) == 1 && err == nil && (key.ExpiresAt == nil || time.Now().Before(*key.ExpiresAt)) {
 					if err := state.Touch(parts[0], time.Now().UTC()); err != nil {
+						if unavailable(err) {
+							return
+						}
 						WriteProblem(w, 401, "unauthorized", "Invalid or missing credentials")
 						return
 					}

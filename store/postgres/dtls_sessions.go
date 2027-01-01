@@ -9,7 +9,7 @@ import (
 )
 
 // DTLSSessions stores unencrypted session secrets. Protect the database and backups.
-type DTLSSessions struct{ db *sql.DB }
+type DTLSSessions struct{ db *pool }
 
 var _ store.DTLSSessionStore = (*DTLSSessions)(nil)
 var _ store.BoundDTLSSessionStore = (*DTLSSessions)(nil)

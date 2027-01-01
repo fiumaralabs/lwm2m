@@ -12,7 +12,7 @@ import (
 
 // Webhooks shares the owning DB's connection pool.
 type Webhooks struct {
-	db  *sql.DB
+	db  *pool
 	Now func() time.Time
 }
 
@@ -44,7 +44,7 @@ func decodeWebhook(b []byte) (store.Webhook, error) {
 	v.PreviousSecrets = e.PreviousSecrets
 	return v, err
 }
-func readWebhook(row *sql.Row) (store.Webhook, error) {
+func readWebhook(row *poolRow) (store.Webhook, error) {
 	var b []byte
 	err := row.Scan(&b)
 	if err == sql.ErrNoRows {
@@ -58,7 +58,7 @@ func readWebhook(row *sql.Row) (store.Webhook, error) {
 func (s *Webhooks) Get(tenant, id string) (store.Webhook, error) {
 	return readWebhook(s.db.QueryRow("SELECT body FROM webhooks WHERE tenant=$1 AND id=$2", tenant, id))
 }
-func (s *Webhooks) replay(tx *sql.Tx, tenant, target, key string) (store.Webhook, bool, error) {
+func (s *Webhooks) replay(tx *poolTx, tenant, target, key string) (store.Webhook, bool, error) {
 	if key == "" {
 		return store.Webhook{}, false, nil
 	}
@@ -79,7 +79,7 @@ func (s *Webhooks) Replay(tenant, target, key string) (store.Webhook, bool) {
 }
 
 // Serialize mutations, including absent rows and replay keys, across all pool connections.
-func lockWebhooks(tx *sql.Tx) error {
+func lockWebhooks(tx *poolTx) error {
 	_, err := tx.Exec("SELECT pg_advisory_xact_lock(1852652072, 2)")
 	return err
 }

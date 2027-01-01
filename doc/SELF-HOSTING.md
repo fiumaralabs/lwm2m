@@ -73,7 +73,9 @@ The following limits apply:
   daemon treats any open receipt run as an unclean shutdown
   (`cmd/lwm2md/admission_postgres_test.go`).
 - By default the daemon opens at most 20 connections, and 10 more with
-  admission. See [PostgreSQL connections](config.md#postgresql-connections).
+  admission. When PostgreSQL does not answer within `-postgres-call-timeout`
+  (10 s), the call fails and the client has to retry; the daemon reconnects by
+  itself. See [PostgreSQL connections](config.md#postgresql-connections).
 - `lwm2md backup` accepts a SQLite database path, not a PostgreSQL DSN
   (`cmd/lwm2md/backup.go`).
 

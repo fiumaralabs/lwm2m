@@ -86,12 +86,41 @@ type outageDaemon struct {
 	password           string
 }
 
+var outageBinaryDir string
+
+// outageBinary builds lwm2md once for all outage tests.
+var outageBinary = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "lwm2md-test")
+	if err != nil {
+		return "", err
+	}
+	outageBinaryDir = dir
+	binary := filepath.Join(dir, "lwm2md")
+	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("build: %w: %s", err, out)
+	}
+	return binary, nil
+})
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if outageBinaryDir != "" {
+		_ = os.RemoveAll(outageBinaryDir)
+	}
+	os.Exit(code)
+}
+
 func startOutageDaemon(t *testing.T, args ...string) *outageDaemon {
 	t.Helper()
 	dsn := os.Getenv("LWM2M_POSTGRES_TEST_DSN")
 	if dsn == "" {
 		t.Skip("LWM2M_POSTGRES_TEST_DSN not set")
 	}
+	return startOutageDaemonDSN(t, dsn, args...)
+}
+
+func startOutageDaemonDSN(t *testing.T, dsn string, args ...string) *outageDaemon {
+	t.Helper()
 	u, err := url.Parse(dsn)
 	if err != nil || u.Host == "" {
 		t.Skip("needs a URL DSN with a TCP host")
@@ -108,9 +137,9 @@ func startOutageDaemon(t *testing.T, args ...string) *outageDaemon {
 	}
 	d.password, _ = u.User.Password()
 
-	binary := filepath.Join(t.TempDir(), "lwm2md")
-	if out, err := exec.Command("go", "build", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v: %s", err, out)
+	binary, err := outageBinary()
+	if err != nil {
+		t.Fatal(err)
 	}
 	cmd := exec.Command(binary, append([]string{"-store=postgres:" + u.String(), "-registration-store=postgres", "-http=" + d.httpAddr, "-coap=" + d.coapAddr, "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http="}, args...)...)
 	cmd.Stdout, cmd.Stderr = d.logs, d.logs

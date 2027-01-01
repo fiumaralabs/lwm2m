@@ -1,7 +1,6 @@
 package postgres
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 
@@ -10,7 +9,7 @@ import (
 )
 
 // Models shares the DB pool. Failures panic because ModelStore has no error return.
-type Models struct{ db *sql.DB }
+type Models struct{ db *pool }
 
 var _ apiv1.ModelStore = (*Models)(nil)
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -11,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +31,7 @@ import (
 	"github.com/fiumaralabs/lwm2m/server"
 	"github.com/fiumaralabs/lwm2m/store/postgres"
 	"github.com/fiumaralabs/lwm2m/testclient"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
 
@@ -45,15 +48,25 @@ func admissionPostgresDSN(t *testing.T) string {
 	if err != nil {
 		t.Fatal("open PostgreSQL")
 	}
-	schema := fmt.Sprintf("admission_%d", time.Now().UnixNano())
+	schema := "admission_" + strings.ToLower(rand.Text()) // the clock can repeat in parallel tests
 	if _, err := conn.Exec("CREATE SCHEMA " + schema); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if _, err := conn.Exec("DROP SCHEMA " + schema + " CASCADE"); err != nil {
-			t.Error(err)
+		defer conn.Close()
+		// PostgreSQL can still run the last query of a daemon that was killed,
+		// and the drop can then end in a deadlock with it.
+		for attempt := 1; ; attempt++ {
+			_, err := conn.Exec("DROP SCHEMA " + schema + " CASCADE")
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "40P01" && attempt < 5 {
+				continue
+			}
+			if err != nil {
+				t.Error(err)
+			}
+			return
 		}
-		conn.Close()
 	})
 	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
 		return dsn + " search_path=" + schema

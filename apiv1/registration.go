@@ -47,13 +47,22 @@ func (o Options) serveRegistration(w http.ResponseWriter, r *http.Request) {
 		notRegistered()
 		return
 	}
-	reg, ok := o.Server.Store().ByEndpoint(ep)
+	reg, ok, err := server.Checked(o.Server.Store()).ByEndpointChecked(ep)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Cannot get registration")
+		return
+	}
 	if !ok || reg.Expired(time.Now()) {
 		notRegistered()
 		return
 	}
 	if r.Method == http.MethodDelete {
-		if !o.Server.RemoveRegistration(ep) {
+		removed, err := o.Server.RemoveRegistrationChecked(ep)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot remove registration")
+			return
+		}
+		if !removed {
 			notRegistered()
 			return
 		}

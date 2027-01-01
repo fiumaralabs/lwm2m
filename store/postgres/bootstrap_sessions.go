@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"bytes"
-	"database/sql"
 	"encoding/base64"
 	"encoding/gob"
 	"encoding/json"
@@ -19,7 +18,7 @@ type bootstrapSessionPayload struct {
 }
 
 // BootstrapSessions stores per-device bootstrap session history.
-type BootstrapSessions struct{ db *sql.DB }
+type BootstrapSessions struct{ db *pool }
 
 // BootstrapSessions returns a store using the shared connection pool.
 func (d *DB) BootstrapSessions() apiv1.BootstrapSessionStore { return &BootstrapSessions{db: d.db} }
