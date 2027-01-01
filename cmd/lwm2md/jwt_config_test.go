@@ -8,7 +8,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,12 +39,7 @@ func TestDaemonJWTConfiguration(t *testing.T) {
 	if err := os.WriteFile(keyPath, []byte(fmt.Sprintf("key_example sha256:%x devices:read\n", hash)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := freeTCPAddr(t)
 	cfg := map[string]string{"http": addr, "coap": "", "coaps": "", "bs-coap": "", "bs-coaps": "", "bs-http": "", "api-keys": keyPath, "jwt-issuer": "issuer", "jwt-audience": "audience", "jwt-jwks-file": jwksPath, "jwt-tenant-claim": "tenant", "jwt-roles-claim": "roles", "jwt-role-scopes": `{"reader":["devices:read"]}`}
 	data, _ := json.Marshal(cfg)
 	configPath := filepath.Join(dir, "config.json")

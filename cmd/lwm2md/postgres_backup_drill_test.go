@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -99,12 +98,7 @@ func TestPostgresBackupRestoreDrill(t *testing.T) {
 	if err := os.WriteFile(keyFile, []byte(fmt.Sprintf("key_drill sha256:%x admin,devices:read,devices:write,operations:write", sha256.Sum256([]byte(bootstrap)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
+	addr := freeTCPAddr(t)
 	client := &http.Client{Timeout: 2 * time.Second}
 	defer client.CloseIdleConnections()
 	start := func(database string) *exec.Cmd {
