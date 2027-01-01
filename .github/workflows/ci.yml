@@ -15,7 +15,7 @@ jobs:
   container-smoke:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build and test persistent container
         shell: bash
         run: |
@@ -84,8 +84,8 @@ jobs:
     env:
       LWM2M_POSTGRES_TEST_DSN: postgres://lwm2m:test-only@localhost:5432/lwm2m?sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -109,8 +109,8 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # Server's ETS observation tests exercise real pmin/pmax periods. Twenty
@@ -126,8 +126,8 @@ jobs:
     # so one in our go.mod would pass the jobs above and break every user.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: ./scripts/consumer-build.sh
