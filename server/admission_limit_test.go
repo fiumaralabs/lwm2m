@@ -98,9 +98,10 @@ func TestRegisterWaitsForAdmissionWithLimit(t *testing.T) {
 		s.acquireAdmission(time.Now())
 		go register()
 		synctest.Wait()
+		start = time.Now()
 		s.Close()
-		if c := <-done; c != codes.ServiceUnavailable {
-			t.Errorf("server closed: %v, want 5.03", c)
+		if c := <-done; c != codes.ServiceUnavailable || time.Since(start) != 0 {
+			t.Errorf("server closed: %v after %v, want 5.03 at once", c, time.Since(start))
 		}
 	})
 }
