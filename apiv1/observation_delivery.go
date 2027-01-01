@@ -232,6 +232,10 @@ func (d *ObservationDelivery) HandleEvent(event server.Event) {
 		if e.Replaced != nil {
 			d.drop(e.Replaced.Endpoint)
 		}
+		records, _ := d.List(d.tenant, e.Registration.Endpoint)
+		if len(records) == 0 {
+			return // without a lookup for each Register
+		}
 		r, ok, err := server.Checked(d.srv.Store()).ByEndpointChecked(e.Registration.Endpoint)
 		if err != nil {
 			r, ok = e.Registration, true // as it was when the device registered
@@ -239,7 +243,6 @@ func (d *ObservationDelivery) HandleEvent(event server.Event) {
 		if !ok {
 			return
 		}
-		records, _ := d.List(d.tenant, e.Registration.Endpoint)
 		for _, v := range records {
 			d.start(v, r)
 		}
