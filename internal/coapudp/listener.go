@@ -134,6 +134,16 @@ func (l *Listener) Addr() net.Addr { return l.sockets[0].conn.LocalAddr() }
 // Peers returns how many addresses the listener keeps state for.
 func (l *Listener) Peers() int { return l.peers.count() }
 
+// Memory returns the bytes that are kept to recognise repeated messages.
+func (l *Listener) Memory() int64 { return l.memory.used[total].Load() }
+
+// CheckIdle drops idle peers as if this much more time had passed. For tests.
+func (l *Listener) CheckIdle(later time.Duration) {
+	for i := range shardCount {
+		l.sweep(i, l.tick(l.cfg.now().Add(later)))
+	}
+}
+
 // Stop makes the listener take no more messages. Those that are queued are
 // discarded without an answer, so their devices send them again, perhaps to the
 // next process.

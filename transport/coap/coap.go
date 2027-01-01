@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"github.com/fiumaralabs/lwm2m"
+	"github.com/fiumaralabs/lwm2m/internal/coapudp"
 	"github.com/fiumaralabs/lwm2m/internal/dtlscoap"
 	"github.com/fiumaralabs/lwm2m/server"
 	piondtls "github.com/pion/dtls/v4"
@@ -247,13 +248,19 @@ type Binding struct {
 	maxPeers        int // without a registration, per UDP or DTLS listener
 	onDTLSHandshake func()
 	onInboundCON    func(net.Addr, uint16)
+
+	udpTransport UDPTransport
+	lean         []*coapudp.Listener // protected by mu
+	onDuplicate  func()
+	onRefused    func(reason string)
 }
 
 // Option configures a Binding before its listeners are started.
 type Option func(*Binding)
 
-// WithInboundCONCallback observes inbound UDP and DTLS confirmable messages.
-// The callback may run concurrently and must not retain the message.
+// WithInboundCONCallback observes inbound UDP and DTLS confirmable messages,
+// except on the lean UDP transport (see WithInboundDuplicateCallback). The
+// callback may run concurrently and must not retain the message.
 func WithInboundCONCallback(fn func(net.Addr, uint16)) Option {
 	return func(b *Binding) { b.onInboundCON = fn }
 }
@@ -311,7 +318,7 @@ func WithMaxUnregisteredPeers(n int) Option {
 
 // New returns a Binding for srv. Call Listen* to start serving.
 func New(srv *server.Server, opts ...Option) *Binding {
-	b := &Binding{srv: srv, maxWSMessage: 1 << 20, maxPeers: DefaultMaxUnregisteredPeers,
+	b := &Binding{srv: srv, maxWSMessage: 1 << 20, maxPeers: DefaultMaxUnregisteredPeers, udpTransport: DefaultUDPTransport,
 		transfers: transfers{current: map[string]*transfer{}, waiting: map[*client.Conn][]*transfer{}}}
 	for _, opt := range opts {
 		opt(b)
@@ -338,6 +345,13 @@ func (b *Binding) blockSZX() blockwise.SZX {
 // ListenUDP serves CoAP over plain UDP (NoSec, T §5.3) on addr and returns
 // the bound address.
 func (b *Binding) ListenUDP(addr string) (net.Addr, error) {
+	switch b.udpTransport {
+	case UDPGoCoAP:
+	case UDPLean:
+		return b.listenLean(addr)
+	default:
+		return nil, unknownUDPTransport(b.udpTransport)
+	}
 	limit := &peerLimit{max: b.maxPeers}
 	l, err := newUDPListener(addr, b.observedOverUDP, limit.reserve)
 	if err != nil {
@@ -550,9 +564,12 @@ func (b *Binding) Close() error { return b.Shutdown(context.Background()) }
 func (b *Binding) Shutdown(ctx context.Context) error {
 	b.mu.Lock()
 	if !b.closed {
+		for _, l := range b.lean {
+			l.Stop() // does not wait
+		}
 		b.closed = true
 		b.closeDone = make(chan struct{})
-		servers, closers := b.servers, b.closers
+		servers, closers, lean := b.servers, b.closers, b.lean
 		go func() {
 			for _, s := range servers {
 				s.Stop()
@@ -564,6 +581,9 @@ func (b *Binding) Shutdown(ctx context.Context) error {
 				}
 			}
 			b.handlers.Wait()
+			for _, l := range lean {
+				errs = append(errs, l.Wait())
+			}
 			b.closeErr = errors.Join(errs...)
 			close(b.closeDone)
 		}()

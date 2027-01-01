@@ -229,7 +229,7 @@ func busyPeerAtLimit(t *testing.T) (*harness, *rawPeer) {
 	d := h.rawPeer(t, "slow", false)
 	d.send(d.request(codes.POST, "rd", []byte("</3/0>"), registerQuery("slow")...))
 	<-entered
-	h.b.peers.Range(func(k, _ any) bool { idleCheck(k.(*client.Conn)); return true })
+	h.idleCheck()
 	s := h.rawPeer(t, "stranger", false)
 	m := get(s)
 	s.send(m)
@@ -243,10 +243,18 @@ func busyPeerAtLimit(t *testing.T) (*harness, *rawPeer) {
 	s.send(m)
 	s.mustRecv("reply to the retransmission")
 	h.stranger(t, get) // closes s, not the registered device
-	if transportConn(t, h, "slow").Context().Err() != nil {
+	if transportConn(t, h, "slow").closed() {
 		t.Error("the connection of a registered device was closed")
 	}
 	return h, d
+}
+
+// idleCheck is deviceConn.idleCheck for all peers.
+func (h *harness) idleCheck() {
+	h.b.peers.Range(func(k, _ any) bool { deviceConn{cc: k.(*client.Conn)}.idleCheck(h); return true })
+	for _, l := range h.b.lean {
+		l.CheckIdle(2 * idleClose)
+	}
 }
 
 // slowStore holds up new registrations.
@@ -280,7 +288,7 @@ func TestPeerLimitCountsUnfinishedRegisters(t *testing.T) {
 		t.Fatalf("register: %v", r)
 	}
 	h.stranger(t, get)
-	if transportConn(t, h, "slow").Context().Err() != nil {
+	if transportConn(t, h, "slow").closed() {
 		t.Error("the connection of a registered device was closed")
 	}
 }
@@ -303,7 +311,7 @@ func TestPeerLimitDTLS(t *testing.T) {
 	}
 	last := guests[len(guests)-1]
 	last.register(last.ep)
-	if cc.Context().Err() != nil || transportConn(t, h, "dev") != cc {
+	if cc.closed() || transportConn(t, h, "dev") != cc {
 		t.Error("the session of the registered device was closed")
 	}
 }
@@ -346,7 +354,7 @@ func TestPeerLimitTwoEndpointsOnOneAddress(t *testing.T) {
 	}
 	h.stranger(t, get)
 	h.stranger(t, get)
-	if cc := transportConn(t, h, "two"); cc.Context().Err() != nil {
+	if cc := transportConn(t, h, "two"); cc.closed() {
 		t.Error("the connection of a registered device was closed")
 	}
 }
@@ -359,7 +367,7 @@ func TestPeerLimitAfterDeregister(t *testing.T) {
 	reg, _ := h.srv.Store().ByEndpoint("dev")
 	cc := transportConn(t, h, "dev")
 	h.stranger(t, get)
-	if cc.Context().Err() != nil {
+	if cc.closed() {
 		t.Fatal("a registered device was closed")
 	}
 	d.send(d.request(codes.DELETE, "rd/"+reg.ID, nil))
@@ -368,7 +376,7 @@ func TestPeerLimitAfterDeregister(t *testing.T) {
 	}
 	h.stranger(t, get)
 	h.stranger(t, get)
-	if !eventually(func() bool { return cc.Context().Err() != nil }) {
+	if !eventually(func() bool { return cc.closed() }) {
 		t.Error("the connection of a device that left is kept at the limit")
 	}
 }

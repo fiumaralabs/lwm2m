@@ -13,8 +13,34 @@ import (
 	"github.com/plgd-dev/go-coap/v3/udp/client"
 )
 
-// transportConn returns the go-coap connection under a registration.
-func transportConn(t *testing.T, h *harness, ep string) *client.Conn {
+// deviceConn is what the UDP or DTLS transport keeps for one device.
+// Comparable: the same device has the same one until it is closed.
+type deviceConn struct {
+	cc   *client.Conn // go-coap
+	lean *leanPeer    // or the lean transport
+}
+
+func (c deviceConn) closed() bool {
+	if c.lean != nil {
+		return c.lean.p.Gone()
+	}
+	return c.cc.Context().Err() != nil
+}
+
+// idleCheck runs the transport's periodic check as if the device had been
+// silent for longer than idleClose.
+func (c deviceConn) idleCheck(h *harness) {
+	if c.lean != nil {
+		for _, l := range h.b.lean {
+			l.CheckIdle(2 * idleClose)
+		}
+		return
+	}
+	c.cc.CheckExpirations(time.Now().Add(2 * idleClose))
+}
+
+// transportConn returns the transport's state under a registration.
+func transportConn(t *testing.T, h *harness, ep string) deviceConn {
 	t.Helper()
 	reg, ok := h.srv.Store().ByEndpoint(ep)
 	if !ok {
@@ -24,12 +50,11 @@ func transportConn(t *testing.T, h *harness, ep string) *client.Conn {
 	if op, ok := peer.(*oscorePeer); ok {
 		peer = op.base
 	}
-	return peer.(*coapPeer).cc.(*client.Conn)
+	if p, ok := peer.(*leanPeer); ok {
+		return deviceConn{lean: p}
+	}
+	return deviceConn{cc: peer.(*coapPeer).cc.(*client.Conn)}
 }
-
-// idleCheck runs go-coap's periodic check as if cc had been silent for
-// longer than idleClose.
-func idleCheck(cc *client.Conn) { cc.CheckExpirations(time.Now().Add(2 * idleClose)) }
 
 // A silent device stays reachable until its registration ends, whatever its
 // security mode; then its connection is closed (#1005).
@@ -74,7 +99,7 @@ func TestIdleDeviceReachableForLifetime(t *testing.T) {
 			}
 
 			for range 3 {
-				idleCheck(cc)
+				cc.idleCheck(h)
 			}
 			r, err := h.srv.Read(h.ctx, ep, p("/3/0/0"), server.ReadOptions{})
 			mustResp(t, r, err, "2.05")
@@ -84,8 +109,8 @@ func TestIdleDeviceReachableForLifetime(t *testing.T) {
 				d, ok := e.(server.Deregistered)
 				return ok && d.Reason == server.ReasonExpired
 			})
-			idleCheck(cc)
-			if !eventually(func() bool { return cc.Context().Err() != nil }) {
+			cc.idleCheck(h)
+			if !eventually(func() bool { return cc.closed() }) {
 				t.Error("connection still open after the registration expired")
 			}
 		})
@@ -128,7 +153,7 @@ func TestIdleConnectionOfTwoOSCOREEndpoints(t *testing.T) {
 	}
 
 	for range 3 {
-		idleCheck(cc)
+		cc.idleCheck(h)
 	}
 	resp, err := h.srv.Read(h.ctx, "dev", p("/3/0/0"), server.ReadOptions{})
 	mustResp(t, resp, err, "2.05")
@@ -165,7 +190,7 @@ func TestIdleOSCOREDeviceAfterKeyChange(t *testing.T) {
 	if !eventually(func() bool { return h.srv.Registered(reg.Peer()) }) {
 		t.Fatal("registration not tracked")
 	}
-	idleCheck(cc)
+	cc.idleCheck(h)
 	resp, err := h.srv.Read(h.ctx, "dev", p("/3/0/0"), server.ReadOptions{})
 	mustResp(t, resp, err, "2.05")
 
@@ -176,7 +201,7 @@ func TestIdleOSCOREDeviceAfterKeyChange(t *testing.T) {
 			t.Fatal(err)
 		}
 		e, _ := o.Get("dev")
-		o.peer(cc, e)
+		o.peer(cc.cc, e)
 	}
 	if got := len(base.protected.l); got != 2 {
 		t.Errorf("%d OSCORE peers on the connection, want 2: the registered and the current one", got)

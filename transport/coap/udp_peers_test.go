@@ -20,10 +20,15 @@ import (
 
 // openPeers is how many addresses the binding keeps state for. This and
 // held.idle, the idle limit, are all these tests use of the transport's inside.
-// Here it misses a connection in the listener that never got a message through
-// (TestUDPAdmission covers that); on the lean path it must count the entries of
-// the peer table itself.
-func (h *harness) openPeers() int { return entries(&h.b.peers) }
+// On go-coap it misses a connection in the listener that never got a message
+// through (TestUDPAdmission covers that).
+func (h *harness) openPeers() int {
+	n := entries(&h.b.peers)
+	for _, l := range h.b.lean {
+		n += l.Peers()
+	}
+	return n
+}
 
 // First bytes of a datagram, without a token.
 const con, non, acked, rst = 0x40, 0x50, 0x60, 0x70
@@ -168,7 +173,9 @@ func TestMulticastRequestIsIgnored(t *testing.T) {
 }
 
 func TestBroadcastRequestIsIgnored(t *testing.T) {
-	t.Skip("https://github.com/fiumaralabs/lwm2m/issues/1012: accepted on Linux")
+	if DefaultUDPTransport == UDPGoCoAP {
+		t.Skip("https://github.com/fiumaralabs/lwm2m/issues/1012: accepted on Linux")
+	}
 	groupRequestIsIgnored(t, "0.0.0.0:0", "127.255.255.255")
 }
 
