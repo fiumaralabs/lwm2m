@@ -261,6 +261,9 @@ func overflowQueue(t *testing.T) (*harness, *rawPeer) {
 			t.Errorf("value %d took effect %d times", i, c)
 		}
 	}
+	if transportConn(t, h, "raw").Context().Err() != nil {
+		t.Error("the connection of the device was closed")
+	}
 	return h, d
 }
 
