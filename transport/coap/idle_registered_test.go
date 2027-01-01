@@ -84,8 +84,9 @@ func TestIdleDeviceReachableForLifetime(t *testing.T) {
 				d, ok := e.(server.Deregistered)
 				return ok && d.Reason == server.ReasonExpired
 			})
-			idleCheck(cc)
-			if !eventually(func() bool { return cc.Context().Err() != nil }) {
+			// The check skips a connection that is still busy with the Read, and is
+			// repeated, as the listener does.
+			if !eventually(func() bool { idleCheck(cc); return cc.Context().Err() != nil }) {
 				t.Error("connection still open after the registration expired")
 			}
 		})
