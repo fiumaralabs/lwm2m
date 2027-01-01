@@ -135,7 +135,6 @@ func TestSlowLookupsDoNotBlockRegisteredDevices(t *testing.T) {
 // As above, with the Registers held up later: in Authorize, as in the
 // admission service or the registration store.
 func TestSlowAdmissionDoesNotBlockRegisteredDevices(t *testing.T) {
-	t.Skip("https://github.com/fiumaralabs/lwm2m/issues/1010: a Register keeps one of 64 locks that Updates need too")
 	held := newHold()
 	defer held.open()
 	h := newHarness(t, func(c *server.Config) {
