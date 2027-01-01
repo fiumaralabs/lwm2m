@@ -20,6 +20,9 @@ import (
 
 // openPeers is how many addresses the binding keeps state for. This and
 // held.idle, the idle limit, are all these tests use of the transport's inside.
+// Here it misses a connection in the listener that never got a message through
+// (TestUDPAdmission covers that); on the lean path it must count the entries of
+// the peer table itself.
 func (h *harness) openPeers() int { return entries(&h.b.peers) }
 
 // What the first datagram from an address leads to, on a socket. (The rules
@@ -118,18 +121,24 @@ func TestMalformedCONGetsReset(t *testing.T) {
 	})
 }
 
-func TestMulticastRequestIsIgnored(t *testing.T) { groupRequestIsIgnored(t, "224.0.0.1") }
+// Listening on a group gives an IPv4 socket on all addresses. One on 0.0.0.0
+// is [::] in Go, which does not get 224.0.0.1 on Linux.
+func TestMulticastRequestIsIgnored(t *testing.T) {
+	groupRequestIsIgnored(t, "224.0.0.1:0", "224.0.0.1")
+}
 
 func TestBroadcastRequestIsIgnored(t *testing.T) {
 	t.Skip("https://github.com/fiumaralabs/lwm2m/issues/1012: accepted on Linux")
-	groupRequestIsIgnored(t, "127.255.255.255")
+	groupRequestIsIgnored(t, "0.0.0.0:0", "127.255.255.255")
 }
 
-// groupRequestIsIgnored sends a Register to group, which must do nothing.
-func groupRequestIsIgnored(t *testing.T, group string) {
-	// received reports whether this machine delivers datagrams sent to group.
+// groupRequestIsIgnored sends a Register to group, which must do nothing on a
+// server that listens on listen.
+func groupRequestIsIgnored(t *testing.T, listen, group string) {
+	// received reports whether this machine delivers datagrams sent to group
+	// to a socket like that of the server.
 	received := func() bool {
-		c, err := net.ListenPacket("udp4", "0.0.0.0:0")
+		c, err := net.ListenPacket("udp", listen)
 		if err != nil {
 			return false
 		}
@@ -148,7 +157,7 @@ func groupRequestIsIgnored(t *testing.T, group string) {
 		t.Skipf("%s is not delivered on this machine", group)
 	}
 	h := newHarness(t)
-	a := h.listenOn(t, "0.0.0.0:0")
+	a := h.listenOn(t, listen)
 	h.addr = (&net.UDPAddr{IP: net.ParseIP(group), Port: a.Port}).String()
 	g := h.rawPeer(t, "group", false)
 	g.send(g.request(codes.POST, "rd", []byte("</3/0>"), registerQuery("group")...))
@@ -156,6 +165,7 @@ func groupRequestIsIgnored(t *testing.T, group string) {
 	d := h.rawPeer(t, "raw", false)
 	d.register("raw")
 	d.settle()
+	time.Sleep(200 * time.Millisecond) // peers are served in parallel, so d does not wait for group
 	if _, ok := h.srv.Store().ByEndpoint("group"); ok {
 		t.Errorf("a Register sent to %s was accepted", group)
 	}
@@ -290,8 +300,7 @@ func TestRebindDuringRequest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := newHarness(t, func(c *server.Config) { c.RequestTimeout = 3 * time.Second })
-			px := h.through(t)
-			d := h.rawPeer(t, "raw", false)
+			px, d := h.through(t, "raw")
 			d.registerQueued()
 			old := tc.start(h, d)
 			tc.got(d)

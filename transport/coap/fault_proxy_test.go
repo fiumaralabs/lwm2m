@@ -3,11 +3,13 @@ package coap
 import (
 	"bytes"
 	"math/rand/v2"
+	"net"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/message"
+	"github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/udp/coder"
 )
 
@@ -95,12 +97,16 @@ func (p *udpProxy) forward(d datagram, write func([]byte)) {
 	}
 }
 
-// through puts a proxy in front of the UDP listener for the devices that
-// connect after it.
-func (h *harness) through(t *testing.T) *udpProxy {
+// through connects a device to the UDP listener through a proxy of its own.
+func (h *harness) through(t *testing.T, ep string) (*udpProxy, *rawPeer) {
+	t.Helper()
 	px := newProxy(t, h.addr)
 	h.addr = px.Addr()
-	return px
+	d := h.rawPeer(t, ep, false)
+	px.mu.Lock()
+	px.device = d.conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	px.mu.Unlock()
+	return px, d
 }
 
 // hold stops handlers of the server until open is called. Defer open: a failed
@@ -141,6 +147,41 @@ func decode(t *testing.T, b []byte) message.Message {
 		t.Fatal(err)
 	}
 	return m
+}
+
+// Datagrams from elsewhere reach neither the device nor the server, and do not
+// make the proxy answer to another address.
+func TestProxyIgnoresStrangers(t *testing.T) {
+	h := newHarness(t)
+	px, d := h.through(t, "raw")
+	d.register("raw")
+	stranger, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stranger.Close()
+	before := px.mark()
+	for _, to := range []string{px.Addr(), px.UpstreamAddr()} {
+		a, err := net.ResolveUDPAddr("udp", to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stranger.WriteToUDP([]byte{recHandshake, 0xfe, 0xfd}, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m, ok := d.recv(100 * time.Millisecond); ok {
+		t.Errorf("the device got %v", m)
+	}
+	if n := px.mark() - before; n != 0 {
+		t.Errorf("%d datagrams of a stranger forwarded", n)
+	}
+	done := h.readAsync("raw")
+	req := d.mustRecv("Read request")
+	d.send(message.Message{Type: message.Acknowledgement, Code: codes.Content, MessageID: req.MessageID, Token: req.Token, Payload: []byte("x")})
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
 }
 
 func TestInjector(t *testing.T) {
