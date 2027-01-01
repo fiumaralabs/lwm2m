@@ -335,6 +335,38 @@ func TestRecoverySentStoreFailure(t *testing.T) {
 	h.stored(t, o, operations.Timeout)
 }
 
+// The store can still mark an operation as sent for the process that ran before
+// a restart, after Start found it queued. Nobody sends it, so it must end.
+func TestRecoveryLateClaim(t *testing.T) {
+	for _, at := range []string{"before the search", "before the claim"} {
+		t.Run(at, func(t *testing.T) {
+			h, st := lossySetup(t, operations.ExecutorOptions{})
+			c := h.register(t)
+			o := readOperation(nil, "queue")
+			if err := h.st.Create(h.ctx, "t", o); err != nil {
+				t.Fatal(err)
+			}
+			var once sync.Once
+			late := func() {
+				once.Do(func() {
+					_ = h.st.Update(context.Background(), "t", o.ID, operations.Queued, operations.Change{Status: operations.Sent, At: time.Now()})
+				})
+			}
+			if at == "before the search" {
+				st.pending = func() error { late(); return nil }
+			}
+			st.update = func(c operations.Change, commit func() error) error { late(); return commit() }
+			e := operations.NewExecutor(h.s, &recoveryStore{Operations: st, rows: []operations.Operation{o}}, operations.ExecutorOptions{})
+			defer e.Close()
+			_ = e.Start(h.ctx)
+			h.stored(t, o, operations.Timeout)
+			if len(c.Requests()) != 0 {
+				t.Errorf("%d requests, want 0", len(c.Requests()))
+			}
+		})
+	}
+}
+
 // A failed registration lookup says nothing about the request.
 func TestSubmitFormatRegistrationOutage(t *testing.T) {
 	st := server.NewMemoryStore()

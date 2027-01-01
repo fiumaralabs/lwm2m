@@ -142,6 +142,9 @@ func (e *Executor) recover(ctx context.Context, k deviceKey, rows []Operation) (
 			}
 			continue
 		}
+		// The previous process can have claimed it in a change that the store
+		// makes only now. Then nobody sends it.
+		d.unsureLocked(o.ID, &unsureOperation{claimed: true, reason: "executor restarted before delivery completed"})
 		e.expireLaterLocked(d, o)
 	}
 	return result, nil
