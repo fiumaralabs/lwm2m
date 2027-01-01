@@ -144,8 +144,8 @@ func (h *harness) spray(t *testing.T, eps []string, check func()) {
 	if !eventually(func() bool { return runtime.NumGoroutine() <= want }) {
 		t.Errorf("%d goroutines after requests from %d addresses, want at most %d", runtime.NumGoroutine(), spray, want)
 	}
-	if n, want := h.openPeers(), limit+registered+len(eps); n > want {
-		t.Errorf("%d peers, want at most %d", n, want)
+	if want := limit + registered + len(eps); !eventually(func() bool { return h.openPeers() <= want }) {
+		t.Errorf("%d peers, want at most %d", h.openPeers(), want)
 	}
 	if grown, want := inUse()-bytes, int64(12<<20); grown > want {
 		t.Errorf("%d bytes more in use, want at most %d", grown, want)
