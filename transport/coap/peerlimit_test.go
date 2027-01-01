@@ -46,13 +46,14 @@ func (h *harness) newPeer(t *testing.T, ep string) *rawPeer {
 	return d
 }
 
-// stranger sends m from a new address and returns the reply.
+// stranger sends m from a new address and returns the reply. Like a device, it
+// sends m again if there is none: at the limit a new address is dropped without
+// a trace while the peer before it is still busy (#1041).
 func (h *harness) stranger(t *testing.T, m func(*rawPeer) message.Message) message.Message {
 	t.Helper()
 	d := h.newPeer(t, "stranger")
 	defer d.conn.Close()
-	d.send(m(d))
-	return d.mustRecv("reply to a new address")
+	return d.exchange(m(d))
 }
 
 func get(d *rawPeer) message.Message { return d.request(codes.GET, "none", nil) }
