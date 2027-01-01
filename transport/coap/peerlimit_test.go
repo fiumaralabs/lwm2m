@@ -182,7 +182,7 @@ func TestRegisterFromManyAddresses(t *testing.T) {
 	d := h.rawPeer(t, "other", false)
 	d.register("other")
 	h.registerFromManyAddresses(t)
-	if transportConn(t, h, "other").Context().Err() != nil { // before the Update, which would make a new one
+	if transportConn(t, h, "other").closed() { // before the Update, which would make a new one
 		t.Error("the connection of the registered device was closed")
 	}
 	if r := d.exchange(d.request(codes.POST, "rd/"+mustReg(t, h, "other").ID, nil)); r.Code != codes.Changed {
