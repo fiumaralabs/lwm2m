@@ -32,8 +32,8 @@ func (b *Binding) monitor() options.InactivityMonitorOpt[func(*client.Conn)] {
 		idle = idleClose
 	}
 	return options.WithInactivityMonitor(idle, func(cc *client.Conn) {
-		if p, ok := b.peers.Load(cc); !ok || !p.(*coapPeer).registered() {
-			_ = cc.Close()
+		if p, ok := b.peers.Load(cc); ok && p.(*coapPeer).limit != nil {
+			p.(*coapPeer).limit.expire(p.(*coapPeer))
 		}
 	})
 }

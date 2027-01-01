@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -201,18 +200,8 @@ func TestSQLiteUpgradeRollbackDrill(t *testing.T) {
 			if b, err := exec.Command(binary, "backup", "-store", source, "-out", backup).CombinedOutput(); err != nil {
 				t.Fatalf("backup: %v: %s", err, b)
 			}
-			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := listener.Addr().String()
-			listener.Close()
-			packet, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			coap := packet.LocalAddr().String()
-			packet.Close()
+			addr := freeTCPAddr(t)
+			coap := freeUDPAddr(t)
 			cmd := exec.Command(binary, "-store=sqlite:"+source, "-registration-store=sqlite", "-http="+addr, "-api-keys="+keys, "-coap="+coap, "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
 			log, err := os.CreateTemp(dir, "daemon-log")
 			if err != nil {

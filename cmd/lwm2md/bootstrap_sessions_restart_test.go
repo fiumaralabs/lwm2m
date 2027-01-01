@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -49,24 +48,7 @@ func TestSQLiteBootstrapSessionsRestart(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_test sha256:%x admin,devices:read,devices:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	address := func(network string) string {
-		t.Helper()
-		if network == "udp" {
-			l, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer l.Close()
-			return l.LocalAddr().String()
-		}
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer l.Close()
-		return l.Addr().String()
-	}
-	apiAddr, bsHTTP, bsCoAP := address("tcp"), address("tcp"), address("udp")
+	apiAddr, bsHTTP, bsCoAP := freeTCPAddr(t), freeTCPAddr(t), freeUDPAddr(t)
 	client := &http.Client{Timeout: time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {
