@@ -56,6 +56,12 @@ func (d *DB) SetMaxConns(n int) {
 // context with an earlier deadline still ends a call earlier.
 func (d *DB) SetCallTimeout(timeout time.Duration) { d.db.timeout = timeout }
 
+// BeginShutdown tells the stores that the process is about to end. They keep
+// working, but once a call reaches the call timeout, all calls in progress and
+// all later ones fail at once. Without an answer from PostgreSQL, a shutdown
+// then waits about one call timeout, however many calls it still has to make.
+func (d *DB) BeginShutdown() { d.db.end.begun.Store(true) }
+
 // Settings returns a settings store using the shared connection pool.
 // Closing it also closes the shared pool; prefer DB.Close when sharing stores.
 func (d *DB) Settings() *Settings { return &Settings{db: d.db} }
