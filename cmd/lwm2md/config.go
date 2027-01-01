@@ -54,6 +54,7 @@ type fileConfig struct {
 	BlockSize               *int    `json:"block-size"`
 	MaxPendingHandshakes    *int    `json:"max-pending-handshakes"`
 	MaxUnregisteredPeers    *int    `json:"max-unregistered-peers"`
+	MaxConcurrentAdmissions *int    `json:"max-concurrent-admissions"`
 	FWDir                   *string `json:"fw-dir"`
 	FWCoAP                  *string `json:"fw-coap"`
 	FWCoAPS                 *string `json:"fw-coaps"`

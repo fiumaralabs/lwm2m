@@ -214,6 +214,7 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	if code != 0 {
 		return replyCode(code)
 	}
+	arrived := time.Now()
 	unlock := s.registrationLocks.lock(ep)
 	defer unlock()
 	// Recheck credentials after waiting for the endpoint lock.
@@ -228,6 +229,18 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		}
 		if cached != nil {
 			return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", cached.ID}}}
+		}
+	}
+	// Wait with the endpoint's lock held: its retransmits then queue for the lock
+	// and get the answer above, instead of taking a slot each.
+	waited, ok := s.acquireAdmission(arrived)
+	if !ok {
+		return replyCode(codes.ServiceUnavailable)
+	}
+	defer s.releaseAdmission()
+	if waited { // the credentials may have changed meanwhile
+		if _, code := s.authenticateEndpoint(ep, id); code != 0 {
+			return replyCode(code)
 		}
 	}
 	if s.cfg.Authorize != nil && !s.cfg.Authorize(ep, id) {

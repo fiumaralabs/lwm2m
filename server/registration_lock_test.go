@@ -35,10 +35,11 @@ func (s slowAddStore) AddCheckedContext(c RegisterContext, r *Registration) (*Re
 	return s.Add(r), nil
 }
 
-// Registers that hang in Authorize or in the store do not hold up the Updates
-// and De-registers of other endpoints (#1010).
+// Registers that hang in Authorize or in the store, and those that wait for
+// their turn behind them, do not hold up the Updates and De-registers of other
+// endpoints (#1010).
 func TestSlowRegistersDoNotBlockOtherEndpoints(t *testing.T) {
-	const slow, fleet = 300, 200
+	const slow, admitted, fleet = 300, DefaultMaxConcurrentAdmissions, 200
 	for _, where := range []string{"authorize", "store"} {
 		t.Run(where, func(t *testing.T) {
 			release := make(chan struct{})
@@ -70,9 +71,14 @@ func TestSlowRegistersDoNotBlockOtherEndpoints(t *testing.T) {
 					}
 				})
 			}
-			for deadline := time.Now().Add(5 * time.Second); waiting.Load() < slow; time.Sleep(time.Millisecond) {
+			pending := func() int {
+				s.registrationLocks.mu.Lock()
+				defer s.registrationLocks.mu.Unlock()
+				return len(s.registrationLocks.locks)
+			}
+			for deadline := time.Now().Add(5 * time.Second); waiting.Load() < admitted || pending() < slow; time.Sleep(time.Millisecond) {
 				if time.Now().After(deadline) {
-					t.Errorf("only %d of %d Registers run at the same time", waiting.Load(), slow)
+					t.Errorf("%d Registers hang and %d are pending, want %d and %d", waiting.Load(), pending(), admitted, slow)
 					break
 				}
 			}
@@ -102,6 +108,9 @@ func TestSlowRegistersDoNotBlockOtherEndpoints(t *testing.T) {
 			}
 			slices.Sort(took)
 			t.Logf("Update and De-register: median %v, maximum %v", took[fleet/2], took[fleet-1])
+			if n := waiting.Load(); n != admitted {
+				t.Errorf("%d Registers hang at the same time, want %d", n, admitted)
+			}
 		})
 	}
 }
