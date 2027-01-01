@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -26,18 +25,8 @@ func TestBootstrapCredentialsSIGKILLRestart(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_test sha256:%x devices:read,devices:write,credentials:write,bootstrap:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	ln.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coap := udp.LocalAddr().String()
-	udp.Close()
+	addr := freeTCPAddr(t)
+	coap := freeUDPAddr(t)
 	path := filepath.Join(dir, "devices.db")
 	// Allow SQLite's five-second busy timeout to expire before the client.
 	client := &http.Client{Timeout: 10 * time.Second}

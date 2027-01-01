@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -67,12 +66,7 @@ func TestPostgresRemainingStoresRestart(t *testing.T) {
 	if err := os.WriteFile(keys, []byte(fmt.Sprintf("key_remaining sha256:%x admin,jobs:write,devices:read,devices:write", sha256.Sum256([]byte(token)))), 0600); err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := l.Addr().String()
-	l.Close()
+	addr := freeTCPAddr(t)
 	client := &http.Client{Timeout: 10 * time.Second}
 	defer client.CloseIdleConnections()
 	start := func() *exec.Cmd {

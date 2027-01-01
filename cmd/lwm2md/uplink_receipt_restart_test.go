@@ -40,18 +40,8 @@ func TestDaemonSQLiteReceiptRestart(t *testing.T) {
 	if err = devices.Close(); err != nil {
 		t.Fatal(err)
 	}
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	httpAddr := tcp.Addr().String()
-	tcp.Close()
-	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	coapsAddr := udp.LocalAddr().String()
-	udp.Close()
+	httpAddr := freeTCPAddr(t)
+	coapsAddr := freeUDPAddr(t)
 	remote, err := net.ResolveUDPAddr("udp", coapsAddr)
 	if err != nil {
 		t.Fatal(err)

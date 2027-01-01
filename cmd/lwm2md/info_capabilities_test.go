@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -29,12 +28,7 @@ func TestDaemonOSCORECapability(t *testing.T) {
 		want        bool
 	}{{"memory", "memory", false}, {"sqlite", "sqlite:" + filepath.Join(dir, "devices.db"), true}} {
 		t.Run(tc.name, func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := ln.Addr().String()
-			ln.Close()
+			addr := freeTCPAddr(t)
 			cmd := exec.Command(bin, "-store="+tc.store, "-http="+addr, "-api-keys="+keys, "-coap=127.0.0.1:0", "-coaps=", "-bs-coap=", "-bs-coaps=", "-bs-http=")
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
