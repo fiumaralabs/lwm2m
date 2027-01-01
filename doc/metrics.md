@@ -53,6 +53,16 @@ clock skew are recorded as zero.
 retries and test deliveries. `result` is `success` for a 2xx response and
 `failure` otherwise. Neither metric contains device or tenant labels.
 
+`lwm2m_coap_udp_refused_total{reason}` counts messages that got no answer on
+`-udp-transport lean`. For a dropped request the device sends it again, and that
+is handled as new. The reasons are `peer_queue` (16 messages of one address
+wait), `name_queue` (4 Registers for one endpoint name wait, or 4 Updates and
+De-registers for one location), `queue` (all places for that kind of traffic are
+taken), `memory` (no room to remember the message), `peers` (`max-unregistered-peers`
+is reached and no peer can be dropped), `reply_dropped` (a repeated message whose
+reply is no longer kept; it was handled before) and `notification` (not supported
+yet).
+
 `lwm2m_async_inflight` is a gauge of accepted `server.Async` requests that
 have not returned, including requests waiting for a sleeping device.
 `lwm2m_async_rejections_total` counts calls rejected with `ErrAsyncFull`.

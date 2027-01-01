@@ -1059,6 +1059,8 @@ When present, `requestId` matches the `X-Request-Id` response header and access-
 duplicate inbound UDP and DTLS CON message IDs per peer within the default
 247-second exchange lifetime. A bounded 65,536-entry LRU tracker can evict
 entries early, so this count can differ from go-coap's internal cache hits.
+With `-udp-transport lean`, plain UDP does not use that tracker: the transport
+counts each copy it recognises.
 Outbound retransmissions are not currently observable and are not exported.
 
 ```json

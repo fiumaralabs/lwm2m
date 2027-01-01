@@ -56,6 +56,7 @@ type fileConfig struct {
 	MaxPendingHandshakes    *int    `json:"max-pending-handshakes"`
 	MaxUnregisteredPeers    *int    `json:"max-unregistered-peers"`
 	MaxConcurrentAdmissions *int    `json:"max-concurrent-admissions"`
+	UDPTransport            *string `json:"udp-transport"`
 	FWDir                   *string `json:"fw-dir"`
 	FWCoAP                  *string `json:"fw-coap"`
 	FWCoAPS                 *string `json:"fw-coaps"`

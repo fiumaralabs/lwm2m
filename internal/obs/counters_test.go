@@ -18,6 +18,19 @@ func TestCounterMetadata(t *testing.T) {
 	}
 }
 
+func TestUDPRefused(t *testing.T) {
+	var c obs.Counters
+	for _, reason := range []string{"queue", "name_queue", "queue", "urn:private-device"} {
+		c.UDPRefused(reason)
+	}
+	text := probe(obs.New(nil, nil, true, &c), http.MethodGet, "/metrics").Body.String()
+	want := "# TYPE lwm2m_coap_udp_refused_total counter\n" +
+		`lwm2m_coap_udp_refused_total{reason="name_queue"} 1` + "\n" + `lwm2m_coap_udp_refused_total{reason="queue"} 2` + "\n#"
+	if !strings.Contains(text, want) {
+		t.Errorf("missing %q in %q", want, text)
+	}
+}
+
 func TestCounterLabelsAndValues(t *testing.T) {
 	var c obs.Counters
 	for _, status := range []string{"succeeded", "failed", "timeout", "expired", "dropped", "cancelled"} {
