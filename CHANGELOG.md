@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A limit on peers without a registration, per CoAP listener on UDP and DTLS: 100,000 by default, `-max-unregistered-peers` in `lwm2md`, `coap.WithMaxUnregisteredPeers` in Go. Before, requests from many (forged) addresses could take memory without limit. At the limit the longest idle one is closed to admit a new one; registered devices do not count and are never closed for it. The Bootstrap-Server and the firmware server keep at most 10,000 addresses per plain UDP listener (`MaxPeers` in Go). See `doc/config.md` (#997).
 - A setting for how many Registers can be in the admission service, `Authorize` or the registration store at the same time: `-max-concurrent-admissions` in `lwm2md`, `Config.MaxConcurrentAdmissions` in Go. The default is 64, which was the fixed limit before. Further Registers wait, and get 5.03 after 60 s; before, they waited without a limit. See `doc/config.md` (#1010).
 - An unfinished second transport for plain CoAP over UDP, off by default: `-udp-transport lean` in `lwm2md`, `coap.WithUDPTransport` in Go. It keeps no goroutine per device. It handles Register, Update, De-register and Send; requests to devices, notifications, block-wise requests and OSCORE do not work on it yet. See `doc/config.md` (#976).
+- Go API: `Executor.Resume` delivers a stored operation that an earlier `Submit` may have left behind, and `operations.ErrStore` marks a `Submit` that failed because of a store (#1031).
+- Go API: `Server.AwakeChecked` is `Awake` with the error of a registration store that fails (#1031).
 - Go API, for transport bindings: a `server.Peer` that implements `RegistrationPeer` is told when `Server.Registered` changes for it (#997).
 
 ### Changed
@@ -16,6 +18,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - At most 8192 DTLS or TLS handshakes can be unfinished per listener; at the limit the oldest is cancelled. v0.1.0 had no limit. In `lwm2md`, set it with `-max-pending-handshakes`.
 - A device connected over CoAP on UDP or DTLS uses one goroutine less (#1003).
 - Go API: `postgres.OpenDB` and `postgres.Open` limit their pool to 20 connections (`postgres.DefaultMaxConns`); `DB.SetMaxConns` changes it. `Devices.ReplayDeviceCreate` needs at least 2 (#984).
+- Go API: calls to the PostgreSQL stores fail when a step takes longer than 10 s (`postgres.DefaultCallTimeout`); `DB.SetCallTimeout` changes it. The error matches `context.DeadlineExceeded` where the method returns the cause (#1031).
+- The body of a device create with an `Idempotency-Key` and of a credential write is limited to 1 MiB (413 `payload_too_large`) and must arrive within 30 s (#1030).
 
 ### Fixed
 - CoAP over UDP and DTLS (#982): a Reset fails our request at once, a CoAP ping gets a Reset, a malformed datagram no longer closes the peer's connection, and a peer with a full receive queue no longer blocks the others.
@@ -26,6 +30,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A Register that waits for a slow admission service, `Authorize` callback or registration store no longer blocks Updates and De-registers of other devices (#1010).
 - When two endpoints are registered on one connection, it stays open until both registrations have ended, not only the first. A device whose Register waits longer than 16 s for a slow store is no longer disconnected meanwhile (#997).
 - `lwm2md` opens at most 20 PostgreSQL connections for its stores, besides those for admission; set it with `-postgres-max-conns`. Further work waits for a free connection. Before there was no limit, so when many devices registered at once PostgreSQL refused connections (`too many clients already`) and some devices got 5.03 (#984).
+- When PostgreSQL connections died silently (a failover, or a firewall that drops them), credential lookups and registrations waited for many minutes. Every wait for PostgreSQL now ends after 10 s, set with `-postgres-call-timeout`; the device or API client gets an error and can retry, and lost connections are replaced (#1031).
+- Device creates with an `Idempotency-Key` that never sent their body blocked those of all tenants. The body is now read before the store is used. Credential writes no longer lock the tenant's devices while they wait for their body (#1030).
+- A device create with an `Idempotency-Key` answers 500 when the store fails, not an empty 200 (#1032).
+- A 5xx answer to a create with an `Idempotency-Key` is no longer kept for 24 h, so a retry with the same key runs again and can succeed. This applies to devices, operations and trust anchors, with every store. While the server runs, a retried operation create never adds a second operation; the keys of operations are in memory, so after a restart it can (#1031).
+- `?wait=N` on an operation returns the operation as last known when the store fails during the wait (#1031).
+- An operation for a connected device is sent once the registration store answers again. After a failed lookup it stayed `queued` until the device's next message, or was dropped with `whenOffline: reject` (#1031).
+- An operation whose create got no answer from the store in time is delivered or expires as usual if it was stored after all, also for jobs. Before, it could stay `queued`, or be sent long after its `ttlSeconds` (#1031).
+- The result of an operation is stored once the store works again. Before, the operation stayed `sent` when the store failed while the device answered. If the store does not confirm that an operation is about to be sent, nothing is sent and it ends as `timeout`. While results wait, the log gets one summary every 30 s; results still waiting at shutdown are lost, and the log says how many (#1031).
+- A store that fails is no longer reported as a client error: a composite write with a `format` got 400, which was kept for the `Idempotency-Key`; `GET` and `DELETE` of a registration and `GET` of a device's model or credential got 404; API keys in PostgreSQL or SQLite got 401, now 503. Applying a device profile left out devices, and a job failed its task; now the first answers 500 and the second tries again (#1031).
+- Creating or listing a device's operations answers 500, not 404 `device_not_found`, when the store cannot look up the device (#1031).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

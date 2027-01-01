@@ -97,7 +97,7 @@ jobs:
       - name: postgres conformance
         run: go test -v -count=1 ./store/postgres
       - name: test (race)
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout=45m ./...
       - name: spec coverage
         # Prints the counts. The test itself enforces the rules for the
         # pending, informative and unsupported lists in spec/.

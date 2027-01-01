@@ -415,6 +415,7 @@ func main() {
 	jobRecoveryInterval := flag.Duration("job-claim-recovery-interval", 10*time.Second, "expired fleet job claim recovery interval")
 	storeFlag := flag.String("store", "memory", "device metadata and operations store: memory, sqlite:<path> or postgres:<dsn>")
 	postgresMaxConns := flag.Int("postgres-max-conns", postgres.DefaultMaxConns, "maximum PostgreSQL connections for all stores except admission (at least 2)")
+	postgresCallTimeout := flag.Duration("postgres-call-timeout", postgres.DefaultCallTimeout, "longest wait for a PostgreSQL connection or answer, for all stores (at least 1s)")
 	eventLogMaxEvents := flag.Int("event-log-max-events", memory.DefaultMaxEvents, "maximum events per tenant in the in-memory event log; the oldest are dropped first")
 	eventLogMaxBytes := flag.Int("event-log-max-bytes", memory.DefaultMaxEventBytes, "approximate maximum bytes per tenant in the in-memory event log; the oldest events are dropped first")
 	admissionURL := flag.String("admission-url", "", "optional HTTPS admission decision URL; empty disables")
@@ -480,6 +481,9 @@ func main() {
 	if *postgresMaxConns < 2 {
 		log.Fatal("postgres-max-conns must be at least 2")
 	}
+	if *postgresCallTimeout < time.Second {
+		log.Fatal("postgres-call-timeout must be at least 1s")
+	}
 	if *jobRecoveryInterval <= 0 {
 		log.Fatal("job-claim-recovery-interval must be positive")
 	}
@@ -509,7 +513,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	hook, err := buildAdmissionHook(admissionSettings{URL: *admissionURL, Timeout: *admissionTimeout, RequestKeyRef: *admissionRequestKeyRef, ResponseKeyRef: *admissionResponseKeyRef, PostgresMaxConns: *admissionPostgresMaxConns}, *storeFlag)
+	hook, err := buildAdmissionHook(admissionSettings{URL: *admissionURL, Timeout: *admissionTimeout, RequestKeyRef: *admissionRequestKeyRef, ResponseKeyRef: *admissionResponseKeyRef, PostgresMaxConns: *admissionPostgresMaxConns, PostgresCallTimeout: *postgresCallTimeout}, *storeFlag)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -538,6 +542,7 @@ func main() {
 		}
 		defer db.Close()
 		db.SetMaxConns(*postgresMaxConns)
+		db.SetCallTimeout(*postgresCallTimeout)
 		devices = &postgresDevices{Devices: db.Devices(), db: db}
 	} else if *storeFlag != "memory" {
 		log.Fatal("invalid -store: expected memory, sqlite:<path> or postgres:<dsn>")
