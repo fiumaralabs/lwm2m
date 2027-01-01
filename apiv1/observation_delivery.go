@@ -156,7 +156,9 @@ func (d *ObservationDelivery) deliver(v store.Observation, r *server.Registratio
 	})
 	if ob != nil {
 		for _, e := range d.early[ob.ID] {
-			d.notification(e)
+			if err := d.notification(e); err != nil { // acknowledged when it arrived
+				log.Printf("notification persistence failed: %v", err)
+			}
 		}
 		delete(d.early, ob.ID)
 	}
@@ -281,6 +283,9 @@ func (d *ObservationDelivery) notification(e server.Notification) error {
 				case lwm2m.TypeUnsigned:
 					value = n.Value.Uint
 				case lwm2m.TypeFloat:
+					if math.IsNaN(n.Value.Float) || math.IsInf(n.Value.Float, 0) {
+						continue // a time series cannot hold it, now or later
+					}
 					value = n.Value.Float
 				case lwm2m.TypeBoolean:
 					value = n.Value.Bool
@@ -293,8 +298,7 @@ func (d *ObservationDelivery) notification(e server.Notification) error {
 					at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
 				}
 				if err := d.series.Append(d.tenant, v.Device, n.Path.String(), at, value); err != nil {
-					log.Printf("time series append failed: %v", err)
-					persistErr = errors.Join(persistErr, err)
+					persistErr = errors.Join(persistErr, fmt.Errorf("time series append: %w", err))
 				}
 			}
 		}

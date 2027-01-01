@@ -57,23 +57,35 @@ func TestSendPersistenceFailureWithoutAdmission(t *testing.T) {
 			msg := &server.Message{Code: codes.POST, Path: "/dp", Format: &cf, MessageID: &mid, Payload: []byte(`[{"n":"/3/0/9","v":42}]`)}
 			resp, after := srv.HandleUplink(receiptPeer{id: id}, msg)
 			after()
-			if resp.Code != codes.Changed {
-				t.Fatalf("response %v", resp.Code)
+			if resp.Code != codes.ServiceUnavailable {
+				t.Fatalf("response %v, want 5.03", resp.Code)
 			}
 			if !strings.Contains(logs.String(), tc.diagnostic) || !strings.Contains(logs.String(), "injected") {
 				t.Fatalf("missing diagnostic %q: %s", tc.diagnostic, logs.String())
 			}
-			for _, table := range []string{"timeseries_points", "state_values", "events"} {
-				if table == tc.table {
-					continue
-				}
+			// The device sends the values again, as a new message.
+			if _, err := db.Exec(`DROP TRIGGER fail_send`); err != nil {
+				t.Fatal(err)
+			}
+			mid++
+			resp, after = srv.HandleUplink(receiptPeer{id: id}, msg)
+			after()
+			if resp.Code != codes.Changed {
+				t.Fatalf("resent: response %v", resp.Code)
+			}
+			for table, want := range map[string]int{"timeseries_points": 1, "state_values": 1, "events": 1} {
 				query := `SELECT count(*) FROM ` + table
-				if table == "events" {
+				switch table {
+				case "events":
 					query += ` WHERE type='lwm2m.send'`
+				case "timeseries_points":
+					if tc.table != table {
+						want = 2 // the stores share no transaction: stored before the failure, and again
+					}
 				}
 				var count int
-				if err := db.QueryRow(query).Scan(&count); err != nil || count != 1 {
-					t.Errorf("%s count=%d err=%v", table, count, err)
+				if err := db.QueryRow(query).Scan(&count); err != nil || count != want {
+					t.Errorf("%s count=%d err=%v, want %d", table, count, err, want)
 				}
 			}
 		})
@@ -115,15 +127,15 @@ func TestSendEventStoreFailureRetry(t *testing.T) {
 	cf := lwm2m.FormatSenMLJSON
 	mid := uint16(42)
 	msg := &server.Message{Code: codes.POST, Path: "/dp", Format: &cf, MessageID: &mid, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
-	send := func() {
+	send := func(want codes.Code) {
 		t.Helper()
 		resp, after := srv.HandleUplink(receiptPeer{id: id}, msg)
 		after()
-		if resp.Code != codes.Changed {
-			t.Fatalf("response %v", resp.Code)
+		if resp.Code != want {
+			t.Fatalf("response %v, want %v", resp.Code, want)
 		}
 	}
-	send()
+	send(codes.ServiceUnavailable)
 	if len(outcomes) != 1 || outcomes[0] != "error" {
 		t.Fatalf("failed send outcomes %v", outcomes)
 	}
@@ -134,8 +146,8 @@ func TestSendEventStoreFailureRetry(t *testing.T) {
 	if _, err := db.Exec(`DROP TRIGGER fail_send`); err != nil {
 		t.Fatal(err)
 	}
-	send()
-	send()
+	send(codes.Changed)
+	send(codes.Changed)
 	if len(outcomes) != 3 || outcomes[1] != "recorded" || outcomes[2] != "duplicate" {
 		t.Fatalf("retry outcomes %v", outcomes)
 	}
