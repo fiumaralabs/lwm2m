@@ -57,6 +57,17 @@ At the limit, the oldest unfinished handshake is cancelled to admit a new one, a
 - **Restart of a large fleet:** devices that are already admitted wait for their turn too. If so many reconnect at the same moment that the store needs more than 60 s for them, the last ones get 5.03 and have to retry. A higher limit can help if no admission service has to be protected.
 - **The number of waiting Registers has no limit of its own**, only the 60 s. Each one is a connected device with a request in progress.
 
+`udp-transport` selects what serves `coap`: `gocoap` (the default) or `lean`. It is also available as `-udp-transport`. It does not change DTLS, TCP, the Bootstrap-Server or the firmware server.
+
+**`lean` is unfinished. Use it for benchmarks, not for devices you depend on.** It serves Register, Update, De-register and Send without a goroutine per device. On `coap` these do not work with it yet:
+
+- **Requests to devices**, such as Read, Write, Execute and Observe: they fail at once.
+- **Notifications:** they get no answer, so a device sends a confirmable one again and then drops the observation.
+- **Block-wise requests**, such as a Register whose object list takes more than one block: 4.02. Such a device cannot register.
+- **OSCORE:** a protected request gets 4.02. An endpoint with OSCORE credentials gets 4.01 without OSCORE, so it cannot register on `coap` at all.
+
+On Linux, `lean` opens one socket per CPU on the same port. If that port is taken it does not start, but two daemons that start at the same moment can both succeed, and each then gets part of the traffic. Messages it drops for lack of room are counted in `lwm2m_coap_udp_refused_total`, see [metrics](metrics.md). To go back, restart with `gocoap`; devices register again as after any restart.
+
 The Bootstrap-Server and the firmware server have their own limit, which is not a setting of `lwm2md`: 10,000 addresses per plain UDP listener. Their clients never register, so all of them count. At the limit an address that has been silent for a second is closed to admit a new one, unless a request to it is in flight, as during a bootstrap session. A firmware download continues with its next block. Their DTLS sessions are not limited, because they take valid credentials; they are closed after 16 to 20 s of silence.
 
 ## Stores

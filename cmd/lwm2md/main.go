@@ -444,6 +444,7 @@ func main() {
 	maxPendingHandshakes := flag.Int("max-pending-handshakes", dtlscoap.DefaultMaxPendingHandshakes, "maximum unfinished DTLS handshakes per listener; at the limit the oldest is cancelled")
 	maxUnregisteredPeers := flag.Int("max-unregistered-peers", coap.DefaultMaxUnregisteredPeers, "maximum addresses or DTLS sessions without a registration per device-management CoAP listener; at the limit the longest idle one is closed")
 	maxConcurrentAdmissions := flag.Int("max-concurrent-admissions", server.DefaultMaxConcurrentAdmissions, "maximum Registers in the admission service or the registration store at the same time; further ones wait up to 60 s and then get 5.03")
+	udpTransport := flag.String("udp-transport", string(coap.DefaultUDPTransport), "what serves -coap: gocoap, or lean, which is unfinished and for benchmarks only (see doc/config.md)")
 	fwDir := flag.String("fw-dir", "", "serve the files in this directory for firmware pull (/5/0/1 = coap[s]://host:port/<name>)")
 	fwCoap := flag.String("fw-coap", ":5693", "firmware CoAP/UDP address; enabled with -fw-dir or explicit address")
 	fwCoaps := flag.String("fw-coaps", ":5694", "firmware CoAP/DTLS address (server PSKs); enabled with -fw-dir or explicit address")
@@ -473,6 +474,9 @@ func main() {
 	}
 	if *maxConcurrentAdmissions <= 0 {
 		log.Fatal("max-concurrent-admissions must be positive")
+	}
+	if t := coap.UDPTransport(*udpTransport); t != coap.UDPGoCoAP && t != coap.UDPLean {
+		log.Fatal("udp-transport must be gocoap or lean")
 	}
 	if *eventLogMaxEvents <= 0 || *eventLogMaxBytes <= 0 {
 		log.Fatal("event-log-max-events and event-log-max-bytes must be positive")
@@ -702,7 +706,7 @@ func main() {
 			}
 		}
 	}()
-	cb = newMetricsBinding(srv, coap.WithMaxPendingHandshakes(*maxPendingHandshakes), coap.WithMaxUnregisteredPeers(*maxUnregisteredPeers))
+	cb = newMetricsBinding(srv, coap.WithMaxPendingHandshakes(*maxPendingHandshakes), coap.WithMaxUnregisteredPeers(*maxUnregisteredPeers), coap.WithUDPTransport(coap.UDPTransport(*udpTransport)))
 	if durable, ok := devices.(*sqlite.Devices); ok {
 		configureDaemonOSCORE(cb, durable)
 	}
@@ -788,6 +792,9 @@ func main() {
 			log.Fatalf("%s %s: %v", name, addr, err)
 		}
 		log.Printf("%s listening on %v", name, a)
+	}
+	if *coapAddr != "" && coap.UDPTransport(*udpTransport) == coap.UDPLean {
+		log.Print("udp-transport lean is unfinished. On -coap these do not work yet: requests to devices, notifications, OSCORE, and block-wise requests such as a large Register. A device with OSCORE credentials cannot register there.")
 	}
 	listen("coap", *coapAddr, func(a string) (net.Addr, error) { return cb.ListenUDP(a) })
 	listen("coaps", *coaps, func(a string) (net.Addr, error) {

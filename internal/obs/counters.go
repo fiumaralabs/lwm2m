@@ -3,6 +3,8 @@ package obs
 import (
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -21,6 +23,7 @@ type Counters struct {
 	handshakes           uint64
 	inboundCONDuplicates uint64
 	receiptFailures      uint64
+	udpRefused           map[string]uint64
 }
 
 var durationBuckets = [...]float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60}
@@ -39,6 +42,23 @@ func (c *Counters) InboundCONDuplicate() {
 	c.mu.Lock()
 	c.inboundCONDuplicates++
 	c.mu.Unlock()
+}
+
+var udpRefusals = map[string]bool{
+	"peer_queue": true, "name_queue": true, "queue": true, "memory": true, "peers": true, "reply_dropped": true, "notification": true,
+}
+
+// UDPRefused records a message that the lean UDP transport did not answer.
+func (c *Counters) UDPRefused(reason string) {
+	if !udpRefusals[reason] {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.udpRefused == nil {
+		c.udpRefused = make(map[string]uint64)
+	}
+	c.udpRefused[reason]++
 }
 
 // ReceiptPersistFailure records one uplink receipt persistence failure.
@@ -180,10 +200,15 @@ func (c *Counters) write(w io.Writer) {
 	handshakes := c.handshakes
 	inboundCONDuplicates := c.inboundCONDuplicates
 	receiptFailures := c.receiptFailures
+	udpRefused := maps.Clone(c.udpRefused)
 	c.mu.Unlock()
 	fmt.Fprintf(w, "# HELP lwm2m_admission_receipt_persist_failures_total Uplink receipt persistence failures.\n# TYPE lwm2m_admission_receipt_persist_failures_total counter\nlwm2m_admission_receipt_persist_failures_total %d\n", receiptFailures)
 	fmt.Fprintf(w, "# HELP lwm2m_dtls_handshakes_total Successful DTLS handshakes.\n# TYPE lwm2m_dtls_handshakes_total counter\nlwm2m_dtls_handshakes_total %d\n", handshakes)
 	fmt.Fprintf(w, "# HELP lwm2m_coap_retransmissions_total Server-observed duplicate inbound confirmable messages.\n# TYPE lwm2m_coap_retransmissions_total counter\nlwm2m_coap_retransmissions_total{direction=\"inbound\"} %d\n", inboundCONDuplicates)
+	fmt.Fprint(w, "# HELP lwm2m_coap_udp_refused_total Messages that the lean UDP transport did not answer.\n# TYPE lwm2m_coap_udp_refused_total counter\n")
+	for _, reason := range slices.Sorted(maps.Keys(udpRefused)) {
+		fmt.Fprintf(w, "lwm2m_coap_udp_refused_total{reason=%q} %d\n", reason, udpRefused[reason])
+	}
 	fmt.Fprintf(w, "# HELP lwm2m_webhook_backlog Webhook deliveries awaiting a terminal state.\n# TYPE lwm2m_webhook_backlog gauge\nlwm2m_webhook_backlog %d\n", backlog)
 	fmt.Fprint(w, "# HELP lwm2m_registration_events_total Registration lifecycle events.\n# TYPE lwm2m_registration_events_total counter\n")
 	for _, kind := range []string{"register", "update", "deregister", "expired"} {
