@@ -34,7 +34,9 @@ type Config struct {
 	// call RevokeSecurity or Security().Put/Remove synchronously; revoke from
 	// a separate goroutine.
 	OnEvent func(Event)
-	// OnSendPersist persists Send effects before their receipt is committed.
+	// OnSendPersist stores the values of a Send before it is answered. On an
+	// error the device gets 5.03 and there is no SendReceived event, so return
+	// one only if sending the same values again can succeed.
 	// Legacy effect recorders may repeat this callback on duplicate Sends;
 	// use an error-aware recorder for duplicate suppression before persistence.
 	OnSendPersist func(SendReceived) error
