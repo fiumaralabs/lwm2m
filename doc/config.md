@@ -110,6 +110,8 @@ JWT authentication is off when all JWT settings are unset. Configure `jwt-issuer
 
 Only enable `mqtt-trust-broker-acl` if the broker authenticates each publisher and enforces that only principal P can publish on `{prefix}/lwm2m/rd/P`, except for the trusted server itself. Protect the broker connection against impersonation, restrict administrative and server credentials, and remove any retained messages published before these ACLs were enforced. The server sees only the topic, not the publisher's credentials: it infers P from the topic under this operator-supplied guarantee. A misconfigured broker lets a publisher impersonate another endpoint, including one with other credentials. Endpoint topics must have a single nonempty final level. This option does not implement broker attestation.
 
+The MQTT binding has no OSCORE, so a device with an OSCORE credential is refused over MQTT, with or without `mqtt-trust-broker-acl`.
+
 ## Device-facing server information
 
 `advertise-coap` and `advertise-coaps` optionally set the device-reachable URIs reported in `/v1/info`, for example `coap://devices.example.com:5683` and `coaps://devices.example.com:5684`. They are also available as flags. Choose addresses reachable by your devices, including any externally mapped ports. The daemon never derives advertised URIs from its bind addresses, and omits a URI when its corresponding listener is disabled. With no advertised URIs, `endpoints` is empty.

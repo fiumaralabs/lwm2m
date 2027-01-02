@@ -70,7 +70,8 @@ type RegistrationPeer interface {
 // peer are protected with the credentials that endpoint ep has now. Otherwise
 // it returns ErrPeerRevoked, or an error wrapping ErrRegistrationUnavailable if
 // that cannot be told. The Server asks it for every request and notification,
-// besides checking Identity against the SecurityStore.
+// besides checking Identity against the SecurityStore. The messages of a Peer
+// without it count as sent without OSCORE, see AddOSCORELookup.
 type CredentialPeer interface {
 	CheckCredential(ep string) error
 }

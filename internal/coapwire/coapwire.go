@@ -146,6 +146,8 @@ var (
 	// ErrUnprotected refuses a plain request on a channel that only
 	// carries OSCORE (Config.RequireOSCORE).
 	ErrUnprotected = errors.New("coapwire: channel requires OSCORE")
+
+	errCredentialLookup = fmt.Errorf("coapwire: notification dropped, OSCORE credential lookup failed: %w", server.ErrRegistrationUnavailable)
 )
 
 // Config configures a Conn.
@@ -371,6 +373,17 @@ func (c *Conn) Receive(ctx context.Context, b []byte) error {
 			ch <- received{f, b}
 		case handled: // OSCORE notification, delivered or dropped
 		case m.Observe != nil:
+			// Unprotected. One for an OSCORE observation is dropped below
+			// without a Reset (see refusesNotification).
+			if id, _ := c.cfg.Server.ObservationIdentity(m.Token); id.Mode != server.ModeOSCORE {
+				switch c.cfg.Server.RefuseUnprotected(c, m) {
+				case 0:
+				case codes.Unauthorized:
+					return c.send(ctx, Frame{Type: message.Reset, MID: f.MID})
+				default:
+					return errCredentialLookup // without an ACK the device sends it again
+				}
+			}
 			if err := c.cfg.Server.AcceptNotification(c, m); err != nil {
 				return err // not stored: without an ACK the device sends it again
 			}
@@ -418,7 +431,7 @@ func (c *Conn) Receive(ctx context.Context, b []byte) error {
 			resp = c.cfg.Intercept(m)
 		}
 		if resp == nil {
-			resp, after = c.cfg.Server.HandleUplink(c, m)
+			resp, after = c.cfg.Server.UnprotectedRequest(c, m)
 		}
 		if resp == nil {
 			resp = &server.Message{Code: codes.InternalServerError}

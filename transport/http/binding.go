@@ -96,7 +96,7 @@ func (b *Binding) ServeHTTP(w nethttp.ResponseWriter, r *nethttp.Request) {
 			p.setEP(reg.Endpoint)
 		}
 	}
-	resp, after := b.srv.HandleUplink(p, msg)
+	resp, after := b.srv.UnprotectedRequest(p, msg) // no OSCORE on this binding
 	if resp.Code == codes.Created && len(resp.Location) == 2 {
 		if reg, ok := b.srv.Store().ByID(resp.Location[1]); ok {
 			p.setEP(reg.Endpoint) // ep derived from the certificate (REG-02)

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
@@ -13,7 +14,8 @@ import (
 
 // SecurityStore persists server credentials in the same database as Devices.
 // PSK keys are stored unencrypted; protect the database and its backups.
-// Lookup methods fail closed on database errors; All returns nil on a read failure.
+// ByEndpoint and ByPSKIdentity find nothing when the database fails; use the
+// Checked methods to tell that from no credential. All returns nil then.
 //
 //go:embed 015_security_updated_at.sql
 var securityUpdatedAtMigration string
@@ -69,18 +71,40 @@ func scanSecurityError(row securityScanner) (server.SecurityInfo, error) {
 	}
 	return v, nil
 }
-func scanSecurity(row securityScanner) (server.SecurityInfo, bool) {
+
+// errSecurityLookup has no cause: a database error may contain credential values.
+var errSecurityLookup = fmt.Errorf("sqlite: security credential lookup failed: %w", server.ErrRegistrationUnavailable)
+
+func checkedSecurity(row securityScanner) (server.SecurityInfo, bool, error) {
 	v, err := scanSecurityError(row)
-	return v, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return server.SecurityInfo{}, false, nil
+	}
+	if err != nil {
+		return server.SecurityInfo{}, false, errSecurityLookup
+	}
+	return v, true, nil
 }
 func (s *SecurityStore) ByEndpoint(ep string) (server.SecurityInfo, bool) {
-	return scanSecurity(s.db.QueryRow("SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE endpoint=?", ep))
+	v, ok, _ := s.ByEndpointChecked(ep)
+	return v, ok
+}
+
+// ByEndpointChecked tells a failed lookup from an endpoint without credentials.
+func (s *SecurityStore) ByEndpointChecked(ep string) (server.SecurityInfo, bool, error) {
+	return checkedSecurity(s.db.QueryRow("SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE endpoint=?", ep))
 }
 func (s *SecurityStore) ByPSKIdentity(id string) (server.SecurityInfo, bool) {
+	v, ok, _ := s.ByPSKIdentityChecked(id)
+	return v, ok
+}
+
+// ByPSKIdentityChecked tells a failed lookup from an unknown identity.
+func (s *SecurityStore) ByPSKIdentityChecked(id string) (server.SecurityInfo, bool, error) {
 	if id == "" {
-		return server.SecurityInfo{}, false
+		return server.SecurityInfo{}, false, nil
 	}
-	return scanSecurity(s.db.QueryRow("SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE psk_identity=?", id))
+	return checkedSecurity(s.db.QueryRow("SELECT endpoint,psk_identity,psk_key,x509,updated_at FROM security WHERE psk_identity=?", id))
 }
 func (s *SecurityStore) Remove(ep string) (server.SecurityInfo, bool, error) {
 	v, err := scanSecurityError(s.db.QueryRow("DELETE FROM security WHERE endpoint=? RETURNING endpoint,psk_identity,psk_key,x509,updated_at", ep))
@@ -100,8 +124,8 @@ func (s *SecurityStore) All() []server.SecurityInfo {
 	defer rows.Close()
 	out := make([]server.SecurityInfo, 0)
 	for rows.Next() {
-		v, ok := scanSecurity(rows)
-		if !ok {
+		v, err := scanSecurityError(rows)
+		if err != nil {
 			return nil
 		}
 		out = append(out, v)
@@ -112,4 +136,7 @@ func (s *SecurityStore) All() []server.SecurityInfo {
 	return out
 }
 
-var _ server.SecurityStore = (*SecurityStore)(nil)
+var (
+	_ server.SecurityStore        = (*SecurityStore)(nil)
+	_ server.CheckedSecurityStore = (*SecurityStore)(nil)
+)

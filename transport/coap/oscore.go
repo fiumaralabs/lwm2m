@@ -84,6 +84,7 @@ func (b *Binding) EnableOSCORE() *OSCORE {
 	if !b.oscore.CompareAndSwap(nil, o) {
 		return b.oscore.Load()
 	}
+	b.srv.AddOSCORELookup(o.bound) // for the other bindings of the server
 	return o
 }
 

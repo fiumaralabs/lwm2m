@@ -117,6 +117,9 @@ type Server struct {
 	asyncCancel       context.CancelFunc
 	uplinkClock       time.Time // protected by uplinkInflight
 	uplinkClockBehind bool
+
+	// oscoreLookups is append-only and protected by mu, see AddOSCORELookup.
+	oscoreLookups []func(endpoint string) (bool, error)
 }
 
 // New returns a Server. Connect transports to it (e.g. coap.New) to serve

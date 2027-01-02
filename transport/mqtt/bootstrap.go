@@ -38,6 +38,9 @@ func (b *Binding) bootstrapUplink(ep string, m *Message) {
 	resp, after := &server.Message{Code: code}, func() {}
 	if code == 0 {
 		resp, after = b.bs.HandleUplink(b.peer(ep), req)
+		if resp.Code == codes.Unauthorized && *m.Operation == OpBootstrapRequest {
+			resp.Code = codes.BadRequest // T Tbl 8.5-1 has 401 for the Pack only, see refuse
+		}
 	}
 	b.respond(ep, m.Token, resp)
 	after() // the session's first request follows the 204

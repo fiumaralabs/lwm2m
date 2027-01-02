@@ -448,8 +448,9 @@ func (s *Server) checkCredential(peer Peer, ep string) codes.Code {
 		} else if err != nil {
 			return codes.Unauthorized
 		}
+		return 0
 	}
-	return 0
+	return s.oscoreRequired(ep) // no OSCORE on this peer
 }
 
 // refusedSender is checkCredential for the client of an existing registration:
