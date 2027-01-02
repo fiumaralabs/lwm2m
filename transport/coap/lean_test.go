@@ -208,9 +208,10 @@ func TestLeanForgetsDevices(t *testing.T) {
 	if n := l.Peers(); n != 50 {
 		t.Errorf("%d peers after 20 s, want 50: a copy of a request that had an effect can still come", n)
 	}
-	l.CheckIdle(250e9)
-	if n, b := l.Peers(), l.Memory(); n != 0 || b != 0 {
-		t.Errorf("%d peers and %d bytes after the lifetime, want none", n, b)
+	// The check skips a peer whose worker is not done yet, which can be after the
+	// device has its reply, and is repeated, as the listener does.
+	if !eventually(func() bool { l.CheckIdle(250e9); return l.Peers() == 0 && l.Memory() == 0 }) {
+		t.Errorf("%d peers and %d bytes after the lifetime, want none", l.Peers(), l.Memory())
 	}
 }
 
