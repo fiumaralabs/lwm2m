@@ -47,7 +47,7 @@ func testOSCORERemoveDuringLookup(t *testing.T, call string, replaced bool) {
 		return p, g, ok, nil
 	}
 	loaded := make(chan error, 1)
-	go func() { loaded <- o.load(nil, "pump") }()
+	go func() { _, err := o.load(nil, "pump"); loaded <- err }()
 	<-started
 	mu.Lock()
 	params, gen, exists = clientParams("new").Reverse(), [16]byte{2}, replaced
