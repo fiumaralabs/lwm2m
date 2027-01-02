@@ -253,37 +253,38 @@ func (o *OSCORE) Context(ep string) (*oscore.Context, bool) {
 	return e.Context(), true
 }
 
+// bound reports whether ep has an OSCORE credential. It goes by what load read,
+// not by a second Get: Remove can drop the context in between, while the
+// credential is being replaced.
 func (o *OSCORE) bound(ep string) (bool, error) {
-	_, ok := o.Get(ep)
-	if !ok {
-		if err := o.load(nil, ep); err != nil {
-			return false, err
-		}
-		_, ok = o.Get(ep)
+	if _, ok := o.Get(ep); ok {
+		return true, nil
 	}
-	return ok, nil
+	return o.load(nil, ep)
 }
 
-func (o *OSCORE) load(kid []byte, endpoint string) error {
+// load installs the context of a stored credential and reports whether there
+// is such a credential, also when its context cannot be installed.
+func (o *OSCORE) load(kid []byte, endpoint string) (bool, error) {
 	if o.Lookup == nil {
-		return nil
+		return false, nil
 	}
 	l := o.startLoad()
 	defer o.endLoad(l)
 	for {
 		name, p, ok, err := o.Lookup(kid, endpoint)
 		if err != nil {
-			return fmt.Errorf("oscore lookup: %w: %w", server.ErrRegistrationUnavailable, err)
+			return false, fmt.Errorf("oscore lookup: %w: %w", server.ErrRegistrationUnavailable, err)
 		}
 		if !ok {
-			return nil
+			return false, nil
 		}
 		if _, exists := o.Get(name); exists {
-			return nil
+			return true, nil
 		}
 		c, gen, err := o.prepare(name, p)
 		if done, err := o.install(l, name, p, c, gen, false, err); done {
-			return err
+			return true, err
 		}
 	}
 }
@@ -444,7 +445,7 @@ func (o *OSCORE) serve(in message.Message, peerOf func(*oscore.Entry) *oscorePee
 	nop := func() {}
 	if v, err := in.Options.GetBytes(oscore.OptionOSCORE); err == nil {
 		if h, err := oscore.ParseHeader(v); err == nil && h.KID != nil && !o.HasRecipient(h.KID) {
-			if err := o.load(h.KID, ""); errors.Is(err, server.ErrRegistrationUnavailable) {
+			if _, err := o.load(h.KID, ""); errors.Is(err, server.ErrRegistrationUnavailable) {
 				return oscore.PlainError(codes.ServiceUnavailable, ""), nop
 			} else if err != nil {
 				return oscore.PlainError(codes.Unauthorized, ""), nop
