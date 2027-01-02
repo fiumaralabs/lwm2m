@@ -19,6 +19,7 @@ import (
 // NewTrustAnchorHandler returns an authenticated-context handler for future router wiring.
 // Callers must wrap it in Authenticate; scope enforcement is performed here.
 func NewTrustAnchorHandler(store TrustAnchorStore) http.Handler {
+	checked := checkedTrustAnchors(store)
 	return RequireScope("credentials:write")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		const path = "/v1/trust-anchors"
 		collection := r.URL.Path == path
@@ -45,7 +46,10 @@ func NewTrustAnchorHandler(store TrustAnchorStore) http.Handler {
 				w.Header().Set("ETag", trustAnchorETag(a))
 				deviceJSON(w, 201, a)
 			}
-			if result, ok := store.Replay(tenant, idem); ok {
+			if result, ok, err := checked.ReplayChecked(tenant, idem); err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot look up the Idempotency-Key")
+				return
+			} else if ok {
 				respond(result)
 				return
 			}
@@ -71,9 +75,13 @@ func NewTrustAnchorHandler(store TrustAnchorStore) http.Handler {
 			}
 			respond(store.CreateResult(tenant, idem, result))
 		case collection && r.Method == http.MethodGet:
-			listTrustAnchors(w, r, store, tenant)
+			listTrustAnchors(w, r, checked, tenant)
 		case !collection && r.Method == http.MethodGet:
-			a, ok := store.Get(tenant, key)
+			a, ok, err := checked.GetChecked(tenant, key)
+			if err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot get trust anchor")
+				return
+			}
 			if !ok {
 				WriteProblem(w, 404, "not_found", "Unknown trust anchor")
 				return
@@ -81,7 +89,11 @@ func NewTrustAnchorHandler(store TrustAnchorStore) http.Handler {
 			w.Header().Set("ETag", trustAnchorETag(a))
 			deviceJSON(w, 200, a)
 		case !collection && r.Method == http.MethodDelete:
-			found, matched := store.DeleteMatch(tenant, key, webhookIfMatch(r))
+			found, matched, err := checked.DeleteMatchChecked(tenant, key, webhookIfMatch(r))
+			if err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot delete trust anchor")
+				return
+			}
 			if !found {
 				WriteProblem(w, 404, "not_found", "Unknown trust anchor")
 				return
@@ -141,7 +153,7 @@ type trustAnchorCursor struct {
 	After  string `json:"after"`
 }
 
-func listTrustAnchors(w http.ResponseWriter, r *http.Request, store TrustAnchorStore, tenant string) {
+func listTrustAnchors(w http.ResponseWriter, r *http.Request, store CheckedTrustAnchorStore, tenant string) {
 	q := r.URL.Query()
 	for _, name := range []string{"limit", "cursor"} {
 		if v, ok := q[name]; ok && (len(v) != 1 || v[0] == "") {
@@ -168,7 +180,11 @@ func listTrustAnchors(w http.ResponseWriter, r *http.Request, store TrustAnchorS
 		}
 		after = c.After
 	}
-	all := store.List(tenant)
+	all, err := store.ListChecked(tenant)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Cannot list trust anchors")
+		return
+	}
 	items := make([]TrustAnchor, 0, limit)
 	next := ""
 	for _, a := range all {
