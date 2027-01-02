@@ -48,17 +48,24 @@ func (d *ObservationDelivery) Create(tenant string, v store.Observation) error {
 	if tenant != d.tenant {
 		return store.ErrTenant
 	}
+	// Look up first: after a failure the caller can retry, and an observation
+	// that is not stored is not left without a start.
+	r, ok, err := server.Checked(d.srv.Store()).ByEndpointChecked(v.Device)
+	if err != nil {
+		return err
+	}
 	if err := d.ObservationDeliveryStore.Create(tenant, v); err != nil {
 		return err
 	}
-	d.start(v)
+	if ok {
+		d.start(v, r)
+	}
 	return nil
 }
 
 // start requires mu and pins both the generation and registration for delivery.
-func (d *ObservationDelivery) start(v store.Observation) {
-	r, ok := d.srv.Store().ByEndpoint(v.Device)
-	if !ok || v.Status == "ended" {
+func (d *ObservationDelivery) start(v store.Observation, r *server.Registration) {
+	if v.Status == "ended" {
 		return
 	}
 	if _, ok := d.busy[v.ID]; ok {
@@ -226,8 +233,18 @@ func (d *ObservationDelivery) HandleEvent(event server.Event) {
 			d.drop(e.Replaced.Endpoint)
 		}
 		records, _ := d.List(d.tenant, e.Registration.Endpoint)
+		if len(records) == 0 {
+			return // without a lookup for each Register
+		}
+		r, ok, err := server.Checked(d.srv.Store()).ByEndpointChecked(e.Registration.Endpoint)
+		if err != nil {
+			r, ok = e.Registration, true // as it was when the device registered
+		}
+		if !ok {
+			return
+		}
 		for _, v := range records {
-			d.start(v)
+			d.start(v, r)
 		}
 	case server.Deregistered:
 		// Ignore a late deregistration for an already replaced session.
