@@ -70,6 +70,12 @@ func (r *Responder) Put(name string, p Params) error {
 	if err != nil {
 		return err
 	}
+	return r.PutContext(name, p, c)
+}
+
+// PutContext is Put with the context c that New returned for p. New can wait
+// for the SequenceStore; PutContext does not.
+func (r *Responder) PutContext(name string, p Params, c *Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byName == nil {

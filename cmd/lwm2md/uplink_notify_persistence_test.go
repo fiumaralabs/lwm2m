@@ -354,8 +354,8 @@ func testNotifyPersistenceRetry(t *testing.T, failState bool) {
 	srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })
 	defer srv.SetUplinkCompletionHookForTest(nil)
 	if phase != "second" {
-		if err := srv.AcceptNotification(peer, msg); err != nil {
-			t.Fatalf("publish effect failure gap: %v", err)
+		if err := srv.AcceptNotification(peer, msg); err == nil {
+			t.Fatal("a notification that was not stored was accepted")
 		}
 		if len(outcomes) != 1 || outcomes[0] != "error" {
 			t.Fatalf("failed outcome: %v", outcomes)

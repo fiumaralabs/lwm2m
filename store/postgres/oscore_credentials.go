@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/sha512"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"hash"
@@ -40,8 +41,17 @@ func scanOSCORE(row oscoreScanner) (store.OSCORECredential, error) {
 	return c, nil
 }
 func (s *OSCORECredentials) Get(tenant, endpoint string) (store.OSCORECredential, bool) {
+	c, ok, _ := s.GetChecked(tenant, endpoint)
+	return c, ok
+}
+
+// GetChecked is Get with store failures reported.
+func (s *OSCORECredentials) GetChecked(tenant, endpoint string) (store.OSCORECredential, bool, error) {
 	c, err := scanOSCORE(s.db.QueryRow(`SELECT params,updated_at FROM oscore_credentials WHERE tenant=$1 AND endpoint=$2`, tenant, endpoint))
-	return c, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.OSCORECredential{}, false, nil
+	}
+	return c, err == nil, err
 }
 
 // Salt fingerprints follow the existing conservative cross-algorithm uniqueness rule.

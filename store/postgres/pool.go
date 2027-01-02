@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,10 +31,33 @@ var errCallTimeout = fmt.Errorf("postgres: no answer within the call timeout: %w
 type pool struct {
 	db      *sql.DB
 	timeout time.Duration
+	end     *shutdown
+}
+
+// shutdown makes calls fail without waiting once one of them reached its limit
+// after begun was set. Otherwise a shutdown takes the limit for each call that
+// it makes, or waits for, one after the other.
+type shutdown struct {
+	begun  atomic.Bool
+	failed context.Context // ends at that first timeout
+	fail   context.CancelFunc
+}
+
+func newShutdown() *shutdown {
+	s := &shutdown{}
+	s.failed, s.fail = context.WithCancel(context.Background())
+	return s
+}
+
+// timedOut notes that a call reached its limit.
+func (s *shutdown) timedOut() {
+	if s.begun.Load() {
+		s.fail()
+	}
 }
 
 func openPool(dsn string) *pool {
-	p := &pool{timeout: DefaultCallTimeout}
+	p := &pool{timeout: DefaultCallTimeout, end: newShutdown()}
 	p.db = sql.OpenDB(&connector{dsn: dsn, pool: p})
 	return p
 }
@@ -97,15 +121,19 @@ type limit struct {
 	cancel  context.CancelCauseFunc
 	timer   *time.Timer
 	timeout time.Duration
+	pool    *shutdown
+	release func() bool // from pool
 }
 
-func newLimit(ctx context.Context, timeout time.Duration) *limit {
+func newLimit(ctx context.Context, timeout time.Duration, pool *shutdown) *limit {
 	ctx, cancel := context.WithCancelCause(ctx)
-	return &limit{ctx, cancel, time.AfterFunc(timeout, func() { cancel(errCallTimeout) }), timeout}
+	timer := time.AfterFunc(timeout, func() { cancel(errCallTimeout); pool.timedOut() })
+	return &limit{ctx, cancel, timer, timeout, pool, context.AfterFunc(pool.failed, func() { cancel(errCallTimeout) })}
 }
 
 func (l *limit) end() {
 	l.timer.Stop()
+	l.release()
 	l.cancel(nil)
 }
 
@@ -124,15 +152,15 @@ type querier interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func limitedExec(ctx context.Context, q querier, timeout time.Duration, query string, args []any) (sql.Result, error) {
-	l := newLimit(ctx, timeout)
+func limitedExec(ctx context.Context, q querier, timeout time.Duration, pool *shutdown, query string, args []any) (sql.Result, error) {
+	l := newLimit(ctx, timeout, pool)
 	defer l.end()
 	result, err := q.ExecContext(l.ctx, query, args...)
 	return result, l.err(err)
 }
 
-func limitedQuery(ctx context.Context, q querier, timeout time.Duration, query string, args []any) (*poolRows, error) {
-	l := newLimit(ctx, timeout)
+func limitedQuery(ctx context.Context, q querier, timeout time.Duration, pool *shutdown, query string, args []any) (*poolRows, error) {
+	l := newLimit(ctx, timeout, pool)
 	rows, err := q.QueryContext(l.ctx, query, args...)
 	if err != nil {
 		defer l.end()
@@ -141,8 +169,8 @@ func limitedQuery(ctx context.Context, q querier, timeout time.Duration, query s
 	return &poolRows{rows, l}, nil
 }
 
-func limitedQueryRow(ctx context.Context, q querier, timeout time.Duration, query string, args []any) *poolRow {
-	l := newLimit(ctx, timeout)
+func limitedQueryRow(ctx context.Context, q querier, timeout time.Duration, pool *shutdown, query string, args []any) *poolRow {
+	l := newLimit(ctx, timeout, pool)
 	return &poolRow{q.QueryRowContext(l.ctx, query, args...), l}
 }
 
@@ -178,7 +206,7 @@ func (r *poolRows) Close() error {
 // withTransfer returns p with a second more per MiB, for statements that carry up
 // to n bytes in one value.
 func (p *pool) withTransfer(n int64) *pool {
-	return &pool{p.db, p.timeout + time.Duration(n>>20)*time.Second}
+	return &pool{p.db, p.timeout + time.Duration(n>>20)*time.Second, p.end}
 }
 
 func (p *pool) Close() error { return p.db.Close() }
@@ -188,7 +216,7 @@ func (p *pool) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (p *pool) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return limitedExec(ctx, p.db, p.timeout, query, args)
+	return limitedExec(ctx, p.db, p.timeout, p.end, query, args)
 }
 
 func (p *pool) Query(query string, args ...any) (*poolRows, error) {
@@ -196,7 +224,7 @@ func (p *pool) Query(query string, args ...any) (*poolRows, error) {
 }
 
 func (p *pool) QueryContext(ctx context.Context, query string, args ...any) (*poolRows, error) {
-	return limitedQuery(ctx, p.db, p.timeout, query, args)
+	return limitedQuery(ctx, p.db, p.timeout, p.end, query, args)
 }
 
 func (p *pool) QueryRow(query string, args ...any) *poolRow {
@@ -204,14 +232,14 @@ func (p *pool) QueryRow(query string, args ...any) *poolRow {
 }
 
 func (p *pool) QueryRowContext(ctx context.Context, query string, args ...any) *poolRow {
-	return limitedQueryRow(ctx, p.db, p.timeout, query, args)
+	return limitedQueryRow(ctx, p.db, p.timeout, p.end, query, args)
 }
 
 func (p *pool) Begin() (*poolTx, error) { return p.BeginTx(context.Background(), nil) }
 
 // BeginTx starts a transaction that is rolled back when ctx ends.
 func (p *pool) BeginTx(ctx context.Context, opts *sql.TxOptions) (*poolTx, error) {
-	l := newLimit(ctx, p.timeout)
+	l := newLimit(ctx, p.timeout, p.end)
 	tx, err := p.db.BeginTx(l.ctx, opts)
 	if err == nil && !l.timer.Stop() {
 		_ = tx.Rollback()
@@ -257,7 +285,7 @@ func (t *poolTx) Exec(query string, args ...any) (sql.Result, error) {
 }
 
 func (t *poolTx) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
-	return limitedExec(ctx, t.Tx, t.limit.timeout, query, args)
+	return limitedExec(ctx, t.Tx, t.limit.timeout, t.limit.pool, query, args)
 }
 
 func (t *poolTx) Query(query string, args ...any) (*poolRows, error) {
@@ -265,7 +293,7 @@ func (t *poolTx) Query(query string, args ...any) (*poolRows, error) {
 }
 
 func (t *poolTx) QueryContext(ctx context.Context, query string, args ...any) (*poolRows, error) {
-	return limitedQuery(ctx, t.Tx, t.limit.timeout, query, args)
+	return limitedQuery(ctx, t.Tx, t.limit.timeout, t.limit.pool, query, args)
 }
 
 func (t *poolTx) QueryRow(query string, args ...any) *poolRow {
@@ -273,7 +301,7 @@ func (t *poolTx) QueryRow(query string, args ...any) *poolRow {
 }
 
 func (t *poolTx) QueryRowContext(ctx context.Context, query string, args ...any) *poolRow {
-	return limitedQueryRow(ctx, t.Tx, t.limit.timeout, query, args)
+	return limitedQueryRow(ctx, t.Tx, t.limit.timeout, t.limit.pool, query, args)
 }
 
 func (t *poolTx) Commit() error { return t.finish(t.Tx.Commit) }
