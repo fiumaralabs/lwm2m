@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A limit on peers without a registration, per CoAP listener on UDP and DTLS: 100,000 by default, `-max-unregistered-peers` in `lwm2md`, `coap.WithMaxUnregisteredPeers` in Go. Before, requests from many (forged) addresses could take memory without limit. At the limit the longest idle one is closed to admit a new one; registered devices do not count and are never closed for it. The Bootstrap-Server and the firmware server keep at most 10,000 addresses per plain UDP listener (`MaxPeers` in Go). See `doc/config.md` (#997).
 - A setting for how many Registers can be in the admission service, `Authorize` or the registration store at the same time: `-max-concurrent-admissions` in `lwm2md`, `Config.MaxConcurrentAdmissions` in Go. The default is 64, which was the fixed limit before. Further Registers wait, and get 5.03 after 60 s; before, they waited without a limit. See `doc/config.md` (#1010).
 - Go API: `Executor.Resume` delivers a stored operation that an earlier `Submit` may have left behind, and `operations.ErrStore` marks a `Submit` that failed because of a store (#1031).
+- Go API: `postgres.DB.BeginShutdown` keeps a shutdown short when PostgreSQL does not answer, and `oscore.Responder.PutContext` is `Put` with a context that was derived before (#1054).
 - Go API: `Server.AwakeChecked` is `Awake` with the error of a registration store that fails (#1031).
 - Go API, for transport bindings: a `server.Peer` that implements `RegistrationPeer` is told when `Server.Registered` changes for it (#997).
 
@@ -41,6 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Creating or listing a device's operations answers 500, not 404 `device_not_found`, when the store cannot look up the device (#1031).
 - When the store answers reads but refuses changes (a PostgreSQL server that became read-only), sending an operation is tried again after growing waits of up to 2 s per device. It was tried and logged every 50 ms per device. All failed store calls for operations now share one log line per 30 s, with the number of failures (#1053).
 - A slow store call for the operations of one device no longer delays the operations of other devices, nor their `?wait`. A `?wait` now asks the store after 1 ms and then ever less often, up to every 25 ms; it was every millisecond (#1038).
+- When PostgreSQL does not answer, each device gets 5.03 after about `-postgres-call-timeout`. Before, all devices waited behind each other for the OSCORE credential lookup, which plain requests need too, and most got no answer. `lwm2md` now also stops during such an outage, within about twice that time; it took over a minute (#1054).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

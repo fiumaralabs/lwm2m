@@ -622,6 +622,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if durable, ok := devices.(*postgresDevices); ok {
+		context.AfterFunc(ctx, durable.db.BeginShutdown)
+	}
+	if hook != nil && hook.postgres != nil {
+		context.AfterFunc(ctx, hook.postgres.db.BeginShutdown)
+	}
 	var cb *coap.Binding
 	var securityStore server.SecurityStore
 	switch d := devices.(type) {
