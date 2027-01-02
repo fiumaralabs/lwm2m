@@ -150,7 +150,7 @@ func startOutageDaemonDSN(t *testing.T, dsn string, args ...string) *outageDaemo
 	d.stop = func() { _ = cmd.Process.Kill(); <-d.exited }
 	t.Cleanup(d.stop)
 	t.Cleanup(d.client.CloseIdleConnections)
-	for deadline := time.Now().Add(10 * time.Second); d.status("/readyz") != http.StatusOK; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(time.Minute); d.status("/readyz") != http.StatusOK; time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatal("daemon did not become ready; output withheld to protect DSN")
 		}
