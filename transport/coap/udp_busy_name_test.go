@@ -263,7 +263,8 @@ func TestLeanLineOfAName(t *testing.T) {
 		hangs: func(ep string) bool { return ep == "busy" }}
 	defer st.open()
 	h := onTransport(t, UDPLean, func(c *server.Config) { c.Store = st })
-	var refused atomic.Int64
+	var copies, refused atomic.Int64
+	h.b.onDuplicate = func() { copies.Add(1) }
 	h.b.onRefused = func(string) { refused.Add(1) }
 	h.listenOn(t, "127.0.0.1:0")
 	var l []*rawPeer
@@ -278,14 +279,13 @@ func TestLeanLineOfAName(t *testing.T) {
 		if i == 0 {
 			st.waiting(t, 1)
 		}
-		want := int64(max(0, i-4) * 3) // 1 runs and 4 wait
-		if !eventually(func() bool { return refused.Load() >= want }) {
-			t.Fatalf("device %d: %d refused, want %d", i, refused.Load(), want)
+		// The next device sends once all three are handled: with several readers,
+		// its Register could otherwise get a place before this one (#1099).
+		// 1 device runs and 4 wait, each with 2 copies; the others are refused.
+		wantCopies, wantRefused := int64(min(i+1, 5)*2), int64(max(0, i-4)*3)
+		if !eventually(func() bool { return copies.Load() == wantCopies && refused.Load() == wantRefused }) {
+			t.Fatalf("device %d: %d copies and %d refused, want %d and %d", i, copies.Load(), refused.Load(), wantCopies, wantRefused)
 		}
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n := refused.Load(); n != 9 {
-		t.Errorf("%d datagrams refused, want the 9 of the last 3 devices", n)
 	}
 	st.open()
 	for i, d := range l[:5] {
