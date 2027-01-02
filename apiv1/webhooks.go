@@ -190,7 +190,11 @@ func (o Options) webhooks(w http.ResponseWriter, r *http.Request) {
 		if collection {
 			targetID = ""
 		}
-		if v, ok := o.Webhooks.Replay(tenant, targetID, r.Header.Get("Idempotency-Key")); ok {
+		v, ok, err := store.ReplayWebhook(o.Webhooks, tenant, targetID, r.Header.Get("Idempotency-Key"))
+		if fail(err) {
+			return
+		}
+		if ok {
 			status := http.StatusOK
 			if collection {
 				status = http.StatusCreated

@@ -27,7 +27,7 @@ func (s *Registrations) AddTx(ctx context.Context, tx *sql.Tx, r *server.Registr
 	if err != nil {
 		return nil, err
 	}
-	old, err := insertRegistration(ctx, &poolTx{tx, &limit{timeout: s.db.timeout}}, r, payload)
+	old, err := insertRegistration(ctx, &poolTx{tx, &limit{timeout: s.db.timeout, pool: s.db.end}}, r, payload)
 	if err != nil {
 		return nil, err
 	}
