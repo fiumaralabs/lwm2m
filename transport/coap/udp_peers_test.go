@@ -25,38 +25,57 @@ import (
 // the peer table itself.
 func (h *harness) openPeers() int { return entries(&h.b.peers) }
 
-// What the first datagram from an address leads to, on a socket. (The rules
-// for the token of a notification: TestNotificationAfterRebind and
-// TestUnknownAddressCannotNotify.)
+// First bytes of a datagram, without a token.
+const con, non, acked, rst = 0x40, 0x50, 0x60, 0x70
+
+// datagram is a message without options, with message ID 0x1234.
+func rawDatagram(typ, code byte, tok string) []byte {
+	return append([]byte{typ | byte(len(tok)), code, 0x12, 0x34}, tok...)
+}
+
+type firstDatagram struct {
+	name        string
+	b           []byte
+	peer, reset bool
+}
+
+// What the first datagram from an address leads to, on a socket.
 func TestFirstDatagramFromAddress(t *testing.T) {
-	h := newHarness(t)
-	d := h.rawPeer(t, "raw", false)
-	d.register("raw")
-	_, tok := h.observed(t, d)
-	const con, non, ack, rst = 0x40, 0x50, 0x60, 0x70
-	msg := func(typ, code byte, tok string) []byte {
-		return append([]byte{typ | byte(len(tok)), code, 0x12, 0x34}, tok...)
-	}
-	for _, tc := range []struct {
-		name        string
-		b           []byte
-		peer, reset bool
-	}{
+	msg := rawDatagram
+	newHarness(t).firstDatagrams(t, []firstDatagram{
 		{"CON request", msg(con, 1, "x"), true, false},
 		{"NON request", msg(non, 1, "x"), true, false},
-		{"NON error notification", msg(non, 132, string(tok)), true, false},
 		{"CON unknown token", msg(con, 69, "other"), false, true},
 		{"CON no token", msg(con, 69, ""), false, true},
 		{"ping", msg(con, 0, ""), false, true},
 		{"CON reserved code", msg(con, 0xe1, ""), false, true},
 		{"CON token cut off", msg(con, 69, "known")[:6], false, true},
-		{"ACK known token", msg(ack, 69, string(tok)), false, false},
+		{"ACK", msg(acked, 69, "other"), false, false},
 		{"RST", msg(rst, 0, ""), false, false},
 		{"NON token length 15", []byte{non | 15, 1, 0, 1}, false, false},
 		{"version 2", []byte{0x80, 1, 0, 1}, false, false},
 		{"short", []byte{con, 1, 0}, false, false},
 		{"empty", nil, false, false},
-	} {
+	})
+}
+
+// As above, with the token of an active observation. (The other rules for a
+// notification: TestNotificationAfterRebind and TestUnknownAddressCannotNotify.)
+func TestFirstNotificationFromAddress(t *testing.T) {
+	h := newHarness(t)
+	d := h.rawPeer(t, "raw", false)
+	d.register("raw")
+	_, tok := h.observed(t, d)
+	h.firstDatagrams(t, []firstDatagram{
+		{"NON error notification", rawDatagram(non, 132, string(tok)), true, false},
+		{"ACK known token", rawDatagram(acked, 69, string(tok)), false, false},
+	})
+}
+
+// firstDatagrams sends each datagram from an address of its own.
+func (h *harness) firstDatagrams(t *testing.T, l []firstDatagram) {
+	t.Helper()
+	for _, tc := range l {
 		before := h.openPeers()
 		stranger := h.rawPeer(t, "raw", false)
 		if _, err := stranger.conn.Write(tc.b); err != nil {
@@ -73,9 +92,23 @@ func TestFirstDatagramFromAddress(t *testing.T) {
 }
 
 // A silent address without a registration is forgotten, and served again when
-// it returns from the same port. A registered device stays reachable.
+// it returns from the same port. A registered device is kept.
 func TestIdleUDPPeers(t *testing.T) {
 	t.Parallel()
+	idlePeers(t)
+}
+
+// The server can still ask the registered device something.
+func TestReadAfterIdleTime(t *testing.T) {
+	t.Parallel()
+	h, d := idlePeers(t)
+	h.mustAnswer(t, d)
+}
+
+// idlePeers returns a registered device that has been silent for more than the
+// idle time.
+func idlePeers(t *testing.T) (*harness, *rawPeer) {
+	t.Helper()
 	h := newHarness(t)
 	h.b.held.idle = 100 * time.Millisecond
 	h.listenOn(t, "127.0.0.1:0")
@@ -92,13 +125,12 @@ func TestIdleUDPPeers(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	time.Sleep(4500 * time.Millisecond) // one more check
-	done := h.readAsync("raw")
-	d.send(ack(d.mustRecv("Read request after the idle time"), "x"))
-	if err := <-done; err != nil {
-		t.Error(err)
+	if n := h.openPeers(); n != 1 {
+		t.Errorf("%d peers, want the registered one", n)
 	}
 	guest.register("guest")
 	guest.settle()
+	return h, d
 }
 
 // A malformed CON from a known device gets a Reset (RFC 7252 §4.2), and the
@@ -106,19 +138,27 @@ func TestIdleUDPPeers(t *testing.T) {
 //
 // Proves: COAP-06
 func TestMalformedCONGetsReset(t *testing.T) {
-	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
-		if _, err := d.conn.Write([]byte{0x4f, 0x01, 0x12, 0x34}); err != nil { // reserved token length 15
-			t.Fatal(err)
-		}
-		if m := d.mustRecv("Reset"); m.Type != message.Reset || m.Code != codes.Empty || m.MessageID != 0x1234 {
-			t.Errorf("got %v, want a Reset of %d", m, 0x1234)
-		}
-		done := h.readAsync("raw")
-		d.send(ack(d.mustRecv("Read request"), "x"))
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
+	overUDPAndDTLS(t, 5*time.Second, func(_ *testing.T, _ *harness, d *rawPeer) {
+		d.resetByMalformedCON()
+		d.settle()
 	})
+}
+
+func TestReadAfterMalformedCON(t *testing.T) {
+	overUDPAndDTLS(t, 5*time.Second, func(t *testing.T, h *harness, d *rawPeer) {
+		d.resetByMalformedCON()
+		h.mustAnswer(t, d)
+	})
+}
+
+func (p *rawPeer) resetByMalformedCON() {
+	p.t.Helper()
+	if _, err := p.conn.Write([]byte{con | 15, 0x01, 0x12, 0x34}); err != nil { // reserved token length 15
+		p.t.Fatal(err)
+	}
+	if m := p.mustRecv("Reset"); m.Type != message.Reset || m.Code != codes.Empty || m.MessageID != 0x1234 {
+		p.t.Errorf("got %v, want a Reset of %d", m, 0x1234)
+	}
 }
 
 // Listening on a group gives an IPv4 socket on all addresses. One on 0.0.0.0
@@ -175,9 +215,15 @@ func groupRequestIsIgnored(t *testing.T, listen, group string) {
 }
 
 // A device that uses two addresses of the server from one port is two peers:
-// equal message IDs do not make a request a duplicate, and each registration
-// is served from the address it was made on.
-func TestOneDeviceOnTwoServerAddresses(t *testing.T) {
+// equal message IDs do not make a request a duplicate, and each is answered
+// from the address it was sent to.
+func TestOneDeviceOnTwoServerAddresses(t *testing.T) { onTwoServerAddresses(t, false) }
+
+// Each registration is served from the address it was made on.
+func TestReadOnTwoServerAddresses(t *testing.T) { onTwoServerAddresses(t, true) }
+
+func onTwoServerAddresses(t *testing.T, read bool) {
+	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("only Linux has all of 127.0.0.0/8 on the loopback interface")
 	}
@@ -226,6 +272,9 @@ func TestOneDeviceOnTwoServerAddresses(t *testing.T) {
 	}
 	for i, ep := range eps {
 		mustReg(t, h, ep)
+		if !read {
+			continue
+		}
 		done := h.readAsync(ep)
 		send(addrs[i], ack(recv(addrs[i]), "x"))
 		if err := <-done; err != nil {

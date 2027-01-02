@@ -91,8 +91,10 @@ func (s slowSecurity) ByEndpoint(ep string) (server.SecurityInfo, bool) {
 // stuckRegisters has 300 devices send a Register that hangs, which is more
 // than the lean path has workers for. Meanwhile a registered device is served
 // as usual, and the 300 are registered once the store answers again. waiting
-// is how many must be in the store at the same time.
-func stuckRegisters(t *testing.T, h *harness, held *hold, waiting int) {
+// is how many must be in the store at the same time. With read the server also
+// asks the registered device something.
+func stuckRegisters(t *testing.T, h *harness, held *hold, waiting int, read bool) {
+	t.Helper()
 	d := h.rawPeer(t, "raw", false)
 	d.register("raw")
 	const n = 300
@@ -105,12 +107,11 @@ func stuckRegisters(t *testing.T, h *harness, held *hold, waiting int) {
 	held.waiting(t, waiting)
 	l := h.latencies(t, d, 50)
 	for range 10 {
-		start := time.Now()
-		done := h.readAsync("raw")
-		d.send(ack(d.mustRecv("Read request"), "x"))
-		if err := <-done; err != nil {
-			t.Fatal(err)
+		if !read {
+			break
 		}
+		start := time.Now()
+		h.mustAnswer(t, d)
 		if took := time.Since(start); took > 2*time.Second {
 			t.Errorf("Read took %v", took)
 		}
@@ -124,17 +125,23 @@ func stuckRegisters(t *testing.T, h *harness, held *hold, waiting int) {
 	checkLatency(t, l)
 }
 
-func TestSlowLookupsDoNotBlockRegisteredDevices(t *testing.T) {
+func TestSlowLookupsDoNotBlockRegisteredDevices(t *testing.T) { slowLookups(t, false) }
+func TestReadDuringSlowLookups(t *testing.T)                  { slowLookups(t, true) }
+
+func slowLookups(t *testing.T, read bool) {
 	t.Parallel()
 	held := newHold()
 	defer held.open()
 	h := newHarness(t, func(c *server.Config) { c.Security = slowSecurity{server.NewMemorySecurityStore(), held} })
-	stuckRegisters(t, h, held, 64) // the lean path's share for new traffic
+	stuckRegisters(t, h, held, 64, read) // the lean path's share for Registers
 }
 
 // As above, with the Registers held up later: in Authorize, as in the
 // admission service or the registration store.
-func TestSlowAdmissionDoesNotBlockRegisteredDevices(t *testing.T) {
+func TestSlowAdmissionDoesNotBlockRegisteredDevices(t *testing.T) { slowAdmission(t, false) }
+func TestReadDuringSlowAdmission(t *testing.T)                    { slowAdmission(t, true) }
+
+func slowAdmission(t *testing.T, read bool) {
 	held := newHold()
 	defer held.open()
 	h := newHarness(t, func(c *server.Config) {
@@ -145,14 +152,18 @@ func TestSlowAdmissionDoesNotBlockRegisteredDevices(t *testing.T) {
 			return true
 		}
 	})
-	stuckRegisters(t, h, held, 32)
+	stuckRegisters(t, h, held, 32, read)
 }
 
 // Shutdown while devices are being served: Close waits for the running
-// handlers, each finishes with its effect, waiting requests fail at once,
-// nothing new starts, and no goroutine is left. Not parallel: it counts the
-// goroutines of the process.
-func TestUDPShutdownUnderLoad(t *testing.T) {
+// handlers, each finishes with its effect, nothing new starts, and no goroutine
+// is left. Not parallel: it counts the goroutines of the process.
+func TestUDPShutdownUnderLoad(t *testing.T) { shutdownUnderLoad(t, false) }
+
+// Requests that wait for a device fail at once.
+func TestUDPShutdownEndsRequests(t *testing.T) { shutdownUnderLoad(t, true) }
+
+func shutdownUnderLoad(t *testing.T, read bool) {
 	before := runtime.NumGoroutine()
 	held := newHold()
 	defer held.open()
@@ -161,12 +172,15 @@ func TestUDPShutdownUnderLoad(t *testing.T) {
 		c.OnSendPersist = func(server.SendReceived) error { held.wait(); return nil }
 	})
 	const n = 50
-	devices, reads := make([]*rawPeer, n), make([]<-chan error, n)
+	devices, reads := make([]*rawPeer, n), []<-chan error{}
 	for i := range devices {
 		d := h.rawPeer(t, fmt.Sprintf("dev-%d", i), false)
 		d.register(d.ep)
-		devices[i], reads[i] = d, h.readAsync(d.ep)
-		d.mustRecv("Read request")
+		devices[i] = d
+		if read {
+			reads = append(reads, h.readAsync(d.ep))
+			d.mustRecv("Read request")
+		}
 		d.send(d.sendRequest(message.Confirmable, i))
 	}
 	held.waiting(t, n)
@@ -181,6 +195,9 @@ func TestUDPShutdownUnderLoad(t *testing.T) {
 		case <-time.After(3 * time.Second):
 			t.Fatalf("Read %d still waits after the listener closed", i)
 		}
+	}
+	if !eventually(func() bool { h.b.mu.Lock(); defer h.b.mu.Unlock(); return h.b.closed }) {
+		t.Fatal("not closing")
 	}
 	for i, d := range devices {
 		_ = d.write(d.sendRequest(message.Confirmable, 1000+i)) // the socket may be closed
