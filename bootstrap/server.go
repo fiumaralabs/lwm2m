@@ -486,12 +486,18 @@ func queryParams(qs []string) map[string]string {
 // endpoint resolves and authorises the endpoint of a Bootstrap-Request or
 // -Pack-Request. ok=false means 4.00: no ep and none derivable (BS-20),
 // ep not bound to the authenticated identity (BS-01, SEC-06, C1), a NoSec
-// request for an endpoint that has credentials (SEC-07), or no config.
+// request for an endpoint that has credentials (SEC-07), or no config. An
+// error means that a store failed: it does not mean "no credentials".
 func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConfig, bool, error) {
+	security := server.CheckedSecurity(s.cfg.Security)
 	if ep == "" {
 		switch id.Mode {
 		case server.ModePSK:
-			if si, ok := s.cfg.Security.ByPSKIdentity(id.PSKIdentity); ok {
+			si, ok, err := security.ByPSKIdentityChecked(id.PSKIdentity)
+			if err != nil {
+				return "", nil, false, err
+			}
+			if ok {
 				ep = si.Endpoint
 			}
 		case server.ModeX509:
@@ -501,7 +507,10 @@ func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConf
 			return "", nil, false, nil
 		}
 	}
-	si, has := s.cfg.Security.ByEndpoint(ep)
+	si, has, err := security.ByEndpointChecked(ep)
+	if err != nil {
+		return "", nil, false, err
+	}
 	if id.Mode == server.ModeOSCORE {
 		if has || id.OSCOREEndpoint == "" || id.OSCOREEndpoint != ep {
 			return "", nil, false, nil
