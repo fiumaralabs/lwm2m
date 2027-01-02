@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strconv"
@@ -218,7 +219,7 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	unlock := s.registrationLocks.lock(ep)
 	defer unlock()
 	// Recheck credentials after waiting for the endpoint lock.
-	if _, code := s.authenticateEndpoint(ep, id); code != 0 {
+	if code := s.checkCredential(peer, ep); code != 0 {
 		return replyCode(code)
 	}
 	exchange := registerExchange(peer, m, registerFingerprint(ep, id, m))
@@ -239,7 +240,7 @@ func (s *Server) register(peer Peer, m *Message) reply {
 	}
 	defer s.releaseAdmission()
 	if waited { // the credentials may have changed meanwhile
-		if _, code := s.authenticateEndpoint(ep, id); code != 0 {
+		if code := s.checkCredential(peer, ep); code != 0 {
 			return replyCode(code)
 		}
 	}
@@ -358,6 +359,19 @@ func (s *Server) register(peer Peer, m *Message) reply {
 		candidate.models.end(candidate.ID)
 		return reply{msg: &Message{Code: codes.Created, Location: []string{"rd", reg.ID}}}
 	}
+	// A credential change commits first and then removes the registration. So
+	// either that removes reg, or the change is seen here (#1079).
+	if code := s.refusedSender(peer, ep); code != 0 {
+		if _, _, err := s.registrations().RemoveChecked(reg.ID); err != nil {
+			log.Printf("remove registration after a credential change: %v", err) // its messages are refused
+		}
+		s.dropClientState(reg)
+		if old == nil {
+			return replyCode(code)
+		}
+		s.dropClientState(old)
+		return reply{msg: status(code), after: func() { s.emit(Deregistered{Registration: old, Reason: ReasonRemoved}) }}
+	}
 	s.sessions.commit(reg.ID, peer)
 	if exchange != nil {
 		s.replayRemember(*exchange, reg)
@@ -419,6 +433,33 @@ func (s *Server) authenticateEndpoint(ep string, id Identity) (string, codes.Cod
 	return ep, 0
 }
 
+// checkCredential checks that the messages of peer are protected with the
+// credentials that ep has now. It returns a non-zero CoAP code to reject.
+func (s *Server) checkCredential(peer Peer, ep string) codes.Code {
+	if _, code := s.authenticateEndpoint(ep, peer.Identity()); code != 0 {
+		return code
+	}
+	if p, ok := peer.(CredentialPeer); ok {
+		if err := p.CheckCredential(ep); errors.Is(err, ErrRegistrationUnavailable) {
+			return codes.ServiceUnavailable
+		} else if err != nil {
+			return codes.Unauthorized
+		}
+	}
+	return 0
+}
+
+// refusedSender is checkCredential for the client of an existing registration:
+// it was that client when it registered, and its credentials changed since, so
+// the answer is 4.01 (#1080).
+func (s *Server) refusedSender(peer Peer, ep string) codes.Code {
+	code := s.checkCredential(peer, ep)
+	if code == codes.BadRequest {
+		return codes.Unauthorized
+	}
+	return code
+}
+
 func (s *Server) location(peer Peer, m *Message, id string) reply {
 	reg, found, err := s.registrations().ByIDChecked(id)
 	if err != nil {
@@ -431,7 +472,7 @@ func (s *Server) location(peer Peer, m *Message, id string) reply {
 	case codes.POST:
 		return s.update(peer, m, reg)
 	case codes.DELETE:
-		return s.deregister(reg, peer.Identity())
+		return s.deregister(reg, peer)
 	}
 	return replyCode(codes.MethodNotAllowed)
 }
@@ -453,6 +494,9 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 			return replyCode(codes.BadRequest)
 		}
 		return replyCode(codes.NotFound) // NoSec address change: client must Register again (REG-17)
+	}
+	if code := s.refusedSender(peerConn, reg.Endpoint); code != 0 {
+		return replyCode(code)
 	}
 	if !s.admittedIngress(reg, peer) {
 		return replyCode(codes.Forbidden)
@@ -531,10 +575,10 @@ func (s *Server) update(peerConn Peer, m *Message, reg *Registration) reply {
 	}}
 }
 
-func (s *Server) deregister(reg *Registration, peer Identity) reply {
+func (s *Server) deregister(reg *Registration, peer Peer) reply {
 	unlock := s.registrationLocks.lock(reg.Endpoint)
 	defer unlock()
-	if !sameClient(reg, peer) {
+	if !sameClient(reg, peer.Identity()) {
 		// int-105: a NoSec registration with no credentials on file can be
 		// removed from any address; secured ones only by their identity.
 		_, hasCreds, err := CheckedSecurity(s.security).ByEndpointChecked(reg.Endpoint)
@@ -544,6 +588,9 @@ func (s *Server) deregister(reg *Registration, peer Identity) reply {
 		if reg.Identity.Secure() || hasCreds {
 			return replyCode(codes.BadRequest)
 		}
+	}
+	if code := s.refusedSender(peer, reg.Endpoint); code != 0 {
+		return replyCode(code)
 	}
 	if _, ok, err := s.registrations().RemoveChecked(reg.ID); err != nil {
 		return replyCode(codes.ServiceUnavailable)

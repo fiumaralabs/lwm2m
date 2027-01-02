@@ -40,6 +40,7 @@ func TestLegacySendReceiptBeforeEffectRestart(t *testing.T) {
 				events++
 			}
 		}})
+		putPSK(t, s, "e", id)
 		return st, s, func() { s.Close(); hook.Close(); devices.Close() }
 	}
 	mid := uint16(42)

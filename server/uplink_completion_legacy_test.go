@@ -53,6 +53,7 @@ func TestErrorAwareSendRecorderTakesPrecedence(t *testing.T) {
 	store := &awareWithReceiptStore{completionStore: &completionStore{base, "duplicate"}}
 	attempts := 0
 	s := New(Config{Store: store, OnSendPersist: func(SendReceived) error { attempts++; return nil }})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	cf := lwm2m.FormatSenMLJSON
 	m := &Message{Code: codes.POST, Path: "/dp", Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
@@ -90,6 +91,7 @@ func TestLegacySendPersistenceFailureRetry(t *testing.T) {
 				persisted++
 				return nil
 			}})
+			putPSK(t, s, "e", id)
 			defer s.Close()
 			cf := lwm2m.FormatSenMLJSON
 			mid := uint16(42)
@@ -151,6 +153,7 @@ func testUplinkCompletionLegacy(t *testing.T, notify bool) {
 				store = both
 			}
 			s := New(Config{Store: store})
+			putPSK(t, s, "e", id)
 			defer s.Close()
 			var events []UplinkCompletion
 			s.SetUplinkCompletionHookForTest(func(e UplinkCompletion) { events = append(events, e) })

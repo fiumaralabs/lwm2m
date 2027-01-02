@@ -397,7 +397,9 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 					WriteProblem(w, 409, "device_exists", "Device already exists")
 					return
 				}
-
+				if security != nil {
+					o.Server.RemoveRegistration(input.Endpoint)
+				}
 			} else if store.DeviceCreateReplayFrom(r.Context()) != nil {
 				creator, ok := o.Devices.(store.DeviceCreateStore)
 				if !ok {
@@ -634,7 +636,14 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, 500, "internal_error", "Cannot delete bootstrap config")
 		return
 	}
-	if err := o.Devices.Delete(tenant, ep); err != nil {
+	remove := func() error { return o.Devices.Delete(tenant, ep) }
+	if o.Server != nil && tenant == o.ServerTenant {
+		if security, ok := o.Server.Security().(*coap.RevokingSecurityStore); ok && security != nil {
+			deleteDevice := remove
+			remove = func() error { return security.Change(ep, deleteDevice) } // the credential goes too
+		}
+	}
+	if err := remove(); err != nil {
 		if hadConfig {
 			if err := o.BootstrapConfigs.Put(tenant, ep, config); err != nil {
 				WriteProblem(w, 500, "internal_error", "Cannot restore bootstrap config")

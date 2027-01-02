@@ -470,6 +470,9 @@ func (o Options) serveDeviceCreates(w http.ResponseWriter, r *http.Request) {
 		bootstrapValidated:
 			if inserted && err == nil && result.Status == "committed" {
 				status = 201
+				if credentialBody || len(generated) != 0 {
+					o.Server.RemoveRegistration(input.Endpoint)
+				}
 				if d, e := o.Devices.Get(tenant, input.Endpoint); e == nil {
 					o.emitDevice(tenant, "lwm2m.device.created", d)
 				}

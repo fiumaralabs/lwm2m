@@ -45,6 +45,12 @@ func newSecure(t *testing.T, extra ...piondtls.ServerOption) *secureSetup {
 	return s
 }
 
+// certModes serves X.509 clients of p.
+func certModes(t *testing.T, p *dtlsPKI) CertificateModes {
+	t.Helper()
+	return CertificateModes{Certificates: []tls.Certificate{p.issue(t, "lwm2m.test", "lwm2m.test")}, ClientCAs: p.pool}
+}
+
 func (s *secureSetup) x509Client(ep string) tls.Certificate {
 	s.t.Helper()
 	if err := s.srv.Security().Put(server.SecurityInfo{Endpoint: ep, X509: true}); err != nil {

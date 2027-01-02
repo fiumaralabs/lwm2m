@@ -287,6 +287,13 @@ func (s *Server) AcceptNotification(peer Peer, m *Message) error {
 	if !reg.Identity.SameSecurity(id) {
 		return nil // another peer knows the token (#998)
 	}
+	switch s.refusedSender(peer, reg.Endpoint) {
+	case 0:
+	case codes.ServiceUnavailable:
+		return fmt.Errorf("check credential: %w", ErrRegistrationUnavailable) // not acknowledged: sent again
+	default:
+		return nil // the credentials of the device changed (#1080)
+	}
 	if !s.admittedIngress(reg, id) {
 		now := time.Now()
 		s.obs.mu.Lock()

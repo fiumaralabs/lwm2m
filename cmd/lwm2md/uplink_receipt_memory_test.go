@@ -37,6 +37,7 @@ func TestMemoryStoreUplinkReceiptDefaultOff(t *testing.T) {
 	store.Add(&server.Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
 	effects := 0
 	s := server.New(server.Config{Store: store, OnSendPersist: func(server.SendReceived) error { effects++; return nil }})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	var completions []server.UplinkCompletion
 	s.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { completions = append(completions, c) })
@@ -58,6 +59,7 @@ func TestMemoryStoreUplinkReceiptDefaultOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	daemon, handler, executor, dispatcher := newDaemon(server.Config{Store: store}, leshanapi.New(leshanapi.Options{}), keys, &memory.Devices{})
+	putPSK(t, daemon, "e", id)
 	defer daemon.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

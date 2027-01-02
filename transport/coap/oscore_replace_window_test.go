@@ -104,14 +104,15 @@ func TestOSCOREBoundWhileCredentialReplaced(t *testing.T) {
 // lookup, which makes the server read it again.
 func TestOSCOREPlainRegisterWhenCredentialChangesDuringLookup(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		found bool
-		err   error
-		want  string
+		name    string
+		found   bool
+		err     error
+		want    string
+		lookups int64
 	}{
-		{"replaced", true, nil, "4.01"},
-		{"deleted", false, nil, "2.01"},
-		{"second lookup fails", false, errors.New("database down"), "5.03"},
+		{"replaced", true, nil, "4.01", 2},
+		{"deleted", false, nil, "2.01", 4}, // the core checks before and after it stores the Register
+		{"second lookup fails", false, errors.New("database down"), "5.03", 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
@@ -127,8 +128,8 @@ func TestOSCOREPlainRegisterWhenCredentialChangesDuringLookup(t *testing.T) {
 			}
 			r, err := h.device(testclient.Config{Endpoint: "pump"}).Register(h.ctx)
 			mustCode(t, r, err, tc.want)
-			if n := lookups.Load(); n != 2 {
-				t.Fatalf("%d lookups, want 2", n)
+			if n := lookups.Load(); n != tc.lookups {
+				t.Fatalf("%d lookups, want %d", n, tc.lookups)
 			}
 		})
 	}

@@ -38,6 +38,7 @@ func TestTenantUsageCountsSendOnlyDay(t *testing.T) {
 	}
 	models := server.NewModels(model.Default())
 	srv, native, executor, dispatcher := newDaemonWithAdmission(server.Config{Schema: models.Schema, Store: devices.Registrations()}, leshanapi.New(leshanapi.Options{}), keys, false, apiv1.NewMemoryBootstrapSessionStore(), nil, nil, devices)
+	putPSK(t, srv, "sender", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

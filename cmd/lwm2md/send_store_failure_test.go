@@ -83,6 +83,7 @@ func TestNonFiniteValueIsAccepted(t *testing.T) {
 	regs := server.NewMemoryStore()
 	regs.Add(&server.Registration{ID: "r", Endpoint: "e", Version: "1.1", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3303}}})
 	srv, _, executor, dispatcher := newDaemon(server.Config{Store: regs}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, &memory.Devices{})
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

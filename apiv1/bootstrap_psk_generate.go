@@ -126,8 +126,7 @@ func (o Options) generateBootstrapPSKs(w http.ResponseWriter, tenant, ep string,
 		WriteProblem(w, 500, "internal_error", "Cannot encode bootstrap config")
 		return nil, false
 	}
-	_, existed, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
-	if err != nil {
+	if _, _, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep); err != nil {
 		WriteProblem(w, 500, "internal_error", "Cannot get credential")
 		return nil, false
 	}
@@ -165,10 +164,7 @@ func (o Options) generateBootstrapPSKs(w http.ResponseWriter, tenant, ep string,
 			WriteProblem(w, 500, "internal_error", "Cannot store credential")
 			return nil, false
 		}
-		if existed {
-			o.Server.RemoveRegistration(ep)
-		}
-		existed = true
+		o.Server.RemoveRegistration(ep)
 	}
 	redactBootstrap(config)
 	for _, p := range generated {

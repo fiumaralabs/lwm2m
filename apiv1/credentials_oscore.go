@@ -105,6 +105,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			return true
 		}
 		o.invalidateOSCORE(tenant, ep)
+		o.Server.RemoveRegistration(ep) // it can have registered since RevokeSecurity
 		data, _ := json.Marshal(struct {
 			Endpoint string `json:"endpoint"`
 		}{ep})
@@ -170,9 +171,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 				WriteProblem(w, 500, "internal_error", "Cannot store credential")
 			default:
 				o.invalidateOSCORE(tenant, ep)
-				if existed {
-					o.Server.RemoveRegistration(ep)
-				}
+				o.Server.RemoveRegistration(ep)
 				info, _ := o.Server.Security().ByEndpoint(ep)
 				c, _ := contexts.Get(tenant, ep)
 				if !generated {
@@ -210,9 +209,7 @@ func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, 
 			return true
 		}
 		o.invalidateOSCORE(tenant, ep)
-		if exists {
-			o.Server.RemoveRegistration(ep)
-		}
+		o.Server.RemoveRegistration(ep)
 		c, _ = contexts.Get(tenant, ep)
 		status := http.StatusCreated
 		if exists {

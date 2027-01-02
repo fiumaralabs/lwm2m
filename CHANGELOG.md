@@ -49,6 +49,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - When PostgreSQL does not answer, each device gets 5.03 after about `-postgres-call-timeout`. Before, all devices waited behind each other for the OSCORE credential lookup, which plain requests need too, and most got no answer. `lwm2md` now also stops during such an outage, within about twice that time; it took over a minute (#1054).
 - An unprotected Register for a device with an OSCORE credential could be accepted at the moment the credential was replaced. It is now refused (#1074).
 - Go API: a Bootstrap-Server whose `Config.Security` store failed could send the bootstrap configuration, with its keys, to an unprotected client in the name of a device with a credential. It now answers 5.00 (#1074). `lwm2md` keeps these credentials in memory and was not affected.
+- Once a device has a credential, messages that are not protected with it are refused on every registration, also one made before. A device that registered without security could go on with Update, Send, De-register and notifications after it got its first PSK, X.509 or OSCORE credential; now these get 4.01, or 5.03 when the credential cannot be looked up, and such notifications are not delivered. Adding a credential through an API also ends the registration, so the device must register again (#1080).
+- A Register in progress while the credential of its device is added, replaced or deleted no longer leaves a registration behind (#1079). If it replaced an older registration, that one ends too.
+- A device with OSCORE and a PSK or X.509 credential could register, and bootstrap, over DTLS without OSCORE by leaving out `ep`. It now gets 4.01 (#1084).
+- Deleting a device through `/v1/devices` closes its DTLS-PSK sessions. An old session could be used again when a device with the same PSK identity was created later (#1080).
+- Go API, for transport bindings: a `server.Peer` that knows credentials outside the `SecurityStore` implements `CredentialPeer`, and the server asks it about each message. `coap.RevokingSecurityStore.Change` closes the sessions of a PSK that is changed in the underlying store (#1080).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits

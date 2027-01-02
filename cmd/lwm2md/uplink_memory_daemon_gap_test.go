@@ -24,6 +24,7 @@ func TestMemoryDaemonNotifyHasReceiptKey(t *testing.T) {
 			keys = append(keys, n.ReceiptKey)
 		}
 	}}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, &memory.Devices{})
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

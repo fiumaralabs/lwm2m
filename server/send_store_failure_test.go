@@ -36,6 +36,7 @@ func storeFailureServer(t *testing.T, kind string, cfg Config) (*Server, admissi
 		cfg.Store = &quietEffectStore{base}
 	}
 	s := New(cfg)
+	putPSK(t, s, "e", id)
 	t.Cleanup(func() { s.Close() })
 	return s, admissionTestPeer{id}
 }

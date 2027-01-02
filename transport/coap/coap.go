@@ -116,6 +116,18 @@ func (p *coapPeer) Guard(commit func() error) error {
 	return commit()
 }
 
+// CheckCredential refuses a session whose PSK was revoked, and a message without
+// OSCORE of an endpoint that must use it.
+func (p *coapPeer) CheckCredential(ep string) error {
+	if err := p.Guard(func() error { return nil }); err != nil {
+		return err
+	}
+	if o := p.b.oscore.Load(); o != nil {
+		return o.CheckPlain(ep)
+	}
+	return nil
+}
+
 func (p *coapPeer) Context() context.Context  { return p.cc.Context() }
 func (p *coapPeer) Identity() server.Identity { return IdentityOf(p.cc.NetConn(), p.cc.RemoteAddr()) }
 func (p *coapPeer) RemoteAddr() net.Addr      { return p.cc.RemoteAddr() }

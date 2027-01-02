@@ -21,6 +21,7 @@ func TestLegacyNotifyReceiptFailureDoesNotApplyEffect(t *testing.T) {
 	base.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
 	attempts := 0
 	s := New(Config{Store: &failingLegacyReceiptStore{base}, OnNotificationPersist: func(Notification) error { attempts++; return nil }})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{1}}
 	s.obs.add(ob)

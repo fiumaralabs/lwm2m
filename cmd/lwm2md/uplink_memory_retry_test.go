@@ -29,6 +29,7 @@ func TestMemoryNotifyFailureRetryAndExpiry(t *testing.T) {
 		}
 		return nil
 	}}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, &memory.Devices{})
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()
