@@ -126,6 +126,11 @@ func (o Options) generateBootstrapPSKs(w http.ResponseWriter, tenant, ep string,
 		WriteProblem(w, 500, "internal_error", "Cannot encode bootstrap config")
 		return nil, false
 	}
+	_, existed, err := server.CheckedSecurity(o.Server.Security()).ByEndpointChecked(ep)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Cannot get credential")
+		return nil, false
+	}
 	previous, hadPrevious, err := o.BootstrapConfigs.Get(tenant, ep)
 	if err != nil {
 		WriteProblem(w, 500, "internal_error", "Cannot read bootstrap config")
@@ -139,7 +144,6 @@ func (o Options) generateBootstrapPSKs(w http.ResponseWriter, tenant, ep string,
 		if !p.self {
 			continue
 		}
-		_, existed := o.Server.Security().ByEndpoint(ep)
 		err := o.Server.Security().Put(server.SecurityInfo{Endpoint: ep, PSKIdentity: p.identity, PSKKey: p.key})
 		if err != nil {
 			var rollbackErr error
@@ -164,6 +168,7 @@ func (o Options) generateBootstrapPSKs(w http.ResponseWriter, tenant, ep string,
 		if existed {
 			o.Server.RemoveRegistration(ep)
 		}
+		existed = true
 	}
 	redactBootstrap(config)
 	for _, p := range generated {

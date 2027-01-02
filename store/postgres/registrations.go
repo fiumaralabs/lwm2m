@@ -63,7 +63,10 @@ func (s *Registrations) lock() error {
 	select {
 	case s.mu <- struct{}{}:
 		return nil
+	case <-s.db.end.failed.Done():
+		return errCallTimeout
 	case <-timer.C:
+		s.db.end.timedOut()
 		return errCallTimeout
 	}
 }

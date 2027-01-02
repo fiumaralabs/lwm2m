@@ -75,27 +75,37 @@ type deviceView struct {
 	Registration any    `json:"registration"`
 }
 
+// view is viewChecked for a device that was just changed: the change must not
+// look failed because the registration cannot be looked up.
 func (o Options) view(tenant string, d store.Device) deviceView {
+	v, _ := o.viewChecked(tenant, d)
+	return v
+}
+
+func (o Options) viewChecked(tenant string, d store.Device) (deviceView, error) {
 	v := deviceView{Device: d, Status: "never-seen"}
 	if d.LastSeenAt != nil {
 		v.Status = "offline"
 	}
 	if o.Server == nil || tenant != o.ServerTenant {
-		return v
+		return v, nil
 	}
-	r, ok := o.Server.Store().ByEndpoint(d.Endpoint)
-	if !ok || r.Expired(time.Now()) {
-		return v
+	r, ok, err := server.Checked(o.Server.Store()).ByEndpointChecked(d.Endpoint)
+	if err != nil || !ok || r.Expired(time.Now()) {
+		return v, err
+	}
+	awake, err := o.Server.AwakeChecked(d.Endpoint)
+	if err != nil {
+		return v, err
 	}
 	at := r.LastUpdate.UTC()
 	v.LastSeenAt = &at
 	v.Status = "registered"
-	awake := o.Server.Awake(d.Endpoint)
 	if !awake {
 		v.Status = "sleeping"
 	}
 	v.Registration = registrationView(r, awake)
-	return v
+	return v, nil
 }
 func deviceJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -450,7 +460,18 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 				WriteProblem(w, 400, "invalid_status", "Unknown device status")
 				return
 			}
-			filter := store.DeviceFilter{Q: q.Get("q"), Status: status, StatusOf: func(d store.Device) string { return o.view(tenant, d).Status }}
+			var viewErr error
+			view := func(d store.Device) deviceView {
+				if viewErr != nil {
+					return deviceView{} // do not wait for every other device too
+				}
+				v, err := o.viewChecked(tenant, d)
+				if err != nil {
+					viewErr = err
+				}
+				return v
+			}
+			filter := store.DeviceFilter{Q: q.Get("q"), Status: status, StatusOf: func(d store.Device) string { return view(d).Status }}
 			items, next, err := o.listSelectedDevices(r, tenant, filter, match, limit)
 			if err != nil {
 				if errors.Is(err, store.ErrDeviceCursor) {
@@ -462,7 +483,14 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 			}
 			views := make([]deviceView, 0, len(items))
 			for _, d := range items {
-				views = append(views, o.view(tenant, d))
+				views = append(views, view(d))
+				if viewErr != nil {
+					break
+				}
+			}
+			if viewErr != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot get registrations")
+				return
 			}
 			deviceJSON(w, 200, struct {
 				Items []deviceView `json:"items"`
@@ -501,7 +529,12 @@ func (o Options) serveDevices(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == "GET" {
-		deviceJSON(w, 200, o.view(tenant, d))
+		v, err := o.viewChecked(tenant, d)
+		if err != nil {
+			WriteProblem(w, 500, "internal_error", "Cannot get registration")
+			return
+		}
+		deviceJSON(w, 200, v)
 		return
 	}
 	if r.Method == "PATCH" {

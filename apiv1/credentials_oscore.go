@@ -71,7 +71,11 @@ func decodeOSCORECredential(raw json.RawMessage) (oscore.Params, error) {
 }
 
 func (o Options) serveOSCORECredentials(w http.ResponseWriter, r *http.Request, tenant, ep string, contexts store.OSCORECredentials) bool {
-	c, exists := contexts.Get(tenant, ep)
+	c, exists, err := store.GetOSCORECredential(contexts, tenant, ep)
+	if err != nil {
+		WriteProblem(w, 500, "internal_error", "Cannot get credential")
+		return true
+	}
 	switch r.Method {
 	case http.MethodGet:
 		if !exists {
