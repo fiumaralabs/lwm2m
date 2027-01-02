@@ -37,7 +37,7 @@ func closeConns(b *Binding) {
 // connection ends.
 func TestGoroutinesPerDevice(t *testing.T) {
 	const n = 100
-	h := newHarness(t)
+	h := onTransport(t, UDPGoCoAP)
 	before := runtime.NumGoroutine()
 	for i := range n {
 		ep := fmt.Sprintf("dev-%d", i)
@@ -59,7 +59,7 @@ func TestGoroutinesPerDevice(t *testing.T) {
 // The OSCORE peer of a connection has no goroutine and is forgotten with the
 // connection, also when it is made after the connection closed.
 func TestOSCOREPeerForgottenOnClose(t *testing.T) {
-	h := newHarness(t)
+	h := onTransport(t, UDPGoCoAP)
 	h.rawPeer(t, "dev", false).register("dev") // without OSCORE, so before Put
 	o := h.b.EnableOSCORE()
 	if err := o.Put("dev", clientParams("dev").Reverse()); err != nil {

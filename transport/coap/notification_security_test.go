@@ -79,9 +79,13 @@ func TestDTLSTokenTakesNoUDPConnection(t *testing.T) {
 	seen := make(chan net.Addr, 8) // CONs that reached a connection
 	h.b.onInboundCON = func(a net.Addr, _ uint16) { seen <- a }
 	h.listenOn(t, "127.0.0.1:0")
+	before := h.openPeers()
 	h.rawPeer(t, "other", false).wantReset(tok)
 	if len(seen) != 0 {
 		t.Fatalf("connection for %v", <-seen)
+	}
+	if n := h.openPeers(); n != before {
+		t.Errorf("%d peers, want %d", n, before)
 	}
 }
 

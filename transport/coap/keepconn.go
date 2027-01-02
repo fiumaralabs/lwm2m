@@ -24,14 +24,17 @@ type heldConns struct {
 	idle time.Duration // 0 = idleClose; set before Listen*
 }
 
+func (h *heldConns) limit() time.Duration {
+	if h.idle == 0 {
+		return idleClose
+	}
+	return h.idle
+}
+
 // monitor is the inactivity option for the UDP and DTLS listeners. A held
 // connection is checked again on every tick until its registration ends.
 func (b *Binding) monitor() options.InactivityMonitorOpt[func(*client.Conn)] {
-	idle := b.held.idle
-	if idle == 0 {
-		idle = idleClose
-	}
-	return options.WithInactivityMonitor(idle, func(cc *client.Conn) {
+	return options.WithInactivityMonitor(b.held.limit(), func(cc *client.Conn) {
 		if p, ok := b.peers.Load(cc); ok && p.(*coapPeer).limit != nil {
 			p.(*coapPeer).limit.expire(p.(*coapPeer))
 		}
