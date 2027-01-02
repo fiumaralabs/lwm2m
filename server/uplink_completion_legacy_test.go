@@ -95,19 +95,23 @@ func TestLegacySendPersistenceFailureRetry(t *testing.T) {
 			mid := uint16(42)
 			m := &Message{Code: codes.POST, Path: "/dp", Token: []byte{9, 8}, MessageID: &mid, Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}
 			for i := 0; i < 2; i++ {
+				want := codes.Changed
+				if i == 0 {
+					want = codes.ServiceUnavailable
+				}
 				response, _ := s.HandleUplink(admissionTestPeer{id}, m)
-				if response.Code != codes.Changed {
-					t.Fatalf("attempt %d response = %v", i+1, response.Code)
+				if response.Code != want {
+					t.Fatalf("attempt %d response = %v, want %v", i+1, response.Code, want)
 				}
 				if i == 0 && legacy.receipts != 0 {
 					t.Fatalf("failed effect committed %d receipts", legacy.receipts)
 				}
 			}
-			if attempts != 2 || persisted != 1 || events != 2 || legacy.receipts != 1 || both.recordCalls != 0 {
+			if attempts != 2 || persisted != 1 || events != 1 || legacy.receipts != 1 || both.recordCalls != 0 {
 				t.Fatalf("attempts=%d persisted=%d events=%d receipts=%d fallback=%d", attempts, persisted, events, legacy.receipts, both.recordCalls)
 			}
 			response, _ := s.HandleUplink(admissionTestPeer{id}, m)
-			if response.Code != codes.Changed || attempts != 3 || legacy.receipts != 1 || events != 2 {
+			if response.Code != codes.Changed || attempts != 3 || legacy.receipts != 1 || events != 1 {
 				t.Fatalf("duplicate response=%v attempts=%d receipts=%d events=%d", response.Code, attempts, legacy.receipts, events)
 			}
 		})

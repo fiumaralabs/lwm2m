@@ -48,17 +48,24 @@ func (d *ObservationDelivery) Create(tenant string, v store.Observation) error {
 	if tenant != d.tenant {
 		return store.ErrTenant
 	}
+	// Look up first: after a failure the caller can retry, and an observation
+	// that is not stored is not left without a start.
+	r, ok, err := server.Checked(d.srv.Store()).ByEndpointChecked(v.Device)
+	if err != nil {
+		return err
+	}
 	if err := d.ObservationDeliveryStore.Create(tenant, v); err != nil {
 		return err
 	}
-	d.start(v)
+	if ok {
+		d.start(v, r)
+	}
 	return nil
 }
 
 // start requires mu and pins both the generation and registration for delivery.
-func (d *ObservationDelivery) start(v store.Observation) {
-	r, ok := d.srv.Store().ByEndpoint(v.Device)
-	if !ok || v.Status == "ended" {
+func (d *ObservationDelivery) start(v store.Observation, r *server.Registration) {
+	if v.Status == "ended" {
 		return
 	}
 	if _, ok := d.busy[v.ID]; ok {
@@ -156,7 +163,9 @@ func (d *ObservationDelivery) deliver(v store.Observation, r *server.Registratio
 	})
 	if ob != nil {
 		for _, e := range d.early[ob.ID] {
-			d.notification(e)
+			if err := d.notification(e); err != nil { // acknowledged when it arrived
+				log.Printf("notification persistence failed: %v", err)
+			}
 		}
 		delete(d.early, ob.ID)
 	}
@@ -224,8 +233,18 @@ func (d *ObservationDelivery) HandleEvent(event server.Event) {
 			d.drop(e.Replaced.Endpoint)
 		}
 		records, _ := d.List(d.tenant, e.Registration.Endpoint)
+		if len(records) == 0 {
+			return // without a lookup for each Register
+		}
+		r, ok, err := server.Checked(d.srv.Store()).ByEndpointChecked(e.Registration.Endpoint)
+		if err != nil {
+			r, ok = e.Registration, true // as it was when the device registered
+		}
+		if !ok {
+			return
+		}
 		for _, v := range records {
-			d.start(v)
+			d.start(v, r)
 		}
 	case server.Deregistered:
 		// Ignore a late deregistration for an already replaced session.
@@ -281,6 +300,9 @@ func (d *ObservationDelivery) notification(e server.Notification) error {
 				case lwm2m.TypeUnsigned:
 					value = n.Value.Uint
 				case lwm2m.TypeFloat:
+					if math.IsNaN(n.Value.Float) || math.IsInf(n.Value.Float, 0) {
+						continue // a time series cannot hold it, now or later
+					}
 					value = n.Value.Float
 				case lwm2m.TypeBoolean:
 					value = n.Value.Bool
@@ -293,8 +315,7 @@ func (d *ObservationDelivery) notification(e server.Notification) error {
 					at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
 				}
 				if err := d.series.Append(d.tenant, v.Device, n.Path.String(), at, value); err != nil {
-					log.Printf("time series append failed: %v", err)
-					persistErr = errors.Join(persistErr, err)
+					persistErr = errors.Join(persistErr, fmt.Errorf("time series append: %w", err))
 				}
 			}
 		}

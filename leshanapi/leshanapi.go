@@ -849,7 +849,11 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 				textError(w, 400, "Invalid OSCORE parameters")
 				return
 			}
-			if _, exists := securityStore.ByEndpoint(j.Endpoint); exists {
+			if _, exists, err := server.CheckedSecurity(securityStore).ByEndpointChecked(j.Endpoint); err != nil {
+				securityMutationMu.Unlock()
+				textError(w, http.StatusInternalServerError, "credential lookup failed")
+				return
+			} else if exists {
 				securityMutationMu.Unlock()
 				textError(w, http.StatusConflict, "delete existing TLS credentials before adding OSCORE")
 				return
@@ -877,7 +881,11 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			return
 		}
 		if opts.OSCORECredentials != nil {
-			if _, exists := opts.OSCORECredentials.Get(opts.OSCORETenant, j.Endpoint); exists {
+			if _, exists, err := store.GetOSCORECredential(opts.OSCORECredentials, opts.OSCORETenant, j.Endpoint); err != nil {
+				securityMutationMu.Unlock()
+				textError(w, http.StatusInternalServerError, "credential lookup failed")
+				return
+			} else if exists {
 				securityMutationMu.Unlock()
 				textError(w, http.StatusConflict, "delete existing OSCORE credentials before adding TLS")
 				return
@@ -893,6 +901,15 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 	case r.Method == http.MethodDelete && len(segs) >= 2 && segs[0] == "clients":
 		securityMutationMu.Lock()
 		ep := strings.Join(segs[1:], "/")
+		existed := false
+		if opts.OSCORECredentials != nil {
+			var err error
+			if _, existed, err = store.GetOSCORECredential(opts.OSCORECredentials, opts.OSCORETenant, ep); err != nil {
+				securityMutationMu.Unlock()
+				textError(w, http.StatusInternalServerError, "credential lookup failed")
+				return
+			}
+		}
 		_, ok, err := securityStore.Remove(ep)
 		if err != nil {
 			securityMutationMu.Unlock()
@@ -900,7 +917,6 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			return
 		}
 		if opts.OSCORECredentials != nil {
-			_, existed := opts.OSCORECredentials.Get(opts.OSCORETenant, ep)
 			if existed && !opts.OSCORECredentials.Delete(opts.OSCORETenant, ep) {
 				securityMutationMu.Unlock()
 				textError(w, http.StatusInternalServerError, "credential removal failed")

@@ -175,7 +175,9 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 						var actionErr error
 						action, done, actionErr = r.profileStep(tenant, job.Action.ProfileApply.Profile, &task)
 						if actionErr != nil || done {
-							if actionErr != nil {
+							if errors.Is(actionErr, errProfileObservationStore) {
+								task.Status, admissionErr = "pending", actionErr
+							} else if actionErr != nil {
 								task.Status, task.Error = "failed", actionErr.Error()
 							} else {
 								task.Status = "succeeded"
@@ -331,6 +333,10 @@ func (r JobRunner) Tick(ctx context.Context) (result error) {
 	return ctx.Err()
 }
 
+// errProfileObservationStore marks a profile step to try again, because the
+// observation store failed.
+var errProfileObservationStore = errors.New("profile observation store failed")
+
 // profileStep selects one sequential operation from the tenant-scoped profile.
 func (r JobRunner) profileStep(tenant, id string, task *JobTask) (json.RawMessage, bool, error) {
 	if r.DeviceProfiles == nil {
@@ -403,10 +409,16 @@ func (r JobRunner) profileStep(tenant, id string, task *JobTask) (json.RawMessag
 				if err == nil {
 					break
 				}
-				if !errors.Is(err, store.ErrExists) {
+				if errors.Is(err, store.ErrTenant) || errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDeviceNotFound) {
 					return nil, false, fmt.Errorf("create profile observation: %w", err)
 				}
+				if !errors.Is(err, store.ErrExists) {
+					return nil, false, fmt.Errorf("%w: create: %w", errProfileObservationStore, err)
+				}
 				existing, getErr := r.Observations.Get(tenant, v.ID)
+				if getErr != nil && !errors.Is(getErr, store.ErrNotFound) {
+					return nil, false, fmt.Errorf("%w: get: %w", errProfileObservationStore, getErr)
+				}
 				if getErr != nil || existing.Device != task.Device || existing.ProfileID != id || existing.Source != "profile" {
 					return nil, false, fmt.Errorf("profile observation conflict")
 				}

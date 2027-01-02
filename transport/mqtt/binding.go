@@ -286,7 +286,10 @@ func (b *Binding) uplink(ep string, m *Message) (*server.Message, codes.Code) {
 		return &server.Message{Code: codes.POST, Path: "/rd", Query: append(q, regQuery(m)...),
 			Format: linkFormat(m.Payload), Payload: m.Payload}, 0
 	case OpUpdate, OpDeregister:
-		reg, ok := b.srv.Store().ByEndpoint(ep)
+		reg, ok, err := server.Checked(b.srv.Store()).ByEndpointChecked(ep)
+		if err != nil {
+			return nil, codes.ServiceUnavailable
+		}
 		if !ok {
 			return nil, codes.NotFound // the ENDPOINT level is the location (REG-05)
 		}
