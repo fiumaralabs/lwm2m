@@ -5,7 +5,8 @@
 //
 // NewBootstrap serves the Bootstrap interface of a Bootstrap-Server on
 // {PREFIX}/lwm2m/bs/{ENDPOINT} the same way (T §8.3.1). COSE end-to-end
-// protection (T §8.6, §8.8) is per endpoint: see Config.COSE.
+// protection (T §8.6, §8.8) is per endpoint: see Config.COSE. The binding has
+// no OSCORE, so it refuses a device that has an OSCORE credential.
 package mqtt
 
 import (
@@ -14,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"strconv"
@@ -253,7 +255,13 @@ func (b *Binding) onMessage(_ paho.Client, pm paho.Message) {
 	if code != 0 {
 		resp = &server.Message{Code: code}
 	} else {
-		resp, after = b.srv.HandleUplink(p, req)
+		resp, after = b.srv.UnprotectedRequest(p, req)
+		if resp.Code == codes.Unauthorized { // not in T Tbl 8.5-2 and 8.5-4, see refuse
+			resp.Code = codes.BadRequest
+			if op == OpRegister {
+				resp.Code = codes.Forbidden
+			}
+		}
 	}
 	b.respond(ep, m.Token, resp)
 	after()
@@ -352,11 +360,20 @@ func (b *Binding) notify(p *peer, m *Message) {
 			known = true
 		}
 	}
-	if !known {
+	note := &server.Message{Code: codes.Content, Token: tok, Format: ctOf(m), Payload: m.Payload}
+	var refused codes.Code
+	if known {
+		refused = b.srv.RefuseUnprotected(p, note)
+	}
+	if !known || refused == codes.Unauthorized {
 		_ = b.publish(p.ep, &Message{Operation: u64(OpCancelObserve), Token: m.Token})
 		return
 	}
-	_, after := b.srv.HandleUplink(p, &server.Message{Code: codes.Content, Token: tok, Format: ctOf(m), Payload: m.Payload})
+	if refused != 0 {
+		log.Print("mqtt: notification dropped: OSCORE credential lookup failed")
+		return
+	}
+	_, after := b.srv.HandleUplink(p, note)
 	after()
 }
 

@@ -64,7 +64,11 @@ func (o *OSCORE) Put(ep string, p oscore.Params) error {
 	if len(p.MasterSecret) < MinOSCORESecret {
 		return ErrWeakOSCORESecret
 	}
-	if si, ok := o.s.cfg.Security.ByEndpoint(ep); ok && bytes.Equal(si.PSKKey, p.MasterSecret) {
+	si, ok, err := server.CheckedSecurity(o.s.cfg.Security).ByEndpointChecked(ep)
+	if err != nil {
+		return fmt.Errorf("bootstrap: look up the endpoint's (D)TLS PSK: %w", err)
+	}
+	if ok && bytes.Equal(si.PSKKey, p.MasterSecret) {
 		return fmt.Errorf("%w: it is the endpoint's (D)TLS PSK", ErrSharedOSCORESecret)
 	}
 	for _, e := range o.Entries() {
@@ -148,7 +152,7 @@ func (o *OSCORE) HandleUplink(e *oscore.Entry, peer server.Peer, msg *server.Mes
 			return status(codes.BadRequest), noop
 		}
 	}
-	return o.s.HandleUplink(peer, msg)
+	return o.s.handleUplink(peer, msg, true)
 }
 
 // Bound reports whether ep has an OSCORE context: its unprotected

@@ -401,14 +401,20 @@ func (s *Server) capture(cc *client.Conn, req *pool.Message) (drop bool, err err
 // StartServerInitiated starts a bootstrap session without a Bootstrap-Request.
 // The caller must supply a live peer for the endpoint and ensure the client
 // accepts server-initiated bootstrap. The peer identity is checked against the
-// configured security store. Completion is reported through OnSession and Recorder.
+// configured security store. An endpoint with an OSCORE context needs a peer
+// whose identity is ModeOSCORE: one with a (D)TLS identity is refused, as it
+// does not show whether OSCORE protects it too.
+// Completion is reported through OnSession and Recorder.
 // A new session replaces any existing session for the endpoint.
 func (s *Server) StartServerInitiated(peer server.Peer, endpoint string) error {
 	if peer == nil || endpoint == "" {
 		return errors.New("bootstrap: peer and endpoint are required")
 	}
 	id := peer.Identity()
-	ep, cfg, ok, err := s.endpoint(id, endpoint)
+	ep, cfg, ok, err := s.endpoint(id, endpoint, id.Mode == server.ModeOSCORE)
+	if errors.Is(err, errOSCORERequired) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("bootstrap: lookup endpoint: %w", err)
 	}
@@ -452,14 +458,20 @@ func noop() {}
 // HandleUplink processes a request the client sent on peer:
 // Bootstrap-Request (POST /bs) or Bootstrap-Pack-Request (GET /bspack).
 // It returns the response and a function the binding must call once the
-// response is sent; it starts the bootstrap session.
+// response is sent; it starts the bootstrap session. The request arrived
+// without OSCORE, so one for an endpoint with an OSCORE context gets 4.01; use
+// OSCORE.HandleUplink for a verified request.
 func (s *Server) HandleUplink(peer server.Peer, m *server.Message) (resp *server.Message, after func()) {
+	return s.handleUplink(peer, m, false)
+}
+
+func (s *Server) handleUplink(peer server.Peer, m *server.Message, protected bool) (resp *server.Message, after func()) {
 	switch m.Path {
 	case "/bs":
 		if m.Code != codes.POST {
 			return status(codes.MethodNotAllowed), noop
 		}
-		return s.bootstrapRequest(peer, m)
+		return s.bootstrapRequest(peer, m, protected)
 	case "/bspack":
 		if s.cfg.DisablePack {
 			return status(codes.NotImplemented), noop // BS-12
@@ -467,7 +479,7 @@ func (s *Server) HandleUplink(peer server.Peer, m *server.Message) (resp *server
 		if m.Code != codes.GET {
 			return status(codes.MethodNotAllowed), noop
 		}
-		return s.packRequest(peer, m), noop
+		return s.packRequest(peer, m, protected), noop
 	}
 	return status(codes.NotFound), noop
 }
@@ -483,12 +495,24 @@ func queryParams(qs []string) map[string]string {
 	return out
 }
 
+var errOSCORERequired = errors.New("bootstrap: the endpoint has an OSCORE context and must use OSCORE")
+
+// endpointFailure is the answer to an error of Server.endpoint.
+func endpointFailure(err error) codes.Code {
+	if errors.Is(err, errOSCORERequired) {
+		return codes.Unauthorized // T Tbl 6.7-2
+	}
+	return codes.InternalServerError
+}
+
 // endpoint resolves and authorises the endpoint of a Bootstrap-Request or
 // -Pack-Request. ok=false means 4.00: no ep and none derivable (BS-20),
 // ep not bound to the authenticated identity (BS-01, SEC-06, C1), a NoSec
 // request for an endpoint that has credentials (SEC-07), or no config. An
-// error means that a store failed: it does not mean "no credentials".
-func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConfig, bool, error) {
+// error means that a store failed: it does not mean "no credentials". The
+// exception is errOSCORERequired, for a request without OSCORE (protected is
+// false) for an endpoint that has an OSCORE context.
+func (s *Server) endpoint(id server.Identity, ep string, protected bool) (string, *BootstrapConfig, bool, error) {
 	security := server.CheckedSecurity(s.cfg.Security)
 	if ep == "" {
 		switch id.Mode {
@@ -506,6 +530,9 @@ func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConf
 		if ep == "" {
 			return "", nil, false, nil
 		}
+	}
+	if o := s.oscore.Load(); o != nil && !protected && o.Bound(ep) {
+		return "", nil, false, errOSCORERequired
 	}
 	si, has, err := security.ByEndpointChecked(ep)
 	if err != nil {
@@ -526,12 +553,12 @@ func (s *Server) endpoint(id server.Identity, ep string) (string, *BootstrapConf
 	return ep, c, ok, nil
 }
 
-func (s *Server) bootstrapRequest(peer server.Peer, m *server.Message) (*server.Message, func()) {
+func (s *Server) bootstrapRequest(peer server.Peer, m *server.Message, protected bool) (*server.Message, func()) {
 	q := queryParams(m.Query)
 	id := peer.Identity()
-	ep, cfg, ok, err := s.endpoint(id, q["ep"])
+	ep, cfg, ok, err := s.endpoint(id, q["ep"], protected)
 	if err != nil {
-		return status(codes.InternalServerError), noop
+		return status(endpointFailure(err)), noop
 	}
 	if !ok {
 		return status(codes.BadRequest), noop
@@ -600,16 +627,16 @@ func parseAcc(v string) (sec, osc []uint16, err error) {
 }
 
 // packRequest answers Bootstrap-Pack-Request (C §6.1.7.7, BS-12, BS-15).
-func (s *Server) packRequest(peer server.Peer, m *server.Message) *server.Message {
+func (s *Server) packRequest(peer server.Peer, m *server.Message, protected bool) *server.Message {
 	if !s.beginWork() {
 		return status(codes.ServiceUnavailable)
 	}
 	defer s.wg.Done()
 	q := queryParams(m.Query)
 	id := peer.Identity()
-	ep, cfg, ok, err := s.endpoint(id, q["ep"])
+	ep, cfg, ok, err := s.endpoint(id, q["ep"], protected)
 	if err != nil {
-		return status(codes.InternalServerError)
+		return status(endpointFailure(err))
 	}
 	if !ok {
 		return status(codes.BadRequest)
