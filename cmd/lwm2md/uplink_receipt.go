@@ -125,8 +125,7 @@ func (s *admittingRegistrations) ProcessUplinkDetailed(reg *server.Registration,
 
 func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, peer server.Peer, m *server.Message, operation string, at time.Time, effect func(string) error) (bool, error, string) {
 	if !peer.Identity().Secure() {
-		if err := effect(""); err != nil {
-			log.Printf("uplink effect failed: %v", err)
+		if err := effect(""); err != nil { // the server logs and refuses it
 			return true, nil, "error"
 		}
 		return true, nil, "skipped"
@@ -210,9 +209,8 @@ func (s *admittingRegistrations) ProcessUplinkKeyed(reg *server.Registration, pe
 			}
 			receiptKey = fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%q/%q/%q/%d", "default", id, exchange, accepted.UnixNano()))))
 		}
-		if err := effect(receiptKey); err != nil {
+		if err := effect(receiptKey); err != nil { // the server logs and refuses it
 			outcome = "error"
-			log.Printf("uplink effect failed; receipt not recorded: %v", err)
 			if gapErr := s.hook.store().MarkPendingReceiptGap(ctx, "default", at, at, "effect_failed"); gapErr != nil {
 				return fmt.Errorf("admission: cannot publish effect failure gap: %w", gapErr)
 			}
