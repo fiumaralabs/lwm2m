@@ -371,7 +371,9 @@ func (c *Conn) Receive(ctx context.Context, b []byte) error {
 			ch <- received{f, b}
 		case handled: // OSCORE notification, delivered or dropped
 		case m.Observe != nil:
-			c.cfg.Server.HandleUplink(c, m)
+			if err := c.cfg.Server.AcceptNotification(c, m); err != nil {
+				return err // not stored: without an ACK the device sends it again
+			}
 		}
 		if f.Type == message.Confirmable {
 			err = c.send(ctx, Frame{Type: message.Acknowledgement, MID: f.MID})

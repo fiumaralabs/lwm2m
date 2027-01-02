@@ -135,7 +135,12 @@ func (o Options) tenantUsage(s TenantStore, w http.ResponseWriter, r *http.Reque
 		}
 		devices += len(items)
 		for _, d := range items {
-			status := o.view(id, d).Status
+			v, err := o.viewChecked(id, d)
+			if err != nil {
+				WriteProblem(w, 500, "internal_error", "Cannot get registrations")
+				return
+			}
+			status := v.Status
 			if status == "registered" || status == "sleeping" {
 				registered++
 			}

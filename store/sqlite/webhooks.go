@@ -73,13 +73,18 @@ func (s *Webhooks) replay(tx *sql.Tx, tenant, target, key string) (store.Webhook
 	return v, err == nil, err
 }
 func (s *Webhooks) Replay(tenant, target, key string) (store.Webhook, bool) {
+	v, ok, err := s.ReplayChecked(tenant, target, key)
+	return v, ok && err == nil
+}
+
+// ReplayChecked is Replay with store failures reported.
+func (s *Webhooks) ReplayChecked(tenant, target, key string) (store.Webhook, bool, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
-		return store.Webhook{}, false
+		return store.Webhook{}, false, err
 	}
 	defer tx.Rollback()
-	v, ok, err := s.replay(tx, tenant, target, key)
-	return v, ok && err == nil
+	return s.replay(tx, tenant, target, key)
 }
 
 // mutate keeps replay lookup, version conditions, and durable effects atomic.
