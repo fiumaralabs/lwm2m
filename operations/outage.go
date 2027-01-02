@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"time"
 
 	"github.com/fiumaralabs/lwm2m/server"
@@ -44,6 +45,17 @@ func (e *Executor) waitingLocked(o Operation, err error) {
 		}
 	}
 	e.logger.Error("operation results wait for the store", "results", len(e.waiting), "oldest", now.Sub(oldest).Round(time.Second), "error", err)
+}
+
+// storeFailedLocked logs failed store calls of all devices together, for the
+// same reason.
+func (e *Executor) storeFailedLocked(call string, k deviceKey, err error) {
+	e.failures++
+	if e.closed || !e.failureLog.allow(e.now()) {
+		return
+	}
+	e.logger.Error("store failed for operations", "call", call, "tenant", k.tenant, "device", k.device, "failures", e.failures, "retrying", len(e.retries), "error", err)
+	e.failures = 0
 }
 
 // unsureOperation is an operation with a change that the store did not
@@ -96,11 +108,14 @@ func (e *Executor) resolveLocked(k deviceKey, pending []Operation) {
 		case !u.claimed && queued[id]:
 			delete(e.unsure[k], id)
 		case !u.claimed:
-			e.retryAfterLocked(k, u.poll)
+			e.planLocked(k, u.poll, false)
 			u.poll = min(2*u.poll, maxUnsurePoll)
 		case !queued[id]:
 			o, err := e.st.Get(context.Background(), k.tenant, id)
 			if err != nil || o.Status == Queued {
+				if err != nil {
+					e.storeFailedLocked("get", k, err)
+				}
 				e.retryLocked(k)
 				continue
 			}
@@ -168,42 +183,58 @@ func (e *Executor) finish(k deviceKey, o Operation, c Change) {
 		e.mu.Unlock()
 		select {
 		case <-e.ctx.Done():
-		case <-time.After(delay):
+		case <-time.After(jitter(delay)):
 		}
 	}
 }
 
+// retry is the planned next attempt for the operations of a device.
 type retry struct {
-	timer *time.Timer
-	at    time.Time
+	timer  *time.Timer
+	at     time.Time
+	failed bool // after a failure, not to look for an unconfirmed create
 }
 
-// retryLocked tries the operations of a device again soon.
-func (e *Executor) retryLocked(k deviceKey) { e.retryAfterLocked(k, retryDelay) }
+// retryLocked tries the operations of a device again after a failure, each time
+// later until an attempt succeeds.
+func (e *Executor) retryLocked(k deviceKey) {
+	if r := e.retries[k]; r != nil && r.failed {
+		return // Also if the device sent something in between, which failed too.
+	}
+	delay := min(max(2*e.delays[k], retryDelay), maxRetryDelay)
+	if e.planLocked(k, jitter(delay), true) {
+		e.delays[k] = delay
+	}
+}
+
+// jitter spreads the devices that failed together.
+func jitter(d time.Duration) time.Duration { return d/2 + rand.N(d/2) }
 
 // retryLookupLocked handles a failed registration lookup: the device can be
 // connected, so nothing else may come to send its operations.
 func (e *Executor) retryLookupLocked(k deviceKey, err error) {
-	e.logger.Error("registration lookup failed", "tenant", k.tenant, "device", k.device, "error", err)
+	e.storeFailedLocked("registration", k, err)
 	e.retryLocked(k)
 }
 
-// retryAfterLocked keeps one retry per device, the earliest.
-func (e *Executor) retryAfterLocked(k deviceKey, delay time.Duration) {
+// planLocked keeps one retry per device, the earliest. It reports whether that
+// is the new one.
+func (e *Executor) planLocked(k deviceKey, delay time.Duration, failed bool) bool {
 	if e.closed {
-		return
+		return false
 	}
 	at := time.Now().Add(delay)
 	// A retry that has started looks at the operations after this.
 	if r := e.retries[k]; r != nil && (!at.Before(r.at) || !r.timer.Stop()) {
-		return
+		return false
 	}
-	e.retries[k] = &retry{at: at, timer: time.AfterFunc(delay, func() { e.retry(k, delay) })}
+	e.retries[k] = &retry{at: at, failed: failed, timer: time.AfterFunc(delay, func() { e.retry(k) })}
+	return true
 }
 
 // retry first checks without mu that the stores answer: during an outage each
 // call takes until its time limit, and other devices must not wait for that.
-func (e *Executor) retry(k deviceKey, delay time.Duration) {
+func (e *Executor) retry(k deviceKey) {
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
@@ -217,10 +248,8 @@ func (e *Executor) retry(k deviceKey, delay time.Duration) {
 	defer e.mu.Unlock()
 	delete(e.retries, k)
 	if err != nil {
-		e.retryAfterLocked(k, min(2*delay, maxRetryDelay))
-		if !e.closed && e.retryLog.allow(e.now()) {
-			e.logger.Error("store still fails", "devices", len(e.retries), "error", err)
-		}
+		e.retryLocked(k)
+		e.storeFailedLocked("retry", k, err)
 		return
 	}
 	_ = e.kickLocked(k)

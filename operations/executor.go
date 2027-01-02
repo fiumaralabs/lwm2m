@@ -55,11 +55,13 @@ type Executor struct {
 	sending            [2]string // the operation in Submit; any other with a zero TTL has missed its chance
 	logger             *slog.Logger
 	retries            map[deviceKey]*retry
-	probes             chan struct{} // limits the store calls of retries
+	delays             map[deviceKey]time.Duration // the last wait, until an attempt succeeds
+	probes             chan struct{}               // limits the store calls of retries
 	unsure             map[deviceKey]map[string]*unsureOperation
 	waiting            map[[2]string]time.Time // results the store has not taken, since when
 	waitingLog         logLimit
-	retryLog           logLimit
+	failures           int // since the last line of failureLog
+	failureLog         logLimit
 	ctx                context.Context
 	cancel             context.CancelFunc
 	closed             bool
@@ -123,7 +125,7 @@ func NewExecutor(srv *server.Server, st Operations, opts ExecutorOptions) *Execu
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), waiting: make(map[[2]string]time.Time), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
+	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), delays: make(map[deviceKey]time.Duration), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), waiting: make(map[[2]string]time.Time), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
 }
 
 var ErrNotRegistered = server.ErrNotRegistered
@@ -331,7 +333,6 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 			// terminal. Neither case needs queued-only bookkeeping or expiry.
 			e.stopTimer(tenant, o.ID)
 		} else {
-			e.logger.Error("operation expiry failed", "tenant", tenant, "operation", o.ID, "error", updateErr)
 			err = errors.Join(err, updateErr)
 			e.retryLocked(k)
 		}
@@ -358,7 +359,7 @@ func (e *Executor) Resume(ctx context.Context, tenant string, o Operation) Opera
 	if _, ok := e.devices[k]; !ok {
 		e.devices[k] = false
 	}
-	_ = e.kickLocked(k) // It has logged the failure and tries again.
+	_ = e.kickLocked(k) // It has noted the failure and tries again.
 	if got, err := e.st.Get(ctx, tenant, o.ID); err == nil {
 		return got
 	}
@@ -373,10 +374,15 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 	if e.closed {
 		return
 	}
+	defer func() {
+		if r := e.retries[k]; r == nil || !r.failed {
+			delete(e.delays, k)
+		}
+	}()
 	e.forgetLocked(k)
 	pending, err := e.st.Pending(context.Background(), k.tenant, k.device)
 	if err != nil {
-		e.logger.Error("pending operations failed", "tenant", k.tenant, "device", k.device, "error", err)
+		e.storeFailedLocked("pending", k, err)
 		e.retryLocked(k)
 		return err
 	}
@@ -791,7 +797,7 @@ func (e *Executor) dropRegistration(r *server.Registration) {
 		}
 		pending, err := e.st.Pending(context.Background(), k.tenant, k.device)
 		if err != nil {
-			e.logger.Error("pending operations failed", "error", err)
+			e.storeFailedLocked("pending", k, err)
 			e.retryLocked(k)
 			continue
 		}
@@ -953,7 +959,7 @@ func (e *Executor) expireLocked(tenant, id string) (bool, error) {
 	}
 	o, err := e.st.Get(context.Background(), tenant, id)
 	if err != nil {
-		e.logger.Error("operation lookup failed", "error", err)
+		e.storeFailedLocked("get", deviceKey{tenant: tenant}, err)
 		return false, err
 	}
 	if o.Status != Queued || o.TTLSeconds == 0 && e.sending == [2]string{tenant, id} || o.TTLSeconds > 0 && e.now().Before(o.ExpiresAt) {

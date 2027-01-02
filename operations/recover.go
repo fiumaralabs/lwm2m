@@ -133,9 +133,12 @@ func (e *Executor) Start(ctx context.Context) error {
 
 func (e *Executor) update(ctx context.Context, o Operation, from Status, c Change) error {
 	err := e.st.Update(ctx, o.Tenant, o.ID, from, c)
-	if err == nil {
+	switch {
+	case err == nil:
 		e.report(o, c)
-	} else {
+	case !errors.Is(err, ErrTransition):
+		e.storeFailedLocked("update to "+string(c.Status), deviceKey{o.Tenant, o.Device}, err)
+	default:
 		e.logger.Error("operation update failed", "tenant", o.Tenant, "operation", o.ID, "status", c.Status, "error", err)
 	}
 	return err
