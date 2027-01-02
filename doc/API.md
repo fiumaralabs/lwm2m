@@ -1225,7 +1225,10 @@ bindings without MIDs do not use this deduplication. The daemon's effect
 recorder checks for a receipt,
 runs the Send or Notify effect, then attempts to record the receipt. On a
 lookup failure, it permits the effect only after persisting a gap; failure to
-persist the gap rejects the operation before the effect. A completed-receipt
+persist the gap rejects the operation before the effect. When the effect itself
+fails, a Send is answered with 5.03 and a Notify is not acknowledged, also
+without the admission hook, so the device can send the values again; no receipt
+is recorded and the gap has the reason `effect_failed`. A completed-receipt
 write failure occurs after the effect and returns an error, so the effect can
 have run without a receipt. The process-local
 `lwm2m_admission_receipt_persist_failures_total` counter tracks persistence

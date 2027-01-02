@@ -139,21 +139,34 @@ func (s *Server) send(peer Peer, m *Message) reply {
 			return replyCode(codes.NotFound) // SEND-02: object (instance) not registered
 		}
 	}
+	e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
+	var persistErr error
+	persist := func() error {
+		if s.cfg.OnSendPersist != nil {
+			persistErr = s.cfg.OnSendPersist(e)
+		}
+		return persistErr
+	}
+	accept := func() {
+		s.queues.wake(reg)
+		s.emit(e)
+	}
+	// The device drops the values once it gets 2.04, so values that are not
+	// stored get 5.03 and no event: the device can send them again.
+	refuse := func() reply {
+		log.Printf("send persistence failed: %v", persistErr)
+		setCompletion(completion, "error")
+		return reply{msg: status(codes.ServiceUnavailable), after: func() { s.queues.wake(reg) }}
+	}
 	// A legacy callback cannot signal persistence failure to its recorder.
 	// Persist first so failure cannot commit a receipt. A retransmission may
 	// repeat successful persistence, so that callback must be idempotent.
 	if _, legacy := s.store.(UplinkEffectRecorder); legacy && s.cfg.OnSendPersist != nil {
-		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
-		if err := s.cfg.OnSendPersist(e); err != nil {
-			log.Printf("send persistence failed: %v", err)
-			s.queues.wake(reg)
-			s.emit(e)
-			setCompletion(completion, "error")
-			return replyCode(codes.Changed)
+		if persist() != nil {
+			return refuse()
 		}
 		err := s.completionProcess(completion, reg, peer, m, "send", acceptedAt, func() error {
-			s.queues.wake(reg)
-			s.emit(e)
+			accept()
 			return nil
 		})
 		if err != nil {
@@ -163,15 +176,15 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	}
 	if s.hasUplinkEffectRecorder() {
 		err := s.completionProcess(completion, reg, peer, m, "send", acceptedAt, func() error {
-			s.queues.wake(reg)
-			e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
-			var persistErr error
-			if s.cfg.OnSendPersist != nil {
-				persistErr = s.cfg.OnSendPersist(e)
+			if err := persist(); err != nil {
+				return err
 			}
-			s.emit(e)
-			return persistErr
+			accept()
+			return nil
 		})
+		if persistErr != nil { // a recorder may keep it to itself
+			return refuse()
+		}
 		if err != nil {
 			return replyCode(codes.ServiceUnavailable)
 		}
@@ -194,16 +207,10 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	if !fresh {
 		return replyCode(codes.Changed)
 	}
-	return reply{msg: status(codes.Changed), after: func() {
-		s.queues.wake(reg)
-		e := SendReceived{Registration: reg, ContentFormat: cf, Nodes: nodes}
-		if s.cfg.OnSendPersist != nil {
-			if err := s.cfg.OnSendPersist(e); err != nil {
-				log.Printf("send persistence failed: %v", err)
-			}
-		}
-		s.emit(e)
-	}}
+	if persist() != nil {
+		return refuse()
+	}
+	return reply{msg: status(codes.Changed), after: accept}
 }
 
 // sendTargetRegistered reports whether a Send node belongs to a registered
