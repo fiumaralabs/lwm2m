@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"crypto/tls"
+	"sync/atomic"
 	"testing"
 
 	"github.com/fiumaralabs/lwm2m/server"
@@ -70,14 +71,22 @@ func TestBootstrapWithoutEpRefusedWhenIdentityLookupFails(t *testing.T) {
 	mustCode(t, r, err, codes.InternalServerError)
 }
 
-// failingIdentity serves the handshake but fails the checked identity lookup.
-type failingIdentity struct{ server.SecurityStore }
+// failingIdentity serves the handshake but fails the first checked identity
+// lookup. A later one succeeds, so the first failure alone must refuse.
+type failingIdentity struct {
+	server.SecurityStore
+	failed atomic.Bool
+}
 
 func (s *failingIdentity) ByEndpointChecked(ep string) (server.SecurityInfo, bool, error) {
 	si, ok := s.ByEndpoint(ep)
 	return si, ok, nil
 }
 
-func (*failingIdentity) ByPSKIdentityChecked(string) (server.SecurityInfo, bool, error) {
-	return server.SecurityInfo{}, false, server.ErrRegistrationUnavailable
+func (s *failingIdentity) ByPSKIdentityChecked(id string) (server.SecurityInfo, bool, error) {
+	if s.failed.CompareAndSwap(false, true) {
+		return server.SecurityInfo{}, false, server.ErrRegistrationUnavailable
+	}
+	si, ok := s.ByPSKIdentity(id)
+	return si, ok, nil
 }

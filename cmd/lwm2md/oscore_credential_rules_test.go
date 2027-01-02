@@ -112,6 +112,20 @@ func TestDaemonOSCORECredentialChangeCountsFromCommit(t *testing.T) {
 			if r, err = c.Update(ctx, nil); err != nil || server.CodeString(r.Code) != "4.01" {
 				t.Fatalf("Update with the deleted credential: %+v %v, want 4.01", r, err)
 			}
+
+			// Deleting the device deletes its credential too.
+			if _, err := credentials.Put("default", ep, cp.Reverse()); err != nil {
+				t.Fatal(err)
+			}
+			if r, err = c.Register(ctx); err != nil || server.CodeString(r.Code) != "2.01" {
+				t.Fatalf("Register with the credential stored again: %+v %v", r, err)
+			}
+			if err := devices.Delete("default", ep); err != nil {
+				t.Fatal(err)
+			}
+			if r, err = c.Register(ctx); err != nil || server.CodeString(r.Code) != "4.01" {
+				t.Fatalf("Register of a deleted device: %+v %v, want 4.01", r, err)
+			}
 		})
 	}
 }

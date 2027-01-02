@@ -371,6 +371,78 @@ func TestMessagesRefusedWhenCredentialUnknown(t *testing.T) {
 	}
 }
 
+// A notification is not acknowledged when its credential cannot be checked, so
+// the device sends it again.
+func TestNotificationNotAcknowledgedWhenCredentialUnknown(t *testing.T) {
+	h := newHarness(t)
+	o := h.b.EnableOSCORE()
+	var down atomic.Bool
+	o.Lookup = func([]byte, string) (string, oscore.Params, bool, error) {
+		if down.Load() {
+			return "", oscore.Params{}, false, errors.New("database down")
+		}
+		return "", oscore.Params{}, false, nil
+	}
+	c := h.registered("pump")
+	_, r, err := h.srv.Observe(h.ctx, "pump", p("/3/0/9"), server.ObserveOptions{})
+	mustResp(t, r, err, "2.05")
+	req, _ := c.LastRequest()
+	down.Store(true)
+	ctx, cancel := context.WithTimeout(h.ctx, 500*time.Millisecond)
+	defer cancel()
+	if res, err := c.Notify(ctx, req.Token); err == nil {
+		t.Fatalf("answered with %v, want no answer", res)
+	}
+	down.Store(false)
+	if res, err := c.Notify(h.ctx, req.Token); err != nil || res != testclient.NotifyAcked {
+		t.Fatalf("after the outage: %v %v, want an ACK", res, err)
+	}
+}
+
+// Messages that were received before their DTLS session was closed are refused.
+func TestPeerOfRevokedPSKHasNoCredential(t *testing.T) {
+	h := newHarness(t)
+	addCredential(t, h, "PSK", "pump")
+	h.mustRegisterSecure(testclient.Config{Endpoint: "pump"}, h.dtls, pskConfig("pump", rulesKey))
+	var peer *coapPeer
+	h.b.peers.Range(func(_, v any) bool { peer = v.(*coapPeer); return false })
+	if err := peer.CheckCredential("pump"); err != nil {
+		t.Fatal(err)
+	}
+	h.b.RevokePSKIdentity("pump")
+	if err := peer.CheckCredential("pump"); !errors.Is(err, server.ErrPeerRevoked) {
+		t.Fatalf("revoked session: %v", err)
+	}
+}
+
+// An OSCORE context is the credential of its own endpoint only. An outdated
+// one stays, and so keeps refusing plain messages, if no Lookup can replace it.
+func TestOSCOREPeerCredential(t *testing.T) {
+	h := newHarness(t)
+	o := h.b.EnableOSCORE()
+	params := clientParams("pump").Reverse()
+	gen := [16]byte{1}
+	o.CredentialSnapshot = func(string) (oscore.Params, [16]byte, bool, error) { return params, gen, true, nil }
+	if err := o.Put("pump", params); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := o.Get("pump")
+	peer := &oscorePeer{base: &coapPeer{}, o: o, e: e}
+	if err := peer.CheckCredential("pump"); err != nil {
+		t.Fatal(err)
+	}
+	if err := peer.CheckCredential("other"); !errors.Is(err, server.ErrPeerRevoked) {
+		t.Errorf("context of another endpoint: %v", err)
+	}
+	gen = [16]byte{2}
+	if err := peer.CheckCredential("pump"); !errors.Is(err, server.ErrPeerRevoked) {
+		t.Errorf("outdated context: %v", err)
+	}
+	if err := o.CheckPlain("pump"); !errors.Is(err, server.ErrPeerRevoked) {
+		t.Errorf("plain message after that: %v", err)
+	}
+}
+
 // A protected message is checked against the stored credential, so an old key
 // stops working when its replacement is committed, before the context is
 // removed. The first refusal drops that context, and the next message loads the
