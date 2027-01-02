@@ -60,8 +60,8 @@ type Config struct {
 	// register; false answers 4.03 (REG-06).
 	Authorize func(ep string, id Identity) bool
 	// MaxConcurrentAdmissions bounds the Registers that are in Authorize or in
-	// the Store at the same time. Further ones wait up to 60 s for their turn
-	// and then get 5.03. Updates and De-registers do not count and do not wait.
+	// the Store at the same time. Further ones wait up to 60 s for their turn,
+	// counted from Message.Received, and then get 5.03. Updates and De-registers do not count and do not wait.
 	// Zero selects 64.
 	MaxConcurrentAdmissions int
 	// Profiles resolves pre-configured Profile IDs ("oma:..", "v:..") to
