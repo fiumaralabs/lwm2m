@@ -46,31 +46,45 @@ type ExecutorOptions struct {
 }
 type deviceKey struct{ tenant, device string }
 
+// device is what the executor keeps for one device. Its lock is held during
+// store calls for the device, so that its operations go out one at a time and
+// in order. Functions named ...Locked need it.
+type device struct {
+	deviceKey
+	mu       sync.Mutex
+	busy     bool   // an operation is at the device
+	sending  string // the operation in Submit; any other with a zero TTL has missed its chance
+	timers   map[string]*time.Timer
+	sessions map[string]string // reject operations belong to one registration
+	unsure   map[string]*unsureOperation
+	delay    time.Duration // the last wait for a retry, until an attempt succeeds
+}
+
 // Executor claims queued operations before asynchronously delivering them.
 // Wire HandleEvent to Config.OnEvent and HandleQueued to Config.OnQueued.
 type Executor struct {
 	onTerminal         func(string, Status)
 	onTerminalDuration func(string, Status, time.Duration)
 	state              interface{ Record(Operation) error }
-	sending            [2]string // the operation in Submit; any other with a zero TTL has missed its chance
 	logger             *slog.Logger
-	retries            map[deviceKey]*retry
 	probes             chan struct{} // limits the store calls of retries
-	unsure             map[deviceKey]map[string]*unsureOperation
-	waiting            map[[2]string]time.Time // results the store has not taken, since when
-	waitingLog         logLimit
-	retryLog           logLimit
 	ctx                context.Context
 	cancel             context.CancelFunc
-	closed             bool
 	wg                 sync.WaitGroup
 	srv                *server.Server
 	st                 Operations
 	now                func() time.Time
-	mu                 sync.Mutex
-	devices            map[deviceKey]bool
-	timers             map[[2]string]*time.Timer
-	sessions           map[[2]string]string // reject operations belong to one registration
+	reporting          sync.Mutex // callbacks never run concurrently
+
+	// mu protects the fields below. It is never held during a store call, or
+	// while waiting for the lock of a device.
+	mu         sync.Mutex
+	devices    map[deviceKey]*device
+	retries    map[deviceKey]*retry
+	waiting    map[[2]string]time.Time // results the store has not taken, since when
+	waitingLog logLimit
+	failures   int // since the last line of failureLog
+	failureLog logLimit
 }
 type serverWriteRequest struct {
 	LifetimeSeconds *uint32 `json:"lifetimeSeconds"`
@@ -123,8 +137,41 @@ func NewExecutor(srv *server.Server, st Operations, opts ExecutorOptions) *Execu
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), unsure: make(map[deviceKey]map[string]*unsureOperation), waiting: make(map[[2]string]time.Time), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]bool), timers: make(map[[2]string]*time.Timer), sessions: make(map[[2]string]string)}
+	return &Executor{onTerminal: opts.OnTerminal, onTerminalDuration: opts.OnTerminalDuration, state: opts.State, logger: opts.Logger, retries: make(map[deviceKey]*retry), probes: make(chan struct{}, 4), waiting: make(map[[2]string]time.Time), ctx: ctx, cancel: cancel, srv: srv, st: st, now: opts.Now, devices: make(map[deviceKey]*device)}
 }
+
+// lock returns the device with its lock held, a new one if it is not known.
+func (e *Executor) lock(k deviceKey) *device {
+	e.mu.Lock()
+	d := e.devices[k]
+	if d == nil {
+		d = &device{deviceKey: k}
+		d.mu.Lock() // Before others can find it.
+		e.devices[k] = d
+		e.mu.Unlock()
+		return d
+	}
+	e.mu.Unlock()
+	d.mu.Lock()
+	return d
+}
+
+// named returns the devices with an endpoint name, one per tenant.
+func (e *Executor) named(endpoint string) []*device {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var ds []*device
+	for k, d := range e.devices {
+		if k.device == endpoint {
+			ds = append(ds, d)
+		}
+	}
+	return ds
+}
+
+// closed can become true at any time. Close then waits for the locks of all
+// devices, so who holds one can still finish a store call and start a delivery.
+func (e *Executor) closed() bool { return e.ctx.Err() != nil }
 
 var ErrNotRegistered = server.ErrNotRegistered
 var ErrInvalid = errors.New("operations: invalid operation")
@@ -145,8 +192,6 @@ func (e *ErrPrefixUnsupported) Error() string { return "operations: prefix unsup
 
 // Cancel atomically cancels only a queued operation; sent operations cannot be recalled.
 func (e *Executor) Cancel(ctx context.Context, tenant, id string) (Operation, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	o, err := e.st.Get(ctx, tenant, id)
 	if err != nil {
 		return o, err
@@ -154,14 +199,20 @@ func (e *Executor) Cancel(ctx context.Context, tenant, id string) (Operation, er
 	if o.Status != Queued {
 		return o, ErrConflict
 	}
+	d := e.lock(deviceKey{tenant, o.Device})
+	defer d.mu.Unlock()
 	err = e.update(ctx, o, Queued, Change{Status: Cancelled, At: e.now()})
 	if errors.Is(err, ErrTransition) {
+		// It was sent or ended while this waited for the device.
+		if got, err := e.st.Get(ctx, tenant, id); err == nil {
+			o = got
+		}
 		err = ErrConflict
 	}
 	if err != nil {
 		return o, err
 	}
-	e.stopTimer(tenant, id)
+	d.stopTimer(id)
 	return e.st.Get(ctx, tenant, id)
 }
 
@@ -169,10 +220,7 @@ func (e *Executor) Cancel(ctx context.Context, tenant, id string) (Operation, er
 // accepted; TTL zero is claimed or expired before Submit returns. After an
 // ErrStore the operation is still delivered if it turns out to be stored.
 func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Operation, error) {
-	e.mu.Lock()
-	closed := e.closed
-	e.mu.Unlock()
-	if closed {
+	if e.closed() {
 		return Operation{}, ErrClosed
 	}
 	if o.Type != "read" && o.Type != "write" && o.Type != "execute" && o.Type != "delete" && o.Type != "write-attributes" && o.Type != "sync-clock" && o.Type != "discover" && o.Type != "create" && o.Type != "set-lifetime" && o.Type != "set-binding" && o.Type != "set-preferred-transport" && o.Type != "set-profile-hash-algorithm" {
@@ -286,10 +334,10 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 			return Operation{}, ErrInvalid
 		}
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
+	d := e.lock(deviceKey{tenant, o.Device})
+	defer d.mu.Unlock()
 	var session string
-	if e.closed {
+	if e.closed() {
 		return Operation{}, ErrClosed
 	}
 	if o.WhenOffline == "reject" {
@@ -302,26 +350,22 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		}
 		session = r.ID
 	}
-	k, key := deviceKey{tenant, o.Device}, [2]string{tenant, o.ID}
-	if _, ok := e.devices[k]; !ok {
-		e.devices[k] = false
-	}
 	createErr := e.st.Create(ctx, tenant, o)
 	// An earlier attempt may have stored it, with its own registration and expiry.
-	if _, known := e.sessions[key]; o.WhenOffline == "reject" && (createErr == nil || !known) {
-		e.sessions[key] = session
+	if _, known := d.sessions[o.ID]; o.WhenOffline == "reject" && (createErr == nil || !known) {
+		d.ownLocked(o.ID, session)
 	}
-	if createErr == nil || e.timers[key] == nil {
-		e.expireLaterLocked(k, o)
+	if createErr == nil || d.timers[o.ID] == nil {
+		e.expireLaterLocked(d, o)
 	}
 	if createErr != nil {
-		e.unsureLocked(k, o.ID, &unsureOperation{until: e.now().Add(unsureCreateTime), poll: retryDelay})
-		e.retryLocked(k)
+		d.unsureLocked(o.ID, &unsureOperation{until: e.now().Add(unsureCreateTime), poll: retryDelay})
+		e.retryLocked(d)
 		return Operation{}, fmt.Errorf("%w: %w", ErrStore, createErr)
 	}
-	e.sending = key
-	err := e.kickLocked(k)
-	e.sending = [2]string{}
+	d.sending = o.ID
+	err := e.kickLocked(d)
+	d.sending = ""
 	if o.TTLSeconds == 0 {
 		// The immediate-send chance has ended. Use the conditional update
 		// rather than a separate lookup.
@@ -329,11 +373,10 @@ func (e *Executor) Submit(ctx context.Context, tenant string, o Operation) (Oper
 		if updateErr == nil || errors.Is(updateErr, ErrTransition) {
 			// A transition conflict means the operation was already claimed or
 			// terminal. Neither case needs queued-only bookkeeping or expiry.
-			e.stopTimer(tenant, o.ID)
+			d.stopTimer(o.ID)
 		} else {
-			e.logger.Error("operation expiry failed", "tenant", tenant, "operation", o.ID, "error", updateErr)
 			err = errors.Join(err, updateErr)
-			e.retryLocked(k)
+			e.retryLocked(d)
 		}
 	}
 	got, getErr := e.st.Get(ctx, tenant, o.ID)
@@ -352,47 +395,51 @@ func (e *Executor) Resume(ctx context.Context, tenant string, o Operation) Opera
 	if o.Status != Queued {
 		return o
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	k := deviceKey{tenant, o.Device}
-	if _, ok := e.devices[k]; !ok {
-		e.devices[k] = false
-	}
-	_ = e.kickLocked(k) // It has logged the failure and tries again.
+	d := e.lock(deviceKey{tenant, o.Device})
+	defer d.mu.Unlock()
+	_ = e.kickLocked(d) // It has noted the failure and tries again.
 	if got, err := e.st.Get(ctx, tenant, o.ID); err == nil {
 		return got
 	}
 	return o
 }
-func (e *Executor) kick(k deviceKey) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.kickLocked(k)
+func (e *Executor) kick(d *device) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_ = e.kickLocked(d)
 }
-func (e *Executor) kickLocked(k deviceKey) (result error) {
-	if e.closed {
+func (e *Executor) kickLocked(d *device) (result error) {
+	if e.closed() {
 		return
 	}
-	e.forgetLocked(k)
-	pending, err := e.st.Pending(context.Background(), k.tenant, k.device)
+	defer func() {
+		if !e.retrying(d.deviceKey) {
+			d.delay = 0
+		}
+	}()
+	e.forgetLocked(d)
+	pending, err := e.st.Pending(e.ctx, d.tenant, d.device)
 	if err != nil {
-		e.logger.Error("pending operations failed", "tenant", k.tenant, "device", k.device, "error", err)
-		e.retryLocked(k)
+		e.storeFailed("pending", d.deviceKey, err)
+		e.retryLocked(d)
 		return err
 	}
-	e.resolveLocked(k, pending)
+	e.resolveLocked(d, pending)
 	if len(pending) == 0 {
 		return
 	}
 	var live []Operation
 	for _, o := range pending {
-		if e.timers[[2]string{k.tenant, o.ID}] == nil && e.now().Before(o.ExpiresAt) {
-			e.expireLaterLocked(k, o)
+		if e.closed() {
+			return
 		}
-		expired, expireErr := e.expireLocked(k.tenant, o.ID)
+		if d.timers[o.ID] == nil && e.now().Before(o.ExpiresAt) {
+			e.expireLaterLocked(d, o)
+		}
+		expired, expireErr := e.expireLocked(d, o.ID)
 		result = errors.Join(result, expireErr)
 		if expireErr != nil {
-			e.retryLocked(k)
+			e.retryLocked(d)
 			continue
 		}
 		if expired {
@@ -401,47 +448,47 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 		if o.WhenOffline == "reject" {
 			r, ok, err := server.Checked(e.srv.Store()).ByEndpointChecked(o.Device)
 			if err != nil {
-				e.retryLookupLocked(k, err)
+				e.retryLookupLocked(d, err)
 				return
 			}
-			if !ok || r.ID != e.sessions[[2]string{k.tenant, o.ID}] {
+			if !ok || r.ID != d.sessions[o.ID] {
 				if err := e.update(context.Background(), o, Queued, Change{Status: Dropped, At: e.now(), Error: &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}}); err == nil {
-					e.stopTimer(k.tenant, o.ID)
+					d.stopTimer(o.ID)
 				} else {
 					result = errors.Join(result, err)
-					e.retryLocked(k)
+					e.retryLocked(d)
 				}
 				continue
 			}
 		}
 		live = append(live, o)
 	}
-	if e.devices[k] || len(live) == 0 {
+	if d.busy || len(live) == 0 || e.closed() {
 		return
 	}
-	awake, err := e.srv.AwakeChecked(k.device)
+	awake, err := e.srv.AwakeChecked(d.device)
 	if err != nil {
-		e.retryLookupLocked(k, err)
+		e.retryLookupLocked(d, err)
 		return
 	}
-	if !awake {
+	if !awake || e.closed() {
 		return
 	}
 	for _, o := range live {
-		session := e.sessions[[2]string{k.tenant, o.ID}]
+		session := d.sessions[o.ID]
 		if err := e.update(context.Background(), o, Queued, Change{Status: Sent, At: e.now()}); err != nil {
 			result = errors.Join(result, err)
-			e.retryLocked(k)
+			e.retryLocked(d)
 			if errors.Is(err, ErrTransition) {
 				continue
 			}
 			// It can be stored as sent, but then nobody sends it.
-			e.unsureLocked(k, o.ID, &unsureOperation{claimed: true, reason: "the store did not confirm the delivery in time, so nothing was sent"})
+			d.unsureLocked(o.ID, &unsureOperation{claimed: true, reason: "the store did not confirm the delivery in time, so nothing was sent"})
 			return
 		}
-		delete(e.unsure[k], o.ID)
-		e.stopTimer(k.tenant, o.ID)
-		e.devices[k] = true
+		delete(d.unsure, o.ID)
+		d.stopTimer(o.ID)
+		d.busy = true
 		e.wg.Add(1)
 		go func() {
 			defer e.wg.Done()
@@ -477,10 +524,10 @@ func (e *Executor) kickLocked(k deviceKey) (result error) {
 			}
 			e.record(o, c)
 			// The device has answered, so it is free before the result is seen.
-			e.mu.Lock()
-			e.devices[k] = false
-			e.mu.Unlock()
-			e.finish(k, o, c)
+			d.mu.Lock()
+			d.busy = false
+			d.mu.Unlock()
+			e.finish(d, o, c)
 		}()
 		return
 	}
@@ -763,16 +810,8 @@ func (e *Executor) HandleQueued(r *server.Registration) {
 	if r == nil {
 		return
 	}
-	e.mu.Lock()
-	var keys []deviceKey
-	for k := range e.devices {
-		if k.device == r.Endpoint {
-			keys = append(keys, k)
-		}
-	}
-	e.mu.Unlock()
-	for _, k := range keys {
-		e.kick(k)
+	for _, d := range e.named(r.Endpoint) {
+		e.kick(d)
 	}
 }
 
@@ -780,30 +819,31 @@ func (e *Executor) dropRegistration(r *server.Registration) {
 	if r == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closed {
+	for _, d := range e.named(r.Endpoint) {
+		d.mu.Lock()
+		e.dropRegistrationLocked(d, r.ID)
+		d.mu.Unlock()
+	}
+}
+
+func (e *Executor) dropRegistrationLocked(d *device, registration string) {
+	if e.closed() {
 		return
 	}
-	for k := range e.devices {
-		if k.device != r.Endpoint {
+	pending, err := e.st.Pending(e.ctx, d.tenant, d.device)
+	if err != nil {
+		e.storeFailed("pending", d.deviceKey, err)
+		e.retryLocked(d)
+		return
+	}
+	for _, o := range pending {
+		if o.WhenOffline != "reject" || d.sessions[o.ID] != registration || e.closed() {
 			continue
 		}
-		pending, err := e.st.Pending(context.Background(), k.tenant, k.device)
-		if err != nil {
-			e.logger.Error("pending operations failed", "error", err)
-			e.retryLocked(k)
-			continue
-		}
-		for _, o := range pending {
-			key := [2]string{k.tenant, o.ID}
-			if o.WhenOffline == "reject" && e.sessions[key] == r.ID {
-				if e.update(context.Background(), o, Queued, Change{Status: Dropped, At: e.now(), Error: &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}}) == nil {
-					e.stopTimer(k.tenant, o.ID)
-				} else {
-					e.retryLocked(k)
-				}
-			}
+		if e.update(context.Background(), o, Queued, Change{Status: Dropped, At: e.now(), Error: &Error{Code: "queue_dropped", Message: server.ErrQueueDropped.Error()}}) == nil {
+			d.stopTimer(o.ID)
+		} else {
+			e.retryLocked(d)
 		}
 	}
 }
@@ -813,14 +853,9 @@ func (e *Executor) dropRegistration(r *server.Registration) {
 // is empty if it read none.
 // Cancelling a wait never cancels the operation or its delivery.
 func (e *Executor) Wait(ctx context.Context, tenant, id string) (Operation, error) {
-	tick := time.NewTicker(time.Millisecond)
-	defer tick.Stop()
 	var last Operation
-	for {
-		if _, err := e.expire(tenant, id); err != nil {
-			return last, err
-		}
-		o, err := e.st.Get(context.Background(), tenant, id)
+	for delay := time.Millisecond; ; delay = min(2*delay, maxWaitPoll) {
+		o, err := e.current(tenant, id)
 		if err != nil {
 			return last, err
 		}
@@ -835,7 +870,7 @@ func (e *Executor) Wait(ctx context.Context, tenant, id string) (Operation, erro
 				return last, err
 			}
 			return o, ctx.Err()
-		case <-tick.C:
+		case <-time.After(delay):
 		}
 	}
 }
@@ -932,37 +967,70 @@ func encodeValue(v lwm2m.Value) any {
 	}
 	return nil
 }
-func (e *Executor) expire(tenant, id string) (bool, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.expireLocked(tenant, id)
+
+// current returns an operation, which it ends first if its time is over. Only
+// then does it wait for the device.
+func (e *Executor) current(tenant, id string) (Operation, error) {
+	o, err := e.st.Get(context.Background(), tenant, id)
+	if err != nil {
+		e.storeFailed("get", deviceKey{tenant: tenant}, err)
+		return o, err
+	}
+	if !e.expired(o) || e.closed() {
+		return o, nil
+	}
+	d := e.lock(deviceKey{tenant, o.Device})
+	_, err = e.expireLocked(d, id)
+	d.mu.Unlock()
+	if err != nil {
+		return o, err
+	}
+	return e.st.Get(context.Background(), tenant, id)
+}
+
+func (e *Executor) expired(o Operation) bool {
+	return o.Status == Queued && (o.TTLSeconds == 0 || !e.now().Before(o.ExpiresAt))
 }
 
 // stopTimer releases queued-only bookkeeping on claim or terminal transition.
-func (e *Executor) stopTimer(tenant, id string) {
-	k := [2]string{tenant, id}
-	delete(e.sessions, k)
-	if t := e.timers[k]; t != nil {
+func (d *device) stopTimer(id string) {
+	delete(d.sessions, id)
+	if t := d.timers[id]; t != nil {
 		t.Stop()
-		delete(e.timers, k)
+		delete(d.timers, id)
+	}
+	// Devices stay known, and most have nothing queued: free the maps.
+	if len(d.sessions) == 0 {
+		d.sessions = nil
+	}
+	if len(d.timers) == 0 {
+		d.timers = nil
 	}
 }
-func (e *Executor) expireLocked(tenant, id string) (bool, error) {
-	if e.closed {
+
+// ownLocked notes which registration a reject operation belongs to.
+func (d *device) ownLocked(id, registration string) {
+	if d.sessions == nil {
+		d.sessions = make(map[string]string)
+	}
+	d.sessions[id] = registration
+}
+func (e *Executor) expireLocked(d *device, id string) (bool, error) {
+	if e.closed() {
 		return false, nil
 	}
-	o, err := e.st.Get(context.Background(), tenant, id)
+	o, err := e.st.Get(e.ctx, d.tenant, id)
 	if err != nil {
-		e.logger.Error("operation lookup failed", "error", err)
+		e.storeFailed("get", d.deviceKey, err)
 		return false, err
 	}
-	if o.Status != Queued || o.TTLSeconds == 0 && e.sending == [2]string{tenant, id} || o.TTLSeconds > 0 && e.now().Before(o.ExpiresAt) {
+	if !e.expired(o) || o.TTLSeconds == 0 && d.sending == id {
 		return false, nil
 	}
 	if err := e.update(context.Background(), o, Queued, Change{Status: Expired, At: e.now()}); err != nil {
 		return false, err
 	}
-	e.stopTimer(tenant, id)
+	d.stopTimer(id)
 	return true, nil
 }
 
