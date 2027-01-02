@@ -39,7 +39,7 @@ func defaultLimits(registers int) limits {
 
 // task is one message from its arrival until it has been handled.
 type task struct {
-	message
+	received
 	peer  *Peer
 	class class
 	line  *line // nil without a name
