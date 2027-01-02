@@ -51,7 +51,7 @@ func TestOSCORESlowStoreDelaysOnlyItsDevice(t *testing.T) {
 			done := make(chan struct{})
 			if call == "downlink" {
 				c := h.oscoreDevice(testclient.Config{Endpoint: "slow"}, slow)
-				if err := o.load(nil, "slow"); err != nil {
+				if _, err := o.load(nil, "slow"); err != nil {
 					t.Fatal(err)
 				}
 				r, err := c.Register(h.ctx)
@@ -63,7 +63,7 @@ func TestOSCORESlowStoreDelaysOnlyItsDevice(t *testing.T) {
 				}()
 			} else {
 				stuck.Store(true)
-				go func() { defer close(done); _ = o.load(nil, "slow") }()
+				go func() { defer close(done); _, _ = o.load(nil, "slow") }()
 			}
 			ok := make(chan struct{})
 			defer func() { stuck.Store(false); close(release); <-done; <-ok }()
