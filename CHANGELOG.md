@@ -41,6 +41,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A store that fails is no longer reported as a client error: a composite write with a `format` got 400, which was kept for the `Idempotency-Key`; `GET` and `DELETE` of a registration and `GET` of a device's model or credential got 404; API keys in PostgreSQL or SQLite got 401, now 503. Applying a device profile left out devices, and a job failed its task; now the first answers 500 and the second tries again (#1031).
 - Creating or listing a device's operations answers 500, not 404 `device_not_found`, when the store cannot look up the device (#1031).
 - When PostgreSQL does not answer, each device gets 5.03 after about `-postgres-call-timeout`. Before, all devices waited behind each other for the OSCORE credential lookup, which plain requests need too, and most got no answer. `lwm2md` now also stops during such an outage, within about twice that time; it took over a minute (#1054).
+- An unprotected Register for a device with an OSCORE credential could be accepted at the moment the credential was replaced. It is now refused (#1074).
+- Go API: a Bootstrap-Server whose `Config.Security` store failed could send the bootstrap configuration, with its keys, to an unprotected client in the name of a device with a credential. It now answers 5.00 (#1074). `lwm2md` keeps these credentials in memory and was not affected.
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits
