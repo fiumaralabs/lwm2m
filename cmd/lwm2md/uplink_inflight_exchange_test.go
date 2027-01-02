@@ -46,6 +46,7 @@ func TestUplinkWatermarkAtDaemonExchangeLock(t *testing.T) {
 				openReceiptRunForTest(t, hook)
 				st := newAdmittingRegistrations(devices.Registrations(), hook)
 				srv := server.New(server.Config{Store: st})
+				putPSK(t, srv, "e", id)
 				defer srv.Close()
 				outcomes := make(chan string, 1)
 				srv.SetUplinkCompletionHookForTest(func(c server.UplinkCompletion) { outcomes <- c.Outcome })

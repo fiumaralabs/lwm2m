@@ -35,6 +35,7 @@ func TestRejectedNotificationLogIsBounded(t *testing.T) {
 	id := Identity{Mode: ModePSK, PSKIdentity: "one"}
 	store.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
 	s := New(Config{Store: store})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	ob := &Observation{RegistrationID: "r", token: []byte{1}}
 	s.obs.add(ob)
@@ -66,6 +67,7 @@ func TestAdmissionNotificationGate(t *testing.T) {
 					events++
 				}
 			}})
+			putPSK(t, s, "e", id)
 			defer s.Close()
 			ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{1}}
 			s.obs.add(ob)

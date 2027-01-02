@@ -206,16 +206,53 @@ func (o *OSCORE) install(l *oscoreLoad, ep string, p oscore.Params, c *oscore.Co
 // CredentialSnapshot, still has the committed credential. It calls the store
 // and must not run with peerMu held.
 func (o *OSCORE) current(e *oscore.Entry) bool {
+	ok, err := o.currentChecked(e)
+	return ok && err == nil
+}
+
+// currentChecked is current with store failures reported.
+func (o *OSCORE) currentChecked(e *oscore.Entry) (bool, error) {
+	if current, ok := o.Get(e.Name); !ok || current != e {
+		return false, nil
+	}
 	if o.CredentialSnapshot == nil {
-		current, ok := o.Get(e.Name)
-		return ok && current == e
+		return true, nil
 	}
 	_, now, exists, err := o.CredentialSnapshot(e.Name)
+	if err != nil {
+		return false, fmt.Errorf("oscore credential: %w: %w", server.ErrRegistrationUnavailable, err)
+	}
 	o.peerMu.Lock()
 	defer o.peerMu.Unlock()
 	current, ok := o.Get(e.Name)
 	gen, tracked := o.generations[e]
-	return ok && current == e && tracked && err == nil && exists && gen == now
+	return ok && current == e && tracked && exists && gen == now, nil
+}
+
+// discard removes the outdated context e, so that the next message loads the
+// stored credential. Without Lookup nothing could load it, and the endpoint
+// would look like one without OSCORE.
+func (o *OSCORE) discard(e *oscore.Entry) {
+	o.peerMu.Lock()
+	defer o.peerMu.Unlock()
+	if current, ok := o.Get(e.Name); ok && current == e && o.Lookup != nil {
+		o.Responder.Remove(e.Name)
+		o.changedLocked(e.Name)
+		o.dropPeers(e)
+	}
+}
+
+// CheckPlain is server.CredentialPeer.CheckCredential for messages without
+// OSCORE: it refuses them if ep has an OSCORE credential.
+func (o *OSCORE) CheckPlain(ep string) error {
+	bound, err := o.bound(ep)
+	switch {
+	case errors.Is(err, server.ErrRegistrationUnavailable):
+		return err
+	case bound || err != nil:
+		return server.ErrPeerRevoked
+	}
+	return nil
 }
 
 // Remove deletes the context of ep and its cached peers. A lookup in progress
@@ -377,7 +414,8 @@ func (o *OSCORE) guardPlain(w mux.ResponseWriter, m *mux.Message) bool {
 // guard reports an unprotected message to refuse: a Register, Update or
 // De-register for an endpoint that has an OSCORE context, or a
 // notification for an OSCORE observation. Such a client must use OSCORE
-// (OSC-08), so the plain message is not from it (T Tbl 6.7-2). It returns 0 to
+// (OSC-08), so the plain message is not from it (T Tbl 6.7-2). The core refuses
+// the rest with CheckCredential: a Send, and a Register without ep. It returns 0 to
 // let the message through, 4.01 to refuse it, or 5.03 when the stores cannot
 // tell, so a client without OSCORE retries.
 func (o *OSCORE) guard(resp bool, token []byte, opts message.Options) codes.Code {
@@ -413,11 +451,10 @@ func (o *OSCORE) guard(resp bool, token []byte, opts message.Options) codes.Code
 	if ep == "" {
 		return 0
 	}
-	bound, err := o.bound(ep)
-	switch {
+	switch err := o.CheckPlain(ep); {
 	case errors.Is(err, server.ErrRegistrationUnavailable):
 		return codes.ServiceUnavailable
-	case bound || err != nil:
+	case err != nil:
 		return codes.Unauthorized
 	}
 	return 0
@@ -658,6 +695,28 @@ func (p *oscorePeer) Identity() server.Identity {
 	id := OSCOREIdentity(p.e.Params())
 	id.OSCOREEndpoint = p.e.Name
 	return id
+}
+
+// CheckCredential refuses a context that is not the one of ep, or is no longer
+// the stored credential, and a DTLS session under it whose PSK was revoked.
+func (p *oscorePeer) CheckCredential(ep string) error {
+	if g, ok := p.base.(server.GuardedPeer); ok {
+		if err := g.Guard(func() error { return nil }); err != nil {
+			return err
+		}
+	}
+	if p.e.Name != ep {
+		return server.ErrPeerRevoked
+	}
+	current, err := p.o.currentChecked(p.e)
+	if err != nil {
+		return err
+	}
+	if !current {
+		p.o.discard(p.e)
+		return server.ErrPeerRevoked
+	}
+	return nil
 }
 
 func (p *oscorePeer) Context() context.Context {

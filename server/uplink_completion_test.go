@@ -41,6 +41,7 @@ func TestUplinkCompletionSend(t *testing.T) {
 				store = &completionStore{base, outcome}
 			}
 			s := New(Config{Store: store})
+			putPSK(t, s, "e", id)
 			defer s.Close()
 			var events []UplinkCompletion
 			s.SetUplinkCompletionHookForTest(func(e UplinkCompletion) { events = append(events, e) })

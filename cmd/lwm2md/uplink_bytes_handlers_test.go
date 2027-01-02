@@ -36,6 +36,7 @@ func TestUplinkBytesThroughHandlersRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := server.New(server.Config{Store: newAdmittingRegistrations(devices.Registrations(), hook)})
+	putPSK(t, srv, "e", id)
 	peer := &observeRecoveryPeer{receiptPeer: receiptPeer{id: id}}
 	resp, after := srv.HandleUplink(peer, &server.Message{Code: codes.POST, Path: "/rd/r", Query: []string{"lt=3600"}})
 	if after != nil {

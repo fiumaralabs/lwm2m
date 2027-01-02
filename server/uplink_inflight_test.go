@@ -40,6 +40,7 @@ func TestUplinkInflightWatermark(t *testing.T) {
 				st := &inflightBlockingStore{admissionTestStore: &admissionTestStore{MemoryStore: NewMemoryStore(), allow: true}, entered: make(chan time.Time, 1), release: make(chan struct{}), fail: fail}
 				st.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
 				s := New(Config{Store: st})
+				putPSK(t, s, "e", id)
 				defer s.Close()
 				watermark, ok := any(s).(interface{ LowWatermark() time.Time })
 				if !ok {

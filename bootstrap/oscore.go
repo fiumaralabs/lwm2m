@@ -94,6 +94,18 @@ func epQuery(qs []string) (string, bool) {
 	return "", false
 }
 
+// identityEndpoint is the endpoint that a (D)TLS identity names, "" if none.
+func (s *Server) identityEndpoint(id server.Identity) (string, error) {
+	switch id.Mode {
+	case server.ModePSK:
+		si, _, err := server.CheckedSecurity(s.cfg.Security).ByPSKIdentityChecked(id.PSKIdentity)
+		return si.Endpoint, err
+	case server.ModeX509:
+		return id.CertCN, nil
+	}
+	return "", nil
+}
+
 // interceptOSCORE handles a protected request, and refuses an unprotected
 // Bootstrap-Request or -Pack-Request for an endpoint that has an OSCORE
 // context (4.01, T Tbl 6.7-2). false hands the message to the plain path.
@@ -103,11 +115,17 @@ func (s *Server) interceptOSCORE(o *OSCORE, w mux.ResponseWriter, m *mux.Message
 			return false
 		}
 		qs, _ := m.Options().Queries()
-		if ep, ok := epQuery(qs); ok {
-			if o.Bound(ep) {
-				coap.WriteCoAP(w, oscore.PlainError(codes.Unauthorized, ""))
+		ep, _ := epQuery(qs)
+		if ep == "" { // the (D)TLS identity names the client (#1084)
+			var err error
+			if ep, err = s.identityEndpoint(peer.Identity()); err != nil {
+				coap.WriteCoAP(w, oscore.PlainError(codes.InternalServerError, ""))
 				return true
 			}
+		}
+		if o.Bound(ep) {
+			coap.WriteCoAP(w, oscore.PlainError(codes.Unauthorized, ""))
+			return true
 		}
 		return false
 	}

@@ -12,6 +12,7 @@ func TestUplinkCompletionAfterReceiptDecision(t *testing.T) {
 	id := Identity{Mode: ModePSK, PSKIdentity: "id"}
 	st.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: time.Now(), Lifetime: time.Hour})
 	s := New(Config{Store: st})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{1}}
 	s.obs.add(ob)

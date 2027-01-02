@@ -157,9 +157,7 @@ func (o Options) serveCredentials(w http.ResponseWriter, r *http.Request) {
 			WriteProblem(w, 500, "internal_error", "Cannot store credential")
 			return
 		}
-		if existed {
-			o.Server.RemoveRegistration(ep)
-		}
+		o.Server.RemoveRegistration(ep) // also one without security, before the first credential
 		info, _ := o.Server.Security().ByEndpoint(ep)
 		var response credentialResponse
 		response.PSK.Identity = identity

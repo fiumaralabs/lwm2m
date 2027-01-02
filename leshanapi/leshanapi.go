@@ -870,6 +870,9 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			if opts.InvalidateOSCORE != nil {
 				opts.InvalidateOSCORE(j.Endpoint)
 			}
+			if evict != nil {
+				evict(j.Endpoint)
+			}
 			securityMutationMu.Unlock()
 			w.WriteHeader(http.StatusOK)
 			return
@@ -895,6 +898,9 @@ func serveSecurity(w http.ResponseWriter, r *http.Request, securityStore server.
 			securityMutationMu.Unlock()
 			textError(w, http.StatusBadRequest, err.Error()) // NonUniqueSecurityInfoException
 			return
+		}
+		if evict != nil {
+			evict(j.Endpoint)
 		}
 		securityMutationMu.Unlock()
 		w.WriteHeader(http.StatusOK)
