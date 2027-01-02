@@ -145,7 +145,7 @@ func TestBusyLocationDoesNotDelayOtherUpdates(t *testing.T) {
 			busy.register("busy")
 			returning := make([]*rawPeer, 20)
 			for i := range returning {
-				returning[i] = first.newPeer(t, fmt.Sprint("returning-", i))
+				returning[i] = first.movablePeer(t, fmt.Sprint("returning-", i))
 				returning[i].register(returning[i].ep)
 			}
 
@@ -179,22 +179,40 @@ func TestBusyLocationDoesNotDelayOtherUpdates(t *testing.T) {
 	}
 }
 
+// movablePeer is a peer that sameAddress can take to another server.
+func (h *harness) movablePeer(t *testing.T, ep string) *rawPeer {
+	t.Helper()
+	d := h.newPeer(t, ep)
+	_ = d.conn.Close()
+	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	d.conn = &movableConn{UDPConn: conn}
+	return h.sameAddress(t, d)
+}
+
 // sameAddress is d as a client of h: from the same port, since a NoSec
-// registration belongs to an address.
+// registration belongs to an address. The socket stays open: once closed,
+// another process can take its port.
 func (h *harness) sameAddress(t *testing.T, d *rawPeer) *rawPeer {
 	t.Helper()
 	to, err := net.ResolveUDPAddr("udp", h.addr)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = d.conn.Close()
-	conn, err := net.DialUDP("udp", d.conn.LocalAddr().(*net.UDPAddr), to)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
+	conn := &movableConn{UDPConn: d.conn.(*movableConn).UDPConn, to: to}
 	return &rawPeer{t: t, ep: d.ep, conn: conn, mid: d.mid + 100}
 }
+
+// movableConn is an unconnected socket that sends to one address.
+type movableConn struct {
+	*net.UDPConn
+	to *net.UDPAddr
+}
+
+func (c *movableConn) Write(b []byte) (int, error) { return c.WriteToUDP(b, c.to) }
 
 // As many Registers run at once as Config.MaxConcurrentAdmissions says.
 func TestConcurrentRegisters(t *testing.T) {

@@ -243,8 +243,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 		}
 		return observations.PersistNotification(n)
 	}
+	// It stops at the first failure: the device sends all values again, and
+	// those already stored would be stored twice.
 	cfg.OnSendPersist = func(sent server.SendReceived) error {
-		var persistErr error
 		if series != nil {
 			received := time.Now().UTC()
 			for _, n := range sent.Nodes {
@@ -258,6 +259,9 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 				case lwm2m.TypeUnsigned:
 					value = n.Value.Uint
 				case lwm2m.TypeFloat:
+					if math.IsNaN(n.Value.Float) || math.IsInf(n.Value.Float, 0) {
+						continue // a time series cannot hold it, now or later
+					}
 					value = n.Value.Float
 				case lwm2m.TypeBoolean:
 					value = n.Value.Bool
@@ -270,24 +274,23 @@ func newDaemonWithInfo(cfg server.Config, api *leshanapi.API, keys apiv1.Keys, e
 					at = time.Unix(int64(seconds), int64(fraction*1e9)).UTC()
 				}
 				if err := series.Append("default", sent.Registration.Endpoint, n.Path.String(), at, value); err != nil {
-					persistErr = errors.Join(persistErr, fmt.Errorf("time series append: %w", err))
+					return fmt.Errorf("time series append: %w", err)
 				}
 			}
 		}
 		format := map[string]string{"application/senml+json": "senml-json", "application/senml+cbor": "senml-cbor", "application/vnd.oma.lwm2m+cbor": "lwm2m-cbor"}[sent.ContentFormat.Canonical().String()]
 		body, err := json.Marshal(map[string]any{"format": format, "values": operations.ObservationValues(sent.Nodes)})
 		if err != nil {
-			return errors.Join(persistErr, fmt.Errorf("encode send event: %w", err))
-		} else {
-			now := time.Now().UTC()
-			if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
-				persistErr = errors.Join(persistErr, fmt.Errorf("record send values: %w", err))
-			}
-			if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
-				persistErr = errors.Join(persistErr, fmt.Errorf("append send event: %w", err))
-			}
+			return fmt.Errorf("encode send event: %w", err)
 		}
-		return persistErr
+		now := time.Now().UTC()
+		if err := state.Record(operations.Operation{Tenant: "default", Device: sent.Registration.Endpoint, Type: "send", Status: operations.Succeeded, CompletedAt: &now, Result: body}); err != nil {
+			return fmt.Errorf("record send values: %w", err)
+		}
+		if _, err := events.Append("default", "lwm2m.send", sent.Registration.Endpoint, body); err != nil {
+			return fmt.Errorf("append send event: %w", err)
+		}
+		return nil
 	}
 	cfg.OnEvent = func(e server.Event) {
 		switch event := e.(type) {
@@ -626,6 +629,12 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if durable, ok := devices.(*postgresDevices); ok {
+		context.AfterFunc(ctx, durable.db.BeginShutdown)
+	}
+	if hook != nil && hook.postgres != nil {
+		context.AfterFunc(ctx, hook.postgres.db.BeginShutdown)
+	}
 	var cb *coap.Binding
 	var securityStore server.SecurityStore
 	switch d := devices.(type) {

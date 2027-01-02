@@ -45,6 +45,42 @@ type TrustAnchorStore interface {
 	CreateResult(tenant, key string, result TrustAnchorResult) TrustAnchorResult
 	DeleteMatch(tenant, id string, match store.WebhookMatch) (found, matched bool)
 }
+
+// CheckedTrustAnchorStore is optionally implemented by a TrustAnchorStore that
+// can fail. Without it a failure looks like an anchor or a used key that is
+// not there.
+type CheckedTrustAnchorStore interface {
+	ListChecked(tenant string) ([]TrustAnchor, error)
+	GetChecked(tenant, id string) (TrustAnchor, bool, error)
+	ReplayChecked(tenant, key string) (TrustAnchorResult, bool, error)
+	DeleteMatchChecked(tenant, id string, match store.WebhookMatch) (found, matched bool, err error)
+}
+
+func checkedTrustAnchors(s TrustAnchorStore) CheckedTrustAnchorStore {
+	if c, ok := s.(CheckedTrustAnchorStore); ok {
+		return c
+	}
+	return infallibleTrustAnchors{s}
+}
+
+type infallibleTrustAnchors struct{ TrustAnchorStore }
+
+func (s infallibleTrustAnchors) ListChecked(tenant string) ([]TrustAnchor, error) {
+	return s.List(tenant), nil
+}
+func (s infallibleTrustAnchors) GetChecked(tenant, id string) (TrustAnchor, bool, error) {
+	a, ok := s.Get(tenant, id)
+	return a, ok, nil
+}
+func (s infallibleTrustAnchors) ReplayChecked(tenant, key string) (TrustAnchorResult, bool, error) {
+	r, ok := s.Replay(tenant, key)
+	return r, ok, nil
+}
+func (s infallibleTrustAnchors) DeleteMatchChecked(tenant, id string, match store.WebhookMatch) (bool, bool, error) {
+	found, matched := s.DeleteMatch(tenant, id, match)
+	return found, matched, nil
+}
+
 type TrustAnchorResult struct {
 	Anchor  *TrustAnchor
 	Problem *Problem

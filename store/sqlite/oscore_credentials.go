@@ -57,8 +57,17 @@ func scanOSCORE(row oscoreScanner) (store.OSCORECredential, error) {
 	return c, err
 }
 func (s *oscoreCredentials) Get(tenant, endpoint string) (store.OSCORECredential, bool) {
+	c, ok, _ := s.GetChecked(tenant, endpoint)
+	return c, ok
+}
+
+// GetChecked is Get with store failures reported.
+func (s *oscoreCredentials) GetChecked(tenant, endpoint string) (store.OSCORECredential, bool, error) {
 	c, err := scanOSCORE(s.db.QueryRow("SELECT params,updated_at FROM oscore_credentials WHERE tenant=? AND endpoint=?", tenant, endpoint))
-	return c, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.OSCORECredential{}, false, nil
+	}
+	return c, err == nil, err
 }
 func sameOSCORESalt(secret, a, b []byte) bool {
 	for _, newHash := range []func() hash.Hash{sha256.New, sha512.New384, sha512.New} {
