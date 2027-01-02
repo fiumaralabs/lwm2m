@@ -3,7 +3,10 @@ package coapudp
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,6 +48,7 @@ func newRig(t *testing.T, change func(*Config)) *rig {
 			defer r.mu.Unlock()
 			return r.registered[p]
 		},
+		Observed: func(token []byte) bool { return string(token) == "obs" },
 		Classify: func(m *message.Message) (bool, string) {
 			return m.Code == codes.POST, string(m.Payload)
 		},
@@ -108,11 +112,7 @@ func (r *rig) raw(i int, b []byte) []byte {
 	r.mu.Lock()
 	n := len(r.sent[at(i)])
 	r.mu.Unlock()
-	q := newTask(b)
-	if err := q.decode(); err != nil {
-		r.t.Fatal(err)
-	}
-	r.request(nil, q, at(i))
+	r.receive(nil, b, at(i))
 	synctest.Wait()
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -128,8 +128,10 @@ func (r *rig) raw(i int, b []byte) []byte {
 }
 
 func (r *rig) end() {
-	r.queue.close()
-	r.queue.wait()
+	r.Stop()
+	if err := r.Wait(); err != nil {
+		r.t.Error(err)
+	}
 }
 
 func inRig(t *testing.T, change func(*Config), f func(r *rig)) {
@@ -153,6 +155,58 @@ func TestTaskDecode(t *testing.T) {
 			t.Errorf("%d options, %v; want %d", len(q.msg.Options), err, len(opts))
 		}
 	}
+}
+
+// What is answered or ignored without a peer.
+func TestListenerStateless(t *testing.T) {
+	inRig(t, nil, func(r *rig) {
+		block1 := message.Option{ID: message.Block1, Value: []byte{8}}
+		oscore := message.Option{ID: optOSCORE, Value: []byte{1}}
+		notif := func(typ message.Type, token string) []byte {
+			b := datagram(t, typ, codes.Content, 7, "")
+			return append(append(b[:0:0], b[0]&0xf0|byte(len(token)), b[1], b[2], b[3]), token...)
+		}
+		for _, tc := range []struct {
+			name string
+			in   []byte
+			want string // type and code, or nothing
+		}{
+			{"short", []byte{0x40, 1, 0}, ""},
+			{"version 2", []byte{0x80, 1, 0, 7}, ""},
+			{"ping", []byte{0x40, 0, 0, 7}, "Reset 0"},
+			{"empty NON", []byte{0x50, 0, 0, 7}, ""},
+			{"ACK", []byte{0x60, 0, 0, 7}, ""},
+			{"Reset", []byte{0x70, 0, 0, 7}, ""},
+			{"malformed CON", []byte{0x40, 1, 0, 7, 0xff}, "Reset 0"},
+			{"malformed NON", []byte{0x50, 1, 0, 7, 0xff}, ""},
+			{"reserved class", []byte{0x40, 0x25, 0, 7}, "Reset 0"},
+			{"unknown CON notification", notif(message.Confirmable, "x"), "Reset 0"},
+			{"unknown NON notification", notif(message.NonConfirmable, "x"), "Reset 0"},
+			{"known notification", notif(message.Confirmable, "obs"), ""},
+			{"Block1", datagram(t, message.Confirmable, codes.PUT, 7, "", block1), "Acknowledgement 130"},
+			{"Block1 NON", datagram(t, message.NonConfirmable, codes.PUT, 7, "", block1), ""},
+			{"OSCORE", datagram(t, message.Confirmable, codes.POST, 7, "", oscore), "Acknowledgement 130"},
+			{"OSCORE NON", datagram(t, message.NonConfirmable, codes.POST, 7, "", oscore), ""},
+			{"OSCORE notification", datagram(t, message.Confirmable, codes.Content, 7, "", oscore), ""},
+		} {
+			out, got := r.raw(1, tc.in), ""
+			if out != nil {
+				got = fmt.Sprintf("%v %d", message.Type(out[0]>>4&3), out[1])
+				if out[2] != 0 || out[3] != 7 {
+					t.Errorf("%s: message ID %x", tc.name, out[2:4])
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+			}
+			if len(out) > len(tc.in) {
+				t.Errorf("%s: %d bytes in, %d out", tc.name, len(tc.in), len(out))
+			}
+		}
+		if r.Peers() != 0 || len(r.served) != 0 {
+			t.Errorf("%d peers, served %q", r.Peers(), r.served)
+		}
+	})
 }
 
 // A copy gets the same bytes, and nothing while the first is being handled.
@@ -417,4 +471,83 @@ func TestListenerRegistrationMovesMemory(t *testing.T) {
 		r.con(1, codes.DELETE, 3, "")
 		r.consistent(t)
 	})
+}
+
+// Wait waits for a running handler, its reply and its follow-up action. Queued
+// messages get no answer.
+func TestListenerStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t, nil)
+		r.block = make(chan struct{})
+		done := false
+		r.after = func() { time.Sleep(time.Second); done = true }
+		r.con(1, codes.GET, 1, "running")
+		r.con(1, codes.GET, 2, "queued")
+		r.Stop()
+		if b := r.con(2, codes.GET, 1, "late"); b != nil {
+			t.Errorf("after Stop: %x", b)
+		}
+		time.AfterFunc(time.Minute, func() { close(r.block) })
+		if err := r.Wait(); err != nil {
+			t.Error(err)
+		}
+		if !done || len(r.sent[at(1)]) != 1 || !slices.Equal(r.served, []string{"running"}) {
+			t.Errorf("follow-up done: %v, %d replies, served %q", done, len(r.sent[at(1)]), r.served)
+		}
+		if len(r.refused) != 0 {
+			t.Errorf("refused %q during shutdown", r.refused)
+		}
+	})
+}
+
+// Over real sockets, many devices at once, with the race detector.
+func TestListenerManyDevices(t *testing.T) {
+	r := newRig(t, nil)
+	cfg := r.cfg
+	l, err := Listen("127.0.0.1:0", cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := netip.MustParseAddrPort(l.Addr().String()).Port()
+	var wg sync.WaitGroup
+	for d := range 50 {
+		c := dial(t, "127.0.0.1", port)
+		wg.Go(func() {
+			b := make([]byte, 2000)
+			for mid := range 20 {
+				code, name := codes.GET, ""
+				switch mid {
+				case 0:
+					code, name = codes.POST, fmt.Sprint("dev", d)
+				case 19:
+					code = codes.DELETE
+				}
+				q := datagram(t, message.Confirmable, code, mid, name)
+				for try := 0; ; try++ {
+					_, _ = c.Write(q)
+					_ = c.SetReadDeadline(time.Now().Add(time.Second))
+					if n, err := c.Read(b); err == nil && n >= 7 && int(b[3]) == mid {
+						break
+					}
+					if try == 5 {
+						t.Errorf("device %d: no reply to message %d", d, mid)
+						return
+					}
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if n := l.Peers(); n != 50 {
+		t.Errorf("%d peers, want 50", n)
+	}
+	l.Stop()
+	if err := l.Wait(); err != nil {
+		t.Error(err)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.served) != 1000 || strings.Join(r.refused, "") != "" {
+		t.Errorf("served %d requests, want each of 1000 once; refused %q", len(r.served), r.refused)
+	}
 }
