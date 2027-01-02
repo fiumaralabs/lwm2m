@@ -316,6 +316,47 @@ func TestRegisterInProgressWhenCredentialChanges(t *testing.T) {
 	}
 }
 
+// A refused Register that had replaced a registration ends that one too, and
+// says so: the store no longer has it.
+func TestRefusedRegisterEndsReplacedRegistration(t *testing.T) {
+	store := newPausedCommit()
+	h := newHarness(t, func(c *server.Config) { c.Store = store })
+	c := h.registered("pump")
+	old, _ := h.srv.Store().ByEndpoint("pump")
+	store.armed.Store(true)
+	type result struct {
+		r   *testclient.Response
+		err error
+	}
+	results := make(chan result, 1)
+	go func() { r, err := c.Register(h.ctx); results <- result{r, err} }()
+	select {
+	case <-store.entered:
+	case <-h.ctx.Done():
+		t.Fatal("the Register was not stored")
+	}
+	addCredential(t, h, "PSK", "pump")
+	close(store.resume)
+	got := <-results
+	mustCode(t, got.r, got.err, "4.01")
+	if _, ok := h.srv.Store().ByEndpoint("pump"); ok {
+		t.Error("a registration is left")
+	}
+	for {
+		select {
+		case e := <-h.ev.ch:
+			if d, ok := e.(server.Deregistered); ok {
+				if d.Registration.ID != old.ID || d.Reason != server.ReasonRemoved {
+					t.Errorf("Deregistered: %+v", d)
+				}
+				return
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("no Deregistered event for the replaced registration")
+		}
+	}
+}
+
 // Messages are refused with 5.03, not accepted, when it is not known whether
 // the device has a credential or whether its credential is still valid.
 func TestMessagesRefusedWhenCredentialUnknown(t *testing.T) {
