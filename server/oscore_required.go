@@ -6,9 +6,10 @@ import (
 )
 
 // AddOSCORELookup tells the server how to find out whether an endpoint has an
-// OSCORE credential, for RefuseUnprotected. An error without true means that
-// it is not known, never that there is none. coap.Binding.EnableOSCORE adds
-// its own lookup; with several, a credential in any of them counts.
+// OSCORE credential, for RefuseUnprotected and for every message of a Peer that
+// is not a CredentialPeer. An error without true means that it is not known,
+// never that there is none. coap.Binding.EnableOSCORE adds its own lookup; with
+// several, a credential in any of them counts.
 func (s *Server) AddOSCORELookup(bound func(endpoint string) (bool, error)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -21,15 +22,24 @@ func (s *Server) AddOSCORELookup(bound func(endpoint string) (bool, error)) {
 // message, or 5.03 when a store cannot tell.
 func (s *Server) RefuseUnprotected(peer Peer, m *Message) codes.Code {
 	s.mu.Lock()
-	lookups := s.oscoreLookups
+	enabled := len(s.oscoreLookups) != 0
 	s.mu.Unlock()
-	if len(lookups) == 0 {
+	if !enabled {
 		return 0
 	}
 	eps, err := s.messageEndpoints(peer, m)
 	if err != nil {
 		return codes.ServiceUnavailable
 	}
+	return s.oscoreRequired(eps...)
+}
+
+// oscoreRequired returns 4.01 if one of eps has an OSCORE credential, 5.03 if
+// that cannot be told, and 0 otherwise.
+func (s *Server) oscoreRequired(eps ...string) codes.Code {
+	s.mu.Lock()
+	lookups := s.oscoreLookups
+	s.mu.Unlock()
 	unknown := false
 	for _, ep := range eps {
 		for _, bound := range lookups {
@@ -48,7 +58,9 @@ func (s *Server) RefuseUnprotected(peer Peer, m *Message) codes.Code {
 
 // UnprotectedRequest is HandleUplink for a request that arrived without
 // OSCORE, on a binding that does not check that itself: it answers what
-// RefuseUnprotected refuses.
+// RefuseUnprotected refuses. HandleUplink checks again when it knows the
+// registration, and after it stored one, so a credential that is added
+// meanwhile counts too.
 func (s *Server) UnprotectedRequest(peer Peer, m *Message) (*Message, func()) {
 	if code := s.RefuseUnprotected(peer, m); code != 0 {
 		return status(code), func() {}

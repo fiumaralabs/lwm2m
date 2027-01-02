@@ -6,8 +6,76 @@ import (
 	"net"
 	"testing"
 
+	"github.com/fiumaralabs/lwm2m"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
 )
+
+// The core itself refuses every message of a peer that is not a CredentialPeer
+// when its device has an OSCORE credential. So it does not matter when the
+// credential was added after RefuseUnprotected (#1081).
+func TestCoreRefusesUnprotectedPeer(t *testing.T) {
+	var bound bool
+	var lookupErr error
+	values := 0
+	s := New(Config{OnEvent: func(e Event) {
+		switch e.(type) {
+		case SendReceived, Notification:
+			values++
+		}
+	}})
+	defer s.Close()
+	s.AddOSCORELookup(func(string) (bool, error) { return bound, lookupErr })
+	peer := &unprotectedPeer{Identity{Mode: ModeNoSec, Addr: "test:device"}}
+	lf, text, cf := lwm2m.FormatLinkFormat, lwm2m.FormatText, lwm2m.FormatSenMLJSON
+	register := &Message{Code: codes.POST, Path: "/rd", Query: []string{"ep=dev", "lt=300", "lwm2m=1.1"}, Format: &lf, Payload: []byte("</3/0>")}
+	r, after := s.HandleUplink(peer, register)
+	after()
+	if r.Code != codes.Created {
+		t.Fatal(r.Code)
+	}
+	reg, _ := s.Store().ByEndpoint("dev")
+	ob := s.newObservation(reg, []lwm2m.Path{lwm2m.MustParsePath("/3/0/9")}, false)
+	s.obs.add(ob)
+	seq := uint32(5)
+	notify := &Message{Code: codes.Content, Token: ob.token, Observe: &seq, Format: &text, Payload: []byte("80")}
+	for _, tc := range []struct {
+		name  string
+		bound bool
+		err   error
+		want  codes.Code
+	}{
+		{"lookup fails", false, ErrRegistrationUnavailable, codes.ServiceUnavailable},
+		{"credential", true, nil, codes.Unauthorized},
+	} {
+		bound, lookupErr = tc.bound, tc.err
+		for what, m := range map[string]*Message{
+			"Register":    register,
+			"Update":      {Code: codes.POST, Path: "/rd/" + reg.ID},
+			"Send":        {Code: codes.POST, Path: "/dp", Format: &cf, Payload: []byte(`[{"n":"/3/0/9","v":80}]`)},
+			"De-register": {Code: codes.DELETE, Path: "/rd/" + reg.ID},
+		} {
+			r, after := s.HandleUplink(peer, m)
+			after()
+			if r.Code != tc.want {
+				t.Errorf("%s, %s = %v, want %v", tc.name, what, r.Code, tc.want)
+			}
+		}
+		// Only a failed lookup is an error: then the device must send it again.
+		if err := s.AcceptNotification(peer, notify); (err != nil) != (tc.err != nil) {
+			t.Errorf("%s, Notify: %v", tc.name, err)
+		}
+	}
+	if values != 0 {
+		t.Errorf("%d values were accepted", values)
+	}
+	if got, ok := s.Store().ByEndpoint("dev"); !ok || got.ID != reg.ID {
+		t.Error("a refused message changed the registration")
+	}
+	bound, lookupErr = false, nil
+	if err := s.AcceptNotification(peer, notify); err != nil || values != 1 {
+		t.Errorf("Notify without a credential: %v, %d values", err, values)
+	}
+}
 
 type unprotectedPeer struct{ id Identity }
 
