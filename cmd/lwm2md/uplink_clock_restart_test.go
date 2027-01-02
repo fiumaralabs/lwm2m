@@ -57,6 +57,7 @@ func TestUplinkClockRestartFloor(t *testing.T) {
 	hook := &admissionHook{bindings: bindings}
 	openReceiptRunForTest(t, hook)
 	srv, _, executor, dispatcher := newDaemonWithAdmission(server.Config{Store: devices.Registrations(), Now: func() time.Time { return prior.Add(-time.Hour) }, UplinkClockFloor: floor}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

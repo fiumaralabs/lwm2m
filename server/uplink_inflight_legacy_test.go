@@ -25,6 +25,7 @@ func TestLegacyUplinkUsesInflightTimestamp(t *testing.T) {
 	first := time.Now()
 	calls := 0
 	s := New(Config{Store: st, Now: func() time.Time { calls++; return first.Add(time.Duration(calls) * time.Second) }})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	cf := lwm2m.FormatSenMLJSON
 	m := &Message{Code: codes.POST, Path: "/dp", Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}

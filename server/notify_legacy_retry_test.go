@@ -50,6 +50,7 @@ func TestNotifyLegacyRecordersDeduplicate(t *testing.T) {
 					persisted++
 					return nil
 				}})
+				putPSK(t, s, "e", id)
 				defer s.Close()
 				var outcomes []string
 				s.SetUplinkCompletionHookForTest(func(c UplinkCompletion) { outcomes = append(outcomes, c.Outcome) })

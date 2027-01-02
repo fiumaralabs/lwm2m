@@ -266,6 +266,7 @@ func testNotifyPersistenceRetry(t *testing.T, failState bool) {
 		t.Fatal(err)
 	}
 	srv, native, executor, dispatcher := newDaemonWithAdmission(server.Config{}, leshanapi.New(leshanapi.Options{}), keys, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

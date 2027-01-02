@@ -18,6 +18,7 @@ func TestUplinkCompletionNotification(t *testing.T) {
 				store = &completionStore{base, outcome}
 			}
 			s := New(Config{Store: store})
+			putPSK(t, s, "e", id)
 			defer s.Close()
 			ob := &Observation{RegistrationID: "r", Composite: true, token: []byte{4, 5}}
 			if outcome != "rejected" {

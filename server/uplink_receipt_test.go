@@ -31,6 +31,7 @@ func TestUplinkReceiptsBeforeEffects(t *testing.T) {
 	st.Add(&Registration{ID: "r", Endpoint: "e", Identity: id, LastUpdate: now, Lifetime: time.Hour, Objects: []link.Object{{ID: 3}}})
 	events := 0
 	s := New(Config{Store: st, OnEvent: func(Event) { events++ }})
+	putPSK(t, s, "e", id)
 	defer s.Close()
 	cf := lwm2m.FormatSenMLJSON
 	m := &Message{Code: codes.POST, Path: "/dp", Format: &cf, Payload: []byte(`[{"n":"/3/0/0","vs":"value"}]`)}

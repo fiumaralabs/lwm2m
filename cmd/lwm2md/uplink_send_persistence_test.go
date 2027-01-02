@@ -45,6 +45,7 @@ func TestSendPersistenceFailureWithoutAdmission(t *testing.T) {
 			}
 			models := server.NewModels(model.Default())
 			srv, _, executor, dispatcher := newDaemonWithAdmission(server.Config{Schema: models.Schema, Store: devices.Registrations()}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, true, apiv1.NewMemoryBootstrapSessionStore(), nil, nil, devices)
+			putPSK(t, srv, "e", id)
 			defer srv.Close()
 			defer executor.Close()
 			defer dispatcher.Close()
@@ -118,6 +119,7 @@ func TestSendEventStoreFailureRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, _, executor, dispatcher := newDaemonWithAdmission(server.Config{}, leshanapi.New(leshanapi.Options{}), apiv1.Keys{}, false, apiv1.NewMemoryBootstrapSessionStore(), nil, hook, devices)
+	putPSK(t, srv, "e", id)
 	defer srv.Close()
 	defer executor.Close()
 	defer dispatcher.Close()

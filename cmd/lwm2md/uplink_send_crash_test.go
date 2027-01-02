@@ -45,6 +45,7 @@ func TestSendReceiptCrashBeforeEffect(t *testing.T) {
 				events++
 			}
 		}})
+		putPSK(t, s, "e", id)
 		return s, func() { s.Close(); hook.Close(); devices.Close() }
 	}
 	cf := lwm2m.FormatSenMLJSON

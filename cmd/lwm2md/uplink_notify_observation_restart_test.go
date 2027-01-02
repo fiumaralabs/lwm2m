@@ -53,6 +53,7 @@ func TestLegacyNotifyReceiptRestartWithObservation(t *testing.T) {
 				events++
 			}
 		}})
+		putPSK(t, s, "e", id)
 		return st, s, func() { s.Close(); hook.Close(); devices.Close() }
 	}
 	peer := &observeRecoveryPeer{receiptPeer: receiptPeer{id: id}}
