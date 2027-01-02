@@ -406,7 +406,6 @@ func TestDeliveryRegistrationOutageIsNotEncodeError(t *testing.T) {
 	st := server.NewMemoryStore()
 	regs := &failingRegistrations{Store: st, CheckedStore: server.Checked(st)}
 	h := setup(t, operations.ExecutorOptions{}, func(c *server.Config) { c.Store = regs })
-	c := h.register(t)
 	h.e.Close()
 	lossy := &lossyStore{Operations: h.st, update: func(c operations.Change, commit func() error) error {
 		regs.down.Store(c.Status == operations.Sent)
@@ -414,6 +413,7 @@ func TestDeliveryRegistrationOutageIsNotEncodeError(t *testing.T) {
 	}}
 	h.e = operations.NewExecutor(h.s, lossy, operations.ExecutorOptions{})
 	defer h.e.Close()
+	c := h.register(t) // After h.e is set: the server reads it for each event.
 	c.SetOverride(func(testclient.Request) (codes.Code, *lwm2m.ContentFormat, []byte, bool) { return 0, nil, nil, false })
 	o := h.submit(t, "write", `{"path":"/1/0/1","mode":"replace","values":[{"path":"/1/0/1","value":17}]}`)
 	if got := h.stored(t, o, operations.Failed); got.Error == nil || got.Error.Code != "transport" {
