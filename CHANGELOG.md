@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A limit on peers without a registration, per CoAP listener on UDP and DTLS: 100,000 by default, `-max-unregistered-peers` in `lwm2md`, `coap.WithMaxUnregisteredPeers` in Go. Before, requests from many (forged) addresses could take memory without limit. At the limit the longest idle one is closed to admit a new one; registered devices do not count and are never closed for it. The Bootstrap-Server and the firmware server keep at most 10,000 addresses per plain UDP listener (`MaxPeers` in Go). See `doc/config.md` (#997).
 - A setting for how many Registers can be in the admission service, `Authorize` or the registration store at the same time: `-max-concurrent-admissions` in `lwm2md`, `Config.MaxConcurrentAdmissions` in Go. The default is 64, which was the fixed limit before. Further Registers wait, and get 5.03 after 60 s; before, they waited without a limit. See `doc/config.md` (#1010).
 - Go API: `Executor.Resume` delivers a stored operation that an earlier `Submit` may have left behind, and `operations.ErrStore` marks a `Submit` that failed because of a store (#1031).
+- Go API: `postgres.DB.BeginShutdown` keeps a shutdown short when PostgreSQL does not answer, and `oscore.Responder.PutContext` is `Put` with a context that was derived before (#1054).
 - Go API: `Server.AwakeChecked` is `Awake` with the error of a registration store that fails (#1031).
 - Go API, for transport bindings: a `server.Peer` that implements `RegistrationPeer` is told when `Server.Registered` changes for it (#997).
 
@@ -42,6 +43,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A Send whose values cannot be stored is answered with 5.03, not 2.04, over every transport, so the device knows that it has to keep them. Before, the values were lost without the device knowing. Whether it sends them again is up to the device: Zephyr's client reports the failure to the application and does not retry by itself. Values stored before the failure are stored again with a resend, so a time series can hold a point twice. Each failed Send is logged in one line. In Go, `Config.OnSendPersist` now runs before the answer, and no `SendReceived` event follows when it fails (#1055).
 - A notification that cannot be stored is no longer acknowledged when the admission hook is on, nor over SMS, NIDD and LoRaWAN without OSCORE, so the device retransmits a confirmable one (#1055).
 - NaN and infinite values, which a time series cannot hold, no longer count as a storage failure. They are still in the event and the device state (#1055).
+- When PostgreSQL does not answer, each device gets 5.03 after about `-postgres-call-timeout`. Before, all devices waited behind each other for the OSCORE credential lookup, which plain requests need too, and most got no answer. `lwm2md` now also stops during such an outage, within about twice that time; it took over a minute (#1054).
 - The blocks of an unfinished block-wise request are dropped with their connection, not after 247 s (#997).
 
 ### Known limits
