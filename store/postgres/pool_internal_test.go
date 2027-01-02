@@ -166,3 +166,54 @@ func TestDeleteInBatches(t *testing.T) {
 		t.Errorf("%d rows left, %v; want 5", left, err)
 	}
 }
+
+// During a shutdown the first call that gets no answer in time ends the others,
+// also the ones that wait for something else than PostgreSQL. Before that, calls
+// work as usual.
+func TestPoolShutdown(t *testing.T) {
+	const timeout = 500 * time.Millisecond
+	p := limitedPool(t, timeout)
+	p.db.SetMaxOpenConns(4)
+	slow := func() error { _, err := p.Exec(`SELECT pg_sleep(20)`); return err }
+	if err := slow(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow call = %v", err)
+	}
+	p.end.begun.Store(true)
+	// The timeout before the shutdown does not count.
+	if _, err := p.Exec(`SELECT pg_sleep(0.1)`); err != nil {
+		t.Fatalf("call during the shutdown: %v", err)
+	}
+	tx, err := p.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	regs := &Registrations{db: p, mu: make(chan struct{}, 1)}
+	regs.mu <- struct{}{}
+	locked := make(chan time.Duration, 1)
+	start := time.Now()
+	if err := slow(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("slow call = %v", err)
+	}
+	if took := time.Since(start); took < timeout/2 {
+		t.Errorf("the first slow call failed after %v, want the limit of %v", took, timeout)
+	}
+	start = time.Now()
+	go func() { _ = regs.lock(); locked <- time.Since(start) }()
+	for name, call := range map[string]func() error{
+		"call":         slow,
+		"transaction":  func() error { _, err := tx.Exec(`SELECT 1`); return err },
+		"begin":        func() error { _, err := p.Begin(); return err },
+		"with content": func() error { _, err := p.withTransfer(5 << 20).Exec(`SELECT pg_sleep(20)`); return err },
+	} {
+		if err := call(); err == nil {
+			t.Errorf("%s after the first timeout succeeded", name)
+		}
+	}
+	if took := time.Since(start); took > timeout/2 {
+		t.Errorf("calls after the first timeout took %v", took)
+	}
+	if took := <-locked; took > timeout/2 {
+		t.Errorf("the wait for the registration lock took %v", took)
+	}
+}
