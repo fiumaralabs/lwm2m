@@ -36,7 +36,10 @@ func (s *Devices) ReplayDeviceCreate(ctx context.Context, tenant, key string, ru
 		defer func() { <-slots }()
 	case <-ctx.Done():
 		return 0, nil, nil, ctx.Err()
+	case <-s.db.end.failed.Done():
+		return 0, nil, nil, errCallTimeout
 	case <-timer.C:
+		s.db.end.timedOut()
 		return 0, nil, nil, errCallTimeout
 	}
 	tx, err := s.db.beginDetached(ctx)
