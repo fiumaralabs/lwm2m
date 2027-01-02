@@ -110,6 +110,9 @@ func (s *Server) send(peer Peer, m *Message) reply {
 	if !ok {
 		return replyCode(codes.BadRequest) // Send from an unregistered client
 	}
+	if code := s.refusedSender(peer, reg.Endpoint); code != 0 {
+		return replyCode(code)
+	}
 	if !s.admittedIngress(reg, peer.Identity()) {
 		return replyCode(codes.Forbidden)
 	}

@@ -63,6 +63,16 @@ type RegistrationPeer interface {
 	RegistrationChanged()
 }
 
+// CredentialPeer is a Peer that knows credentials outside the SecurityStore,
+// such as OSCORE contexts. CheckCredential returns nil if the messages of the
+// peer are protected with the credentials that endpoint ep has now. Otherwise
+// it returns ErrPeerRevoked, or an error wrapping ErrRegistrationUnavailable if
+// that cannot be told. The Server asks it for every request and notification,
+// besides checking Identity against the SecurityStore.
+type CredentialPeer interface {
+	CheckCredential(ep string) error
+}
+
 func guardPeer(p Peer, commit func() error) error {
 	if g, ok := p.(GuardedPeer); ok {
 		return g.Guard(commit)

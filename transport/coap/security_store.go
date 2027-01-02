@@ -49,6 +49,25 @@ func (s *RevokingSecurityStore) Put(info server.SecurityInfo) error {
 	return nil
 }
 
+// Change runs change, which may replace or remove the credential of endpoint in
+// the underlying store, such as the delete of its device. If it succeeds, the
+// sessions of the previous PSK identity are closed.
+func (s *RevokingSecurityStore) Change(endpoint string, change func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok, err := s.ByEndpointChecked(endpoint)
+	if err != nil {
+		return err
+	}
+	if err := change(); err != nil {
+		return err
+	}
+	if ok && old.PSKIdentity != "" {
+		s.revoke(old.PSKIdentity)
+	}
+	return nil
+}
+
 func (s *RevokingSecurityStore) Remove(endpoint string) (server.SecurityInfo, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

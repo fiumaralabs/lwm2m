@@ -597,7 +597,7 @@ And optionally `oscore`: `masterSecret`, `senderId`, `recipientId`, `masterSalt`
 
 | Method | Path | Description |
 |---|---|---|
-| `PUT` | `/v1/devices/{ep}/credentials` | Set or replace. Replacing closes sessions that used the old credential, except for the OSCORE limitation below. |
+| `PUT` | `/v1/devices/{ep}/credentials` | Set or replace. Either ends the registration, also one made without security before the first credential: the device must register again with the new credential. Replacing closes sessions that used the old credential, except for the OSCORE limitation below. |
 | `GET` | `/v1/devices/{ep}/credentials` | The credential without secrets: `{"psk": {"identity": "pump-7"}, "oscore": {"senderId": "...", "recipientId": "..."}, "updatedAt": "..."}` |
 | `DELETE` | `/v1/devices/{ep}/credentials` | Revoke: the credential, registration and session go together, except for the OSCORE limitation below. Event `credentials.revoked`. |
 
