@@ -87,51 +87,80 @@ func (s *TrustAnchors) Create(tenant string, a apiv1.TrustAnchor) error {
 	return tx.Commit()
 }
 func (s *TrustAnchors) List(tenant string) []apiv1.TrustAnchor {
+	out, _ := s.ListChecked(tenant)
+	return out
+}
+
+// ListChecked is List with store failures reported.
+func (s *TrustAnchors) ListChecked(tenant string) ([]apiv1.TrustAnchor, error) {
 	out := make([]apiv1.TrustAnchor, 0)
 	rows, err := s.devices.db.Query(`SELECT payload FROM trust_anchors WHERE tenant=? ORDER BY id`, tenant)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var b []byte
 		var a apiv1.TrustAnchor
-		if rows.Scan(&b) != nil || decodeAnchor(b, &a) != nil {
-			return nil
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		if err := decodeAnchor(b, &a); err != nil {
+			return nil, err
 		}
 		out = append(out, a)
 	}
-	if rows.Err() != nil {
-		return nil
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
-	return out
+	return out, nil
 }
 func (s *TrustAnchors) Get(tenant, id string) (apiv1.TrustAnchor, bool) {
+	a, ok, _ := s.GetChecked(tenant, id)
+	return a, ok
+}
+
+// GetChecked is Get with store failures reported.
+func (s *TrustAnchors) GetChecked(tenant, id string) (apiv1.TrustAnchor, bool, error) {
 	var a apiv1.TrustAnchor
+	ok, err := scanAnchor(s.devices.db.QueryRow(`SELECT payload FROM trust_anchors WHERE tenant=? AND id=?`, tenant, id), &a)
+	return a, ok, err
+}
+
+// scanAnchor decodes the payload in row into v. No row is not an error.
+func scanAnchor(row interface{ Scan(...any) error }, v any) (bool, error) {
 	var b []byte
-	err := s.devices.db.QueryRow(`SELECT payload FROM trust_anchors WHERE tenant=? AND id=?`, tenant, id).Scan(&b)
-	if err != nil || decodeAnchor(b, &a) != nil {
-		return apiv1.TrustAnchor{}, false
+	err := row.Scan(&b)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
 	}
-	return a, true
+	if err == nil {
+		err = decodeAnchor(b, v)
+	}
+	return err == nil, err
 }
 func (s *TrustAnchors) Delete(tenant, id string) bool {
 	found, matched := s.DeleteMatch(tenant, id, store.WebhookMatch{})
 	return found && matched
 }
 func (s *TrustAnchors) DeleteMatch(tenant, id string, match store.WebhookMatch) (bool, bool) {
+	found, matched, err := s.DeleteMatchChecked(tenant, id, match)
+	return found, matched && err == nil
+}
+
+// DeleteMatchChecked is DeleteMatch with store failures reported.
+func (s *TrustAnchors) DeleteMatchChecked(tenant, id string, match store.WebhookMatch) (bool, bool, error) {
 	tx, err := s.devices.db.Begin()
 	if err != nil {
-		return false, false
+		return false, false, err
 	}
 	defer tx.Rollback()
 	if _, err = tx.Exec(`UPDATE trust_anchors SET id=id WHERE 0`); err != nil {
-		return false, false
+		return false, false, err
 	}
-	var b []byte
 	var a apiv1.TrustAnchor
-	if tx.QueryRow(`SELECT payload FROM trust_anchors WHERE tenant=? AND id=?`, tenant, id).Scan(&b) != nil || decodeAnchor(b, &a) != nil {
-		return false, false
+	if ok, err := scanAnchor(tx.QueryRow(`SELECT payload FROM trust_anchors WHERE tenant=? AND id=?`, tenant, id), &a); err != nil || !ok {
+		return false, false, err
 	}
 	payload, _ := json.Marshal(a)
 	sum := sha256.Sum256(payload)
@@ -143,23 +172,29 @@ func (s *TrustAnchors) DeleteMatch(tenant, id string, match store.WebhookMatch) 
 		}
 	}
 	if !matched {
-		return true, false
+		return true, false, nil
 	}
 	if _, err = tx.Exec(`DELETE FROM trust_anchor_fingerprints WHERE tenant=? AND anchor_id=?`, tenant, id); err != nil {
-		return true, false
+		return true, false, err
 	}
 	if _, err = tx.Exec(`DELETE FROM trust_anchors WHERE tenant=? AND id=?`, tenant, id); err != nil {
-		return true, false
+		return true, false, err
 	}
-	return true, tx.Commit() == nil
+	return true, true, tx.Commit()
 }
 func (s *TrustAnchors) Replay(tenant, key string) (apiv1.TrustAnchorResult, bool) {
+	r, ok, _ := s.ReplayChecked(tenant, key)
+	return r, ok
+}
+
+// ReplayChecked is Replay with store failures reported.
+func (s *TrustAnchors) ReplayChecked(tenant, key string) (apiv1.TrustAnchorResult, bool, error) {
 	var r apiv1.TrustAnchorResult
-	var b []byte
-	if key == "" || s.devices.db.QueryRow(`SELECT payload FROM trust_anchor_replays WHERE tenant=? AND key=? AND expires>?`, tenant, key, time.Now().UnixNano()).Scan(&b) != nil || decodeAnchor(b, &r) != nil {
-		return apiv1.TrustAnchorResult{}, false
+	if key == "" {
+		return r, false, nil
 	}
-	return r, true
+	ok, err := scanAnchor(s.devices.db.QueryRow(`SELECT payload FROM trust_anchor_replays WHERE tenant=? AND key=? AND expires>?`, tenant, key, time.Now().UnixNano()), &r)
+	return r, ok, err
 }
 func (s *TrustAnchors) CreateResult(tenant, key string, r apiv1.TrustAnchorResult) apiv1.TrustAnchorResult {
 	capacity := func(detail string) apiv1.TrustAnchorResult {

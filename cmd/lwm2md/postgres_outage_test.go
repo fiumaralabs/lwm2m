@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -82,6 +83,7 @@ type outageDaemon struct {
 	client             *http.Client
 	exited             chan struct{}
 	stop               func()
+	terminate          func() error  // sends SIGTERM
 	logs               *bytes.Buffer // Read only after stop.
 	password           string
 }
@@ -148,6 +150,7 @@ func startOutageDaemonDSN(t *testing.T, dsn string, args ...string) *outageDaemo
 	}
 	go func() { _ = cmd.Wait(); close(d.exited) }()
 	d.stop = func() { _ = cmd.Process.Kill(); <-d.exited }
+	d.terminate = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	t.Cleanup(d.stop)
 	t.Cleanup(d.client.CloseIdleConnections)
 	for deadline := time.Now().Add(time.Minute); d.status("/readyz") != http.StatusOK; time.Sleep(20 * time.Millisecond) {
